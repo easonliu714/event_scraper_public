@@ -1306,6 +1306,9 @@ def _validate_archived_review_row(row):
                "show_count": ("SOURCE_SHOW_COUNT",),
                "show_times": ("SOURCE_SHOW_STARTS",),
                "open_hours": ("OPEN_HOURS",),
+               "category": ("SOURCE_EVENT_CATEGORY",),
+               "description": ("EVENT_DESCRIPTION",),
+               "image": ("EVENT_IMAGE",),
                "activity_period": ("ACTIVITY_PERIOD", "EXHIBITION_PERIOD"),
                "venue": ("EVENT_VENUE_SPACE",),
                "price": ("EVENT_ADVERTISED_PRICE_RANGE_NTD", "EVENT_GENERAL_ADMISSION_PRICE_RANGE")}
@@ -1338,6 +1341,9 @@ def _validate_archived_review_row(row):
         if key in ("venue", "price"):
             if not _valid_archived_venue_price(key, candidate["role"], value, row["source_namespace"]):
                 raise ValueError("TPAC_ARCHIVE_FIELD_VENUE_PRICE_VALUE_HOLD")
+        elif key in ("category", "description", "image"):
+            if not _valid_archived_content(key, candidate["role"], value, row["source_namespace"]):
+                raise ValueError("TPAC_ARCHIVE_CONTENT_FIELD_HOLD")
         elif key == "open_hours":
             _validate_archived_open_hours(roles, row["source_namespace"])
         elif key == "show_times":
@@ -1792,6 +1798,72 @@ def _archived_detail_date_roles(catalog, article, soup, detail_url, body_sha, st
     return roles
 
 
+def _valid_archived_content(key, role, value, catalog):
+    """Bounded review-only source labels, text and official hero URLs."""
+    if type(value) is not str or value != value.strip() or not value:
+        return False
+    if key == "category":
+        return (catalog == "event" and role == "SOURCE_EVENT_CATEGORY"
+                and value in ("展覽", "專題導覽"))
+    if key == "description":
+        return (role == "EVENT_DESCRIPTION" and 65 <= len(value) <= 500
+                and not any(c in value for c in "<>\r\n")
+                and not re.search(r"https?://", value, re.I))
+    if key == "image":
+        return (role == "EVENT_IMAGE" and re.fullmatch(
+            r"https://backstage\.tpac-taipei\.org/storage/uploads/"
+            + re.escape(catalog) + r"/images/[0-9a-f]{32}\.(?:jpg|jpeg|png|webp)", value) is not None)
+    return False
+
+
+def _archived_content_roles(catalog, article, soup, title):
+    """Extract owned visible intro excerpt and page hero, never arbitrary images."""
+    result = {}
+    if catalog == "event":
+        nodes = [n for n in article.select(".page-event__article-top-text") if _visible(n)]
+        if len(nodes) == 1:
+            children = nodes[0].find_all("div", recursive=False)
+            if len(children) == 2:
+                category = _text(children[0])
+                if _valid_archived_content("category", "SOURCE_EVENT_CATEGORY", category, catalog):
+                    result["category"] = ("SOURCE_EVENT_CATEGORY", category)
+    # For exhibits prefer the specifically labelled work introduction; do not
+    # turn opening notices into an abstract. For other activities use the first
+    # substantive prose paragraph in the owned article (extractive, not invented).
+    content = article.select(f".page-{catalog}__article-content .pageflex-paragragh__inner")
+    if result.get("category") == ("SOURCE_EVENT_CATEGORY", "展覽"):
+        content = [n for n in content if len(n.find_all("h2", recursive=False)) == 1
+                   and _text(n.find("h2", recursive=False)) == "作品介紹"]
+        if len(content) != 1:
+            content = []
+    for box in content:
+        if "description" in result:
+            break
+        for p in box.select(".content > p"):
+            if not _visible(p) or p.find(["img", "a", "script", "style"]) or any(
+                    not _visible(child) for child in p.find_all(True)):
+                continue
+            value = _text(p)
+            if len(value) > 500 or any(value.startswith(x) for x in
+                    ("展覽時間", "注意事項", "優惠", "票價", "購票", "【團隊介紹】")):
+                continue
+            if _valid_archived_content("description", "EVENT_DESCRIPTION", value, catalog):
+                result["description"] = ("EVENT_DESCRIPTION", value)
+                break
+    # The hero's exact title+alt and catalog-specific URL establish display
+    # ownership. OG sharing artwork may legitimately differ; never select it
+    # over the visible main image, or fetch it as part of this offline parser.
+    heroes = [n for n in soup.select(f"section.page-{catalog}__hero") if _visible(n)]
+    if len(heroes) == 1:
+        images = [n for n in heroes[0].select("figure > img")
+                  if _visible(n) and n.get("alt") == title + " 主要圖片"]
+        if len(images) == 1:
+            value = images[0].get("src")
+            if _valid_archived_content("image", "EVENT_IMAGE", value, catalog):
+                result["image"] = ("EVENT_IMAGE", value)
+    return result
+
+
 def bind_archived_detail_identity(catalog, list_raw, list_receipt,
                                   event_id, detail_raw, detail_receipt):
     """Compare sealed LIST and same-ID DETAIL bytes/identity (OFFLINE only).
@@ -1846,13 +1918,15 @@ def bind_archived_detail_identity(catalog, list_raw, list_receipt,
         if price.get("decision") == "SOURCE_PRICE_ROLE_REVIEW_NOT_FORMAL":
             semantic_roles["price"] = (price["role"],
                                        [price["min_price_ntd"], price["max_price_ntd"]])
+    semantic_roles.update(_archived_content_roles(catalog, articles[0], soup, name))
     field_roles = {key: {"role": role, "value": value,
                          "source_url": card["detail_url"],
                          "source_body_sha256": detail_receipt["body_sha256"],
                          "observed_at": stamped,
                          "decision": "ARCHIVED_SEMANTIC_REVIEW_NOT_FIELD_ACCEPTED"}
                    for key, (role, value) in semantic_roles.items()
-                   if _valid_archived_venue_price(key, role, value, catalog)}
+                   if (_valid_archived_venue_price(key, role, value, catalog)
+                       or _valid_archived_content(key, role, value, catalog))}
     return {
         "kind": "TPAC_ARCHIVED_SAME_ID_DETAIL_REVIEW_V1",
         "identity": card["identity"], "source_namespace": catalog,
@@ -2030,7 +2104,7 @@ def build_archived_field_review_export(inventory, inventory_sha):
         raise ValueError("TPAC_ARCHIVE_FIELD_EXPORT_SHA_HOLD")
     select_pending_details(inventory, 0)  # Reuse persistent evidence authority validation.
     field_names = ("title", "date", "show_start", "show_count", "show_times", "activity_period",
-                   "price", "venue", "description", "image", "open_hours")
+                   "price", "venue", "description", "image", "open_hours", "category")
     items = {}
     current_count = 0
     for identity, row in sorted(inventory["items"].items()):
