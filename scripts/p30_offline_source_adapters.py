@@ -1776,6 +1776,8 @@ def review_venue_native_capture(capture, fixture_root):
     report = replay_offline_sources({"mode": "SEALED_OFFLINE_REPLAY_ONLY", "sources": {
         provider: {"list_file": capture["list"]["body_file"],
                    "list_receipt": list_receipt, "details": details}}}, fixture_root)
+    # Native receipt review cannot enter the generic fixture Candidate CAS.
+    report["scope"] = "VENUE_NATIVE_CAPTURE_REVIEW_ONLY"
     report["native_capture_review"] = {
         "provider": provider, "list_receipt": dict(list_native),
         "detail_receipts": {sid: dict(record["receipt"])
@@ -1785,6 +1787,147 @@ def review_venue_native_capture(capture, fixture_root):
         "candidate_commit_allowed": False,
     }
     return report
+
+
+
+def produce_venue_native_capture(*, provider, run_id, executor_id,
+                                 fixture_transport, output_root, mode):
+    """Execute the bounded capture protocol against an OFFLINE injected transport.
+
+    No HTTP client, live grant, scheduling, or CAS. The transport must return
+    recorded response metadata and original bytes, not synthesized receipts.
+    Real network binding requires a separate independently admitted executor.
+    """
+    import tempfile
+    from urllib.robotparser import RobotFileParser
+
+    if (mode != "ISOLATED_TRANSPORT_REPLAY_ONLY"
+            or provider not in ("twtc", "cksmh")
+            or not callable(fixture_transport)
+            or any(type(x) is not str or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", x)
+                for x in (run_id, executor_id))):
+        raise ValueError("VENUE_CAPTURE_PREFLIGHT_HOLD")
+    root = Path(output_root).absolute()
+    if (not root.is_dir() or root.is_symlink() or root.resolve() != root
+            or any(part.casefold() == "docs" for part in root.parts)):
+        raise ValueError("VENUE_CAPTURE_OUTPUT_ROOT_HOLD")
+    dest = Path(tempfile.mkdtemp(prefix="venue-capture-", dir=root))
+    list_url = {"twtc": "https://twtc.com.tw/exhibition?p=home",
+                "cksmh": "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr"}[provider]
+    robots_url = "https://" + SOURCES[provider][0] + "/robots.txt"
+    agent = "EventRadarTaiwan-SourceAudit/1.0"
+    capture = {"kind": "VENUE_NATIVE_CAPTURE_REVIEW_V1", "provider": provider,
+               "list": None, "details": {}}
+    attempts = []
+    last = None
+    gap = 10
+
+    def receive(url, name, mime, limit):
+        nonlocal last
+        attempt = {"requested_url": url, "state": "PENDING_REPLAY"}
+        attempts.append(attempt)
+        try:
+            response = fixture_transport(url)
+        except Exception:
+            raise ValueError("VENUE_CAPTURE_TRANSPORT_HOLD") from None
+        if (type(response) is not dict or set(response) != {
+                "requested_url", "final_url", "http_status", "content_type",
+                "observed_at", "body"}):
+            raise ValueError("VENUE_CAPTURE_TRANSPORT_SCHEMA_HOLD")
+        status = response["http_status"]
+        if type(status) is not int or not 100 <= status <= 599:
+            raise ValueError("VENUE_CAPTURE_TRANSPORT_SCHEMA_HOLD")
+        attempt["http_status"] = status
+        if status in (403, 429):
+            raise ValueError("VENUE_CAPTURE_HTTP_" + str(status) + "_STOP")
+        if status != 200:
+            raise ValueError("VENUE_CAPTURE_HTTP_NOT_200_HOLD")
+        if response["requested_url"] != url or response["final_url"] != url:
+            raise ValueError("VENUE_CAPTURE_REDIRECT_HOLD")
+        ct, body, observed = response["content_type"], response["body"], response["observed_at"]
+        if (type(ct) is not str or ct.split(";")[0].strip().lower() != mime
+                or type(body) is not bytes or not 0 < len(body) <= limit):
+            raise ValueError("VENUE_CAPTURE_BODY_OR_MIME_HOLD")
+        try:
+            stamp = datetime.fromisoformat(observed)
+            if stamp.utcoffset() is None:
+                raise ValueError("offset")
+        except (TypeError, ValueError):
+            raise ValueError("VENUE_CAPTURE_TIME_HOLD") from None
+        if last is not None and (stamp - last).total_seconds() < gap:
+            raise ValueError("VENUE_CAPTURE_REQUEST_GAP_HOLD")
+        last = stamp
+        receipt = {k: response[k] for k in (
+            "requested_url", "final_url", "http_status", "content_type", "observed_at")}
+        receipt.update(body_sha256=hashlib.sha256(body).hexdigest(),
+                       run_id=run_id, executor_id=executor_id)
+        with (dest / name).open("xb") as out:
+            out.write(body)
+        attempt.update(state="SEALED_REPLAY", receipt=receipt, body_file=name)
+        return body, {"body_file": name, "receipt": receipt}
+
+    decision = "HOLD"
+    reason = None
+    report = None
+    try:
+        robots, _ = receive(robots_url, "robots.txt", "text/plain", 65536)
+        lines = robots.decode("utf-8", "strict").splitlines()
+        if not any(re.match(r"(?i)^\\s*user-agent\\s*:", line) for line in lines):
+            raise ValueError("VENUE_CAPTURE_ROBOTS_SCHEMA_HOLD")
+        policy = RobotFileParser()
+        policy.parse(lines)
+        # Strictly hold unsupported rate/delay directives rather than ignore them.
+        for directive, getter in (("crawl-delay", policy.crawl_delay),
+                                  ("request-rate", policy.request_rate)):
+            values = [getter(agent), getter("*")]
+            if any(re.match(r"(?i)^\\s*" + directive + r"\\s*:", line)
+                   for line in lines) and not any(v is not None for v in values):
+                raise ValueError("VENUE_CAPTURE_ROBOTS_RATE_HOLD")
+        for who in (agent, "*"):
+            delay = policy.crawl_delay(who)
+            rate = policy.request_rate(who)
+            if delay is not None:
+                gap = max(gap, delay)
+            if rate is not None:
+                if rate.requests <= 0 or rate.seconds <= 0:
+                    raise ValueError("VENUE_CAPTURE_ROBOTS_RATE_HOLD")
+                gap = max(gap, (rate.seconds + rate.requests - 1) // rate.requests)
+        if gap > 60:
+            raise ValueError("VENUE_CAPTURE_ROBOTS_RATE_HOLD")
+        if not policy.can_fetch(agent, list_url):
+            raise ValueError("VENUE_CAPTURE_ROBOTS_LIST_DENIED_HOLD")
+        raw, capture["list"] = receive(list_url, "list.html", "text/html", LIMIT)
+        cards = _owned_list(provider, raw)
+        if not cards:
+            raise ValueError("VENUE_CAPTURE_EMPTY_LIST_HOLD")
+        sid = sorted(cards)[0]
+        detail_url = cards[sid]["url"]
+        if _canonical_event_url(provider, detail_url) != (sid, detail_url):
+            raise ValueError("VENUE_CAPTURE_DETAIL_ID_HOLD")
+        if not policy.can_fetch(agent, detail_url):
+            raise ValueError("VENUE_CAPTURE_ROBOTS_DETAIL_DENIED_HOLD")
+        _, detail = receive(detail_url, "detail.html", "text/html", LIMIT)
+        capture["details"][sid] = detail
+        report = review_venue_native_capture(capture, dest)
+        if provider + ":" + sid not in report["records"]:
+            raise ValueError("VENUE_CAPTURE_IDENTITY_REVIEW_HOLD")
+        decision = "ISOLATED_CAPTURE_REVIEW_ONLY"
+    except (ValueError, OSError) as exc:
+        reason = str(exc)
+    if capture["list"] is not None:
+        with (dest / "capture.json").open("x", encoding="utf-8") as out:
+            json.dump(capture, out, ensure_ascii=False, sort_keys=True)
+    diagnostics = {"kind": "VENUE_CAPTURE_TRANSPORT_REPLAY_V1",
+                   "decision": decision, "hold_reason": reason,
+                   "attempts": attempts, "request_gap_seconds": gap,
+                   "provider": provider, "run_id": run_id, "executor_id": executor_id,
+                   "transport_scope": "OFFLINE_INJECTED_UNVERIFIED",
+                   "native_get_allowed": False, "formal_publish_allowed": False,
+                   "new_official_get": 0, "accepted_fields": 0, "published": 0}
+    with (dest / "diagnostics.json").open("x", encoding="utf-8") as out:
+        json.dump(diagnostics, out, ensure_ascii=False, sort_keys=True)
+    return {"directory": str(dest), "diagnostics": diagnostics, "report": report}
 
 
 def main(argv=None):
