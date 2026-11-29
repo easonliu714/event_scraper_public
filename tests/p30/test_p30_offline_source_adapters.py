@@ -1366,5 +1366,39 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SOURCE_CANDIDATE_READ_CAS_HOLD"):
                 load_offline_candidate_lkg(root, first["sha256"])
 
+
+    def test_transcript_cli_rejects_tampered_bytes_and_cas(self):
+        import base64
+        from scripts.p30_offline_source_adapters import replay_venue_transcript
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            body = b"User-agent: *\nDisallow:\n"
+            url = "https://twtc.com.tw/robots.txt"
+            transcript = dict(kind="VENUE_OFFLINE_TRANSCRIPT_V1",
+                              provider="twtc", run_id="offline-test",
+                              executor_id="offline-test", responses=[dict(
+                                  requested_url=url, final_url=url, http_status=200,
+                                  content_type="text/plain",
+                                  observed_at="2026-11-29T21:00:00+08:00",
+                                  body_base64=base64.b64encode(body).decode("ascii"),
+                                  body_sha256="0" * 64)])
+            with self.assertRaisesRegex(ValueError, "VENUE_TRANSCRIPT_SHA_HOLD"):
+                replay_venue_transcript(transcript, root / "output")
+            self.assertFalse((root / "output").exists())
+            transcript["responses"][0]["body_sha256"] = hashlib.sha256(body).hexdigest()
+            manifest = root / "transcript.json"
+            manifest.write_text(json.dumps(transcript), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                 "--venue-native-transcript", str(manifest),
+                 "--transcript-output-root", str(root / "output"),
+                 "--candidate-root", str(root / "candidate")],
+                capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("CAS is forbidden", result.stderr)
+            self.assertFalse((root / "output").exists())
+            self.assertFalse((root / "candidate").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
