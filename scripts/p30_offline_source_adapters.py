@@ -1930,10 +1930,64 @@ def produce_venue_native_capture(*, provider, run_id, executor_id,
     return {"directory": str(dest), "diagnostics": diagnostics, "report": report}
 
 
+def replay_venue_transcript(transcript, output_root):
+    """Replay a bounded, hash-pinned transcript; never grant native access."""
+    import base64
+    import binascii
+
+    if (type(transcript) is not dict or set(transcript) != {
+            "kind", "provider", "run_id", "executor_id", "responses"}
+            or transcript["kind"] != "VENUE_OFFLINE_TRANSCRIPT_V1"
+            or type(transcript["responses"]) is not list
+            or not 1 <= len(transcript["responses"]) <= 3):
+        raise ValueError("VENUE_TRANSCRIPT_SCHEMA_HOLD")
+    responses = []
+    for row in transcript["responses"]:
+        if type(row) is not dict or set(row) != {
+                "requested_url", "final_url", "http_status", "content_type",
+                "observed_at", "body_base64", "body_sha256"}:
+            raise ValueError("VENUE_TRANSCRIPT_RESPONSE_HOLD")
+        encoded = row["body_base64"]
+        if type(encoded) is not str or len(encoded) > 4 * ((LIMIT + 2) // 3):
+            raise ValueError("VENUE_TRANSCRIPT_BODY_HOLD")
+        try:
+            body = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("VENUE_TRANSCRIPT_BODY_HOLD") from None
+        if hashlib.sha256(body).hexdigest() != row["body_sha256"]:
+            raise ValueError("VENUE_TRANSCRIPT_SHA_HOLD")
+        responses.append({**{k: v for k, v in row.items()
+                            if k not in ("body_base64", "body_sha256")}, "body": body})
+    consumed = 0
+
+    def transport(url):
+        nonlocal consumed
+        if consumed >= len(responses) or responses[consumed]["requested_url"] != url:
+            raise ValueError("VENUE_TRANSCRIPT_SEQUENCE_HOLD")
+        response = responses[consumed]
+        consumed += 1
+        return response
+
+    result = produce_venue_native_capture(
+        provider=transcript["provider"], run_id=transcript["run_id"],
+        executor_id=transcript["executor_id"], fixture_transport=transport,
+        output_root=output_root, mode="ISOLATED_TRANSPORT_REPLAY_ONLY")
+    result["transcript_consumed"] = consumed
+    result["transcript_total"] = len(responses)
+    if consumed != len(responses):
+        result["transcript_decision"] = "HOLD_UNUSED_TRANSCRIPT_RESPONSES"
+    else:
+        result["transcript_decision"] = result["diagnostics"]["decision"]
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline selected-source LIST+DETAIL; no GET/publish")
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--manifest", type=Path)
+    inputs.add_argument("--venue-native-transcript", type=Path,
+                        help="Offline hash-pinned transcript; no native GET or CAS")
+    parser.add_argument("--transcript-output-root", type=Path)
     inputs.add_argument("--venue-native-capture", type=Path,
                         help="Verify caller-supplied TWTC/CKSMH native receipts; REVIEW only")
     inputs.add_argument("--export-tpac-preview", action="store_true",
@@ -1954,6 +2008,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.expected_sha is not None and args.candidate_root is None:
         parser.error("--expected-sha requires --candidate-root")
+    if args.venue_native_transcript is not None:
+        if (args.transcript_output_root is None or args.fixture_root is not None
+                or args.candidate_root is not None or args.expected_sha is not None
+                or args.tpac_inventory_sha is not None):
+            parser.error("transcript requires isolated output root; CAS is forbidden")
+        with args.venue_native_transcript.open("rb") as stream:
+            raw = stream.read(4 * LIMIT + 65537)
+        if len(raw) > 4 * LIMIT + 65536:
+            raise ValueError("VENUE_TRANSCRIPT_SIZE_HOLD")
+        result = replay_venue_transcript(json.loads(raw), args.transcript_output_root)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0 if result["transcript_decision"] == "ISOLATED_CAPTURE_REVIEW_ONLY" else 2
+    if args.transcript_output_root is not None:
+        parser.error("--transcript-output-root requires --venue-native-transcript")
     if args.venue_native_capture is not None:
         if (args.fixture_root is None or args.candidate_root is not None
                 or args.expected_sha is not None or args.tpac_inventory_sha is not None):
