@@ -862,6 +862,17 @@ jobs:
           assert ledger['records']['tpac:event:2072']['fields']['show_start']['role']=='EVENT_SHOW_START'
           assert ledger['records']['tpac:program:2040']['fields']['show_start']['role']=='EVENT_SHOW_START'
           real_fields={key:ledger['records'][key]['fields'] for key in expected}
+          assert real_fields['tpac:event:1301']['category']['value']=='展覽'
+          assert real_fields['tpac:event:2072']['category']['value']=='專題導覽'
+          assert real_fields['tpac:program:2040']['category']['decision']=='HOLD'
+          for key,fragment,image in (
+              ('tpac:event:1301','尼龍線','95cc530ac9e095b288458ff287278ae5.jpg'),
+              ('tpac:event:2072','馬戲驚喜','9498cb4a7f8506bd80b6eb0dbc16d106.jpg'),
+              ('tpac:program:2040','藍盒子劇場','09ee4d4f78da20885c90bf57778e0106.jpg')):
+              f=real_fields[key]
+              assert f['description']['decision']=='REVIEW' and fragment in f['description']['value']
+              assert f['image']['decision']=='REVIEW' and f['image']['value'].endswith(image)
+          print('PASS_REAL_ARCHIVE_TWO_CATEGORIES_THREE_INTROS_THREE_VISIBLE_HERO_URLS')
           hours=real_fields['tpac:event:1301']['open_hours']
           assert hours['role']=='OPEN_HOURS' and hours['decision']=='REVIEW'
           value=hours['value']
@@ -1088,6 +1099,26 @@ jobs:
                           sample.replace('<p>','<p hidden>'),sample.replace('休展公告','不明文字')):
               assert _archived_exhibition_hours(BeautifulSoup(invalid,'html.parser').article) is None
           print('PASS_REAL_EXHIBITION_OVERNIGHT_HOURS_NOTICE_PWA_AND_NEGATIVES')
+          assert projected['tpac:event:1301']['type']=='展覽'
+          assert projected['tpac:event:2072']['type']=='專題導覽'
+          assert projected['tpac:program:2040']['type']=='其他'
+          for key,row in projected.items():
+              f=row['_candidate']['archive_provenance']['source_fields']
+              assert row['description']==f['description']['value']
+              assert row['img_url']==f['image']['value']
+              assert row['_candidate']['image_evidence']['source']==row['url']
+              assert row['_candidate']['image_evidence']['image_url']==row['img_url']
+              good=snapshot['candidates'][key]
+              for name,value in (('description','<script>bad</script>'),('image','https://foreign.example/a.jpg')):
+                  bad=deepcopy(good);bad['fields'][name]['value']=value
+                  try: _validate_tpac_archive_candidate(bad)
+                  except ValueError: pass
+                  else: raise AssertionError('INVALID_CONTENT_ACCEPTED')
+              bad=deepcopy(good);bad['fields']['image']['event_id']='9999'
+              try: _validate_tpac_archive_candidate(bad)
+              except ValueError: pass
+              else: raise AssertionError('FOREIGN_IMAGE_RECEIPT_ACCEPTED')
+          print('PASS_REAL_CONTENT_PWA_REVIEW_PROJECTION_AND_NEGATIVES')
           for row in preview:
               meta=row['_candidate']
               assert meta['scope']=='CANDIDATE_PREVIEW_ONLY' and meta['published'] is False
