@@ -1707,10 +1707,92 @@ def project_tpac_archive_preview(root, expected_sha):
     return preview
 
 
+
+def review_venue_native_capture(capture, fixture_root):
+    """Bridge caller-supplied native response bytes into the existing REVIEW parser.
+
+    This does NOT authenticate the executor, grant GET, or certify LIVE provenance.
+    Keep the original transport receipt in the report; the legacy fixture receipt
+    is merely an internal replay projection, never a replacement for it.
+    """
+    if (not isinstance(capture, dict) or set(capture) != {"kind", "provider", "list", "details"}
+            or capture["kind"] != "VENUE_NATIVE_CAPTURE_REVIEW_V1"
+            or capture["provider"] not in ("twtc", "cksmh")
+            or not isinstance(capture["details"], dict) or len(capture["details"]) > 1):
+        raise ValueError("VENUE_NATIVE_CAPTURE_SCHEMA_HOLD")
+    provider = capture["provider"]
+
+    def checked(record, sid=None):
+        if (not isinstance(record, dict) or set(record) != {"body_file", "receipt"}
+                or not isinstance(record["receipt"], dict)):
+            raise ValueError("VENUE_NATIVE_CAPTURE_SCHEMA_HOLD")
+        r = record["receipt"]
+        if (set(r) != {"requested_url", "final_url", "http_status", "content_type",
+                       "observed_at", "body_sha256", "run_id", "executor_id"}
+                or type(r["http_status"]) is not int or r["http_status"] != 200
+                or type(r["content_type"]) is not str
+                or r["content_type"].split(";")[0].strip().lower() != "text/html"
+                or any(type(r[k]) is not str or not re.fullmatch(
+                    r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", r[k])
+                    for k in ("run_id", "executor_id"))):
+            raise ValueError("VENUE_NATIVE_TRANSPORT_RECEIPT_HOLD")
+        requested, final = r["requested_url"], r["final_url"]
+        # Strict no-redirect first capture: canonicalization is not evidence
+        # of a response at the requested URL.
+        if type(requested) is not str or requested != final:
+            raise ValueError("VENUE_NATIVE_REDIRECT_HOLD")
+        if sid is None:
+            _list_url(provider, {"source_url": requested})
+        else:
+            parsed = _canonical_event_url(provider, requested)
+            if parsed is None or parsed[0] != sid:
+                raise ValueError("VENUE_NATIVE_DETAIL_ID_HOLD")
+        raw = _read_fixture(fixture_root, record["body_file"])
+        if not raw:
+            raise ValueError("VENUE_NATIVE_EMPTY_BODY_HOLD")
+        replay_receipt = {"evidence_class": "SEALED_OFFLINE_FIXTURE_ONLY",
+                          "source_url": requested, "observed_at": r["observed_at"],
+                          "body_sha256": r["body_sha256"]}
+        _receipt(raw, replay_receipt, requested)
+        return raw, replay_receipt
+
+    raw_list, list_receipt = checked(capture["list"])
+    cards = _owned_list(provider, raw_list)
+    if not cards:
+        raise ValueError("VENUE_NATIVE_EMPTY_LIST_HOLD")
+    details = {}
+    list_native = capture["list"]["receipt"]
+    for sid, record in capture["details"].items():
+        if sid not in cards:
+            raise ValueError("VENUE_NATIVE_DETAIL_NOT_IN_LIST_HOLD")
+        _, receipt = checked(record, sid)
+        native = record["receipt"]
+        if (native["run_id"] != list_native["run_id"]
+                or native["executor_id"] != list_native["executor_id"]
+                or datetime.fromisoformat(native["observed_at"]) <
+                   datetime.fromisoformat(list_native["observed_at"])):
+            raise ValueError("VENUE_NATIVE_CAPTURE_RUN_OR_TIME_HOLD")
+        details[sid] = {"detail_file": record["body_file"], "receipt": receipt}
+    report = replay_offline_sources({"mode": "SEALED_OFFLINE_REPLAY_ONLY", "sources": {
+        provider: {"list_file": capture["list"]["body_file"],
+                   "list_receipt": list_receipt, "details": details}}}, fixture_root)
+    report["native_capture_review"] = {
+        "provider": provider, "list_receipt": dict(list_native),
+        "detail_receipts": {sid: dict(record["receipt"])
+                            for sid, record in capture["details"].items()},
+        "executor_provenance": "UNVERIFIED_CALLER_SUPPLIED",
+        "native_get_allowed": False, "formal_publish_allowed": False,
+        "candidate_commit_allowed": False,
+    }
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Offline selected-source LIST+DETAIL; no GET/publish")
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--manifest", type=Path)
+    inputs.add_argument("--venue-native-capture", type=Path,
+                        help="Verify caller-supplied TWTC/CKSMH native receipts; REVIEW only")
     inputs.add_argument("--export-tpac-preview", action="store_true",
                         help="Read exact CAS and print historical TPAC PWA REVIEW array only")
     inputs.add_argument("--archive-index", type=Path,
@@ -1729,6 +1811,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.expected_sha is not None and args.candidate_root is None:
         parser.error("--expected-sha requires --candidate-root")
+    if args.venue_native_capture is not None:
+        if (args.fixture_root is None or args.candidate_root is not None
+                or args.expected_sha is not None or args.tpac_inventory_sha is not None):
+            parser.error("--venue-native-capture requires --fixture-root; CAS is forbidden")
+        capture = json.loads(args.venue_native_capture.read_text(encoding="utf-8"))
+        print(json.dumps(review_venue_native_capture(capture, args.fixture_root),
+                         ensure_ascii=False, sort_keys=True))
+        return 0
     if args.export_tpac_preview:
         if args.candidate_root is None or args.expected_sha is None or args.tpac_inventory_sha is not None:
             parser.error("--export-tpac-preview requires --candidate-root and --expected-sha only")
