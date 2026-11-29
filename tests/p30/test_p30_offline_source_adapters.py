@@ -44,6 +44,83 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             }
         return manifest
 
+    def test_venue_capture_producer_order_sealing_and_fail_closed(self):
+        from scripts.p30_offline_source_adapters import (
+            produce_venue_native_capture, review_venue_native_capture,
+            commit_offline_candidate_lkg)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            for provider, listing, detail, html in (
+                ("twtc", "https://twtc.com.tw/exhibition?p=home",
+                 "https://twtc.com.tw/exhibition_more.aspx?id=61000&p=home",
+                 '<table><tr><td>11/06 ~ 11/09</td><td><a href="https://twtc.com.tw/exhibition_more.aspx?id=61000&p=home">活動測試61000</a></td><td>主辦</td></tr></table>'),
+                ("cksmh", "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr",
+                 "https://event.culture.tw/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000",
+                 '<a href="https://event.culture.tw/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000">活動測試61000</a>'),
+            ):
+                robots = listing.split("/", 3)[0] + "//" + listing.split("/", 3)[2] + "/robots.txt"
+                urls = [robots, listing, detail]
+                def response(url, stamp, mime, body):
+                    return dict(requested_url=url, final_url=url, http_status=200,
+                                observed_at=stamp, content_type=mime, body=body)
+                original = {
+                    robots: response(robots, "2026-11-29T21:00:00+08:00", "text/plain",
+                                     b"User-agent: *\nDisallow:\nCrawl-delay: 10\n"),
+                    listing: response(listing, "2026-11-29T21:00:10+08:00", "text/html", html.encode()),
+                    detail: response(detail, "2026-11-29T21:00:20+08:00", "text/html",
+                                     "<h1>活動測試61000</h1><p>展出日期：2026/11/06 ~ 2026/11/09</p>".encode())}
+                calls = []
+                def run(data, mode="ISOLATED_TRANSPORT_REPLAY_ONLY"):
+                    calls.clear()
+                    def transport(url):
+                        calls.append(url)
+                        return data[url]
+                    return produce_venue_native_capture(provider=provider, run_id="replay-run-01",
+                        executor_id="fixture-executor-01", fixture_transport=transport,
+                        output_root=root, mode=mode)
+                with self.assertRaisesRegex(ValueError, "VENUE_CAPTURE_PREFLIGHT_HOLD"):
+                    run(original, "LIVE")
+                self.assertEqual(calls, [])
+                result = run(original)
+                self.assertEqual(calls, urls)
+                self.assertEqual(result["diagnostics"]["decision"], "ISOLATED_CAPTURE_REVIEW_ONLY")
+                self.assertFalse(result["diagnostics"]["native_get_allowed"])
+                dest = Path(result["directory"])
+                self.assertEqual((dest / "list.html").read_bytes(), original[listing]["body"])
+                self.assertEqual((dest / "detail.html").read_bytes(), original[detail]["body"])
+                self.assertEqual((dest / "robots.txt").read_bytes(), original[robots]["body"])
+                capture = json.loads((dest / "capture.json").read_text(encoding="utf-8"))
+                report = review_venue_native_capture(capture, dest)
+                self.assertEqual(report, result["report"])
+                self.assertEqual(report["scope"], "VENUE_NATIVE_CAPTURE_REVIEW_ONLY")
+                with self.assertRaisesRegex(ValueError, "SOURCE_CANDIDATE_AUTHORITY_HOLD"):
+                    commit_offline_candidate_lkg(report, root)
+                self.assertFalse((root / "_isolated_multi_source_candidates").exists())
+                cases = [
+                    (robots, "body", b"User-agent: *\nDisallow: /\n",
+                     "VENUE_CAPTURE_ROBOTS_LIST_DENIED_HOLD", 1),
+                    (robots, "body", b"User-agent: *\nDisallow:\nCrawl-delay: 90\n",
+                     "VENUE_CAPTURE_ROBOTS_RATE_HOLD", 1),
+                    (listing, "http_status", 403, "VENUE_CAPTURE_HTTP_403_STOP", 2),
+                    (listing, "http_status", 429, "VENUE_CAPTURE_HTTP_429_STOP", 2),
+                    (listing, "final_url", "https://example.org/", "VENUE_CAPTURE_REDIRECT_HOLD", 2),
+                    (listing, "observed_at", "2026-11-29T21:00:01+08:00",
+                     "VENUE_CAPTURE_REQUEST_GAP_HOLD", 2),
+                    (detail, "http_status", 429, "VENUE_CAPTURE_HTTP_429_STOP", 3),
+                    (detail, "body", b"<h1>Wrong event</h1>", "VENUE_CAPTURE_IDENTITY_REVIEW_HOLD", 3),
+                ]
+                for url, key, value, reason, count in cases:
+                    bad = copy.deepcopy(original)
+                    bad[url][key] = value
+                    held = run(bad)
+                    self.assertEqual(calls, urls[:count])
+                    self.assertEqual(held["diagnostics"]["decision"], "HOLD")
+                    self.assertEqual(held["diagnostics"]["hold_reason"], reason)
+                    self.assertFalse(held["diagnostics"]["native_get_allowed"])
+                    self.assertNotEqual(held["directory"], result["directory"])
+                self.assertEqual((dest / "list.html").read_bytes(), original[listing]["body"])
+            self.assertFalse((root / "docs").exists())
+
     def test_venue_native_capture_receipts_readonly_cli_and_negatives(self):
         from scripts.p30_offline_source_adapters import review_venue_native_capture
         with tempfile.TemporaryDirectory() as td:
