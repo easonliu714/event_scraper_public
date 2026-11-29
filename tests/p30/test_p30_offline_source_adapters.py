@@ -44,6 +44,76 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             }
         return manifest
 
+    def test_venue_native_capture_receipts_readonly_cli_and_negatives(self):
+        from scripts.p30_offline_source_adapters import review_venue_native_capture
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            sid = "61000"
+            stamp = "2026-11-26T21:00:00+08:00"
+            for provider, list_url, detail_url, html in (
+                ("twtc", "https://twtc.com.tw/exhibition?p=home",
+                 "https://twtc.com.tw/exhibition_more.aspx?id=61000&p=home",
+                 '<table><tr><td>11/06 ~ 11/09</td><td><a href="https://twtc.com.tw/exhibition_more.aspx?id=61000&p=home">活動測試61000</a></td><td>主辦</td></tr></table>'),
+                ("cksmh", "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr",
+                 "https://event.culture.tw/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000",
+                 '<a href="https://event.culture.tw/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000">活動測試61000</a>'),
+            ):
+                def record(name, body, url, observed_at=stamp):
+                    (root / name).write_bytes(body)
+                    return {"body_file": name, "receipt": {
+                        "requested_url": url, "final_url": url, "http_status": 200,
+                        "content_type": "text/html; charset=utf-8",
+                        "body_sha256": hashlib.sha256(body).hexdigest(),
+                        "observed_at": observed_at, "run_id": "native-run-001",
+                        "executor_id": "native-executor-001"}}
+                capture = {"kind": "VENUE_NATIVE_CAPTURE_REVIEW_V1", "provider": provider,
+                           "list": record(provider + "-list.html", html.encode(), list_url),
+                           "details": {sid: record(provider + "-detail.html",
+                               "<h1>活動測試61000</h1><p>展出日期：2026/11/06 ~ 2026/11/09</p>".encode(),
+                               detail_url)}}
+                report = review_venue_native_capture(capture, root)
+                self.assertEqual(report["listed_identities"][provider], [provider + ":" + sid])
+                self.assertEqual(report["native_capture_review"]["list_receipt"],
+                                 capture["list"]["receipt"])
+                self.assertEqual(report["native_capture_review"]["detail_receipts"][sid],
+                                 capture["details"][sid]["receipt"])
+                self.assertEqual(report["native_capture_review"]["executor_provenance"],
+                                 "UNVERIFIED_CALLER_SUPPLIED")
+                self.assertFalse(report["native_capture_review"]["native_get_allowed"])
+                self.assertFalse(report["native_capture_review"]["candidate_commit_allowed"])
+                self.assertEqual((report["new_official_get"], report["accepted_fields"],
+                                  report["published"]), (0, 0, 0))
+                if provider == "twtc":
+                    self.assertEqual(report["records"]["twtc:" + sid]["fields"]["activity_period"]["value"],
+                                     ["2026-11-06", "2026-11-09"])
+                for key, value, reason in (
+                    ("final_url", "https://example.org/", "VENUE_NATIVE_REDIRECT_HOLD"),
+                    ("http_status", 429, "VENUE_NATIVE_TRANSPORT_RECEIPT_HOLD"),
+                    ("content_type", "application/json", "VENUE_NATIVE_TRANSPORT_RECEIPT_HOLD"),
+                    ("body_sha256", "0" * 64, "SOURCE_RECEIPT_PROVENANCE_HOLD"),
+                    ("run_id", "other-run-001", "VENUE_NATIVE_CAPTURE_RUN_OR_TIME_HOLD"),
+                    ("observed_at", "2026-11-26T20:00:00+08:00", "VENUE_NATIVE_CAPTURE_RUN_OR_TIME_HOLD"),
+                ):
+                    bad = copy.deepcopy(capture)
+                    bad["details"][sid]["receipt"][key] = value
+                    with self.assertRaisesRegex(ValueError, reason):
+                        review_venue_native_capture(bad, root)
+                bad = copy.deepcopy(capture)
+                bad["details"]["61001"] = bad["details"].pop(sid)
+                with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_DETAIL_NOT_IN_LIST_HOLD"):
+                    review_venue_native_capture(bad, root)
+                cap = root / (provider + "-capture.json")
+                cap.write_text(json.dumps(capture, ensure_ascii=False), encoding="utf-8")
+                command = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                           "--venue-native-capture", str(cap), "--fixture-root", str(root)]
+                self.assertEqual(json.loads(subprocess.check_output(command, text=True)), report)
+                denied = subprocess.run(command + ["--candidate-root", str(root)],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertIn("CAS is forbidden", denied.stderr)
+                self.assertFalse((root / "_isolated_multi_source_candidates").exists())
+                self.assertFalse((root / "docs").exists())
+
     def test_venue_backlog_restart_archive_fairness_and_legacy_compatibility(self):
         from scripts.p30_offline_source_adapters import (
             commit_offline_candidate_lkg,load_offline_candidate_lkg,
