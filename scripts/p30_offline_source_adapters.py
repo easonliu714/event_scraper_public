@@ -812,6 +812,9 @@ def _validate_tpac_archive_candidate(row):
                "show_count": {"SOURCE_SHOW_COUNT"},
                "show_times": {"SOURCE_SHOW_STARTS"},
                "open_hours": {"OPEN_HOURS"},
+               "category": {"SOURCE_EVENT_CATEGORY"},
+               "description": {"EVENT_DESCRIPTION"},
+               "image": {"EVENT_IMAGE"},
                "activity_period": {"ACTIVITY_PERIOD", "EXHIBITION_PERIOD"},
                "venue": {"EVENT_VENUE_SPACE"},
                "price": {"EVENT_ADVERTISED_PRICE_RANGE_NTD", "EVENT_GENERAL_ADMISSION_PRICE_RANGE"}}
@@ -822,13 +825,16 @@ def _validate_tpac_archive_candidate(row):
                                          {"title", "date", "show_start", "show_count", "show_times",
                                           "activity_period", "price", "venue", "description", "image"},
                                          {"title", "date", "show_start", "show_count", "show_times",
-                                          "activity_period", "price", "venue", "description", "image", "open_hours"})
+                                          "activity_period", "price", "venue", "description", "image", "open_hours"},
+                                         {"title", "date", "show_start", "show_count", "show_times",
+                                          "activity_period", "price", "venue", "description", "image", "open_hours", "category"})
             or (bool(fields) != ev["archive_detail_current"])
             or (fields and "title" not in fields)):
         raise ValueError("SOURCE_TPAC_ARCHIVE_FIELD_HOLD")
     from scripts.p30_tpac_multi_event_refresh import (_valid_archived_venue_price,
                                                      _validate_archived_show_times,
-                                                     _validate_archived_open_hours)
+                                                     _validate_archived_open_hours,
+                                                     _valid_archived_content)
     _validate_archived_show_times(fields)
     _validate_archived_open_hours(fields, catalog)
     for name, field in fields.items():
@@ -844,6 +850,9 @@ def _validate_tpac_archive_candidate(row):
         if name in ("venue", "price") and not _valid_archived_venue_price(
                 name, field["role"], field["value"], catalog):
             raise ValueError("SOURCE_TPAC_ARCHIVE_FIELD_HOLD")
+        if name in ("category", "description", "image") and not _valid_archived_content(
+                name, field["role"], field["value"], catalog):
+            raise ValueError("SOURCE_TPAC_ARCHIVE_CONTENT_FIELD_HOLD")
         try:
             if datetime.fromisoformat(field["observed_at"]).utcoffset() is None:
                 raise ValueError("naive")
@@ -1597,6 +1606,14 @@ def project_tpac_archive_preview(root, expected_sha):
             raw[key] = value
             meta["field_evidence"][key] = {"value": value, "role": role,
                 "source": url, "observed_at": stamp, "decision": "REVIEW"}
+        if "category" in fields:
+            raw["type"] = fields["category"]["value"]
+        else:
+            meta["hold_reasons"].append("OFFICIAL_CATEGORY_NOT_PROVEN")
+        if "description" in fields:
+            display("description", fields["description"]["value"], "EVENT_DESCRIPTION")
+        else:
+            meta["hold_reasons"].append("OFFICIAL_DESCRIPTION_NOT_PROVEN")
         period = fields.get("activity_period")
         show = fields.get("show_start")
         if period:
@@ -1631,11 +1648,22 @@ def project_tpac_archive_preview(root, expected_sha):
     # Detail evidence is an allowlisted projection, never arbitrary HTML.
     for raw, normalized in zip(inputs, preview):
         meta = normalized["_candidate"]
-        if any(normalized[key] != raw[key] for key in ("date", "location", "price") if key in raw):
+        if any(normalized[key] != raw[key] for key in ("date", "location", "price", "description", "type") if key in raw):
             raise ValueError("TPAC_PREVIEW_FIELD_LOSS_HOLD")
         source = provenance[meta["record_id"]]
         meta["archive_provenance"] = source
         original = source["source_fields"]
+        # The generic L7 normalizer intentionally drops unvalidated images.
+        # Restore only the exact validated TPAC hero receipt; existing L8
+        # candidateReviewImage enforces same-event source and REVIEW.
+        if "image" in original:
+            receipt = original["image"]
+            normalized["img_url"] = receipt["value"]
+            meta["image_evidence"] = {"role": "EVENT_IMAGE", "image_url": receipt["value"],
+                "source": normalized["url"], "observed_at": receipt["observed_at"],
+                "decision": "REVIEW"}
+        else:
+            meta["hold_reasons"].append("OFFICIAL_HERO_NOT_PROVEN")
         detail = []
         for key, label, role in (("show_start", "首場開始（歷史）", "EVENT_DATE"),
                                   ("activity_period", "活動期間（歷史）", "VENUE_EVENT_DATE"),
