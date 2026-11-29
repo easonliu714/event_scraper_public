@@ -1873,7 +1873,7 @@ def produce_venue_native_capture(*, provider, run_id, executor_id,
     try:
         robots, _ = receive(robots_url, "robots.txt", "text/plain", 65536)
         lines = robots.decode("utf-8", "strict").splitlines()
-        if not any(re.match(r"(?i)^\\s*user-agent\\s*:", line) for line in lines):
+        if not any(re.match(r"(?i)^\s*user-agent\s*:", line) for line in lines):
             raise ValueError("VENUE_CAPTURE_ROBOTS_SCHEMA_HOLD")
         policy = RobotFileParser()
         policy.parse(lines)
@@ -1881,7 +1881,7 @@ def produce_venue_native_capture(*, provider, run_id, executor_id,
         for directive, getter in (("crawl-delay", policy.crawl_delay),
                                   ("request-rate", policy.request_rate)):
             values = [getter(agent), getter("*")]
-            if any(re.match(r"(?i)^\\s*" + directive + r"\\s*:", line)
+            if any(re.match(r"(?i)^\s*" + directive + r"\s*:", line)
                    for line in lines) and not any(v is not None for v in values):
                 raise ValueError("VENUE_CAPTURE_ROBOTS_RATE_HOLD")
         for who in (agent, "*"):
