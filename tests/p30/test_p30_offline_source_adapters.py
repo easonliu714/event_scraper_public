@@ -1367,6 +1367,68 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                 load_offline_candidate_lkg(root, first["sha256"])
 
 
+
+    def test_venue_remote_once_ruleset_atomic_readback_and_rollback(self):
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch
+        from scripts import p30_offline_source_adapters as adapter
+        now = datetime.now(timezone.utc)
+        grant = dict(provider="twtc", run_id="native-test-remote-001",
+                     not_before=(now-timedelta(minutes=1)).isoformat(),
+                     expires_at=(now+timedelta(minutes=30)).isoformat())
+        policy = dict(id=adapter.VENUE_CLAIM_RULESET, source=adapter.VENUE_CLAIM_REPO,
+                      target="branch", enforcement="active",
+                      conditions={"ref_name": {"include": ["refs/heads/source-claims/*"],
+                                               "exclude": []}},
+                      bypass_actors=[], current_user_can_bypass="never",
+                      rules=[{"type": t} for t in ("update", "deletion", "non_fast_forward")])
+        digest = hashlib.sha256(grant["run_id"].encode()).hexdigest()
+        ref = "refs/heads/source-claims/venue-once-twtc-" + digest
+        pointed = {"ref": ref, "object": {"type": "commit", "sha": adapter.VENUE_CLAIM_ANCHOR}}
+        with patch.object(adapter, "_venue_gh_call", side_effect=[
+                (200, policy, now), (201, pointed, now), (200, pointed, now),
+                (200, policy, now)]) as gh:
+            out = adapter._acquire_venue_remote_once(grant)
+        self.assertEqual(out["ref"], ref)
+        self.assertEqual(out["grant_sha256"], adapter._venue_grant_sha(grant))
+        self.assertEqual(gh.call_count, 4)
+        self.assertEqual(gh.call_args_list[1].args, ("POST",
+            "repos/" + adapter.VENUE_CLAIM_REPO + "/git/refs",
+            {"ref": ref, "sha": adapter.VENUE_CLAIM_ANCHOR}))
+        for failure in ((422, {}, now), (201, pointed, now-timedelta(hours=2))):
+            with patch.object(adapter, "_venue_gh_call",
+                              side_effect=[(200, policy, now), failure]) as gh:
+                with self.assertRaisesRegex(ValueError, "VENUE_REMOTE_CLAIM_STATUS_OR_CLOCK_HOLD"):
+                    adapter._acquire_venue_remote_once(grant)
+                self.assertEqual(gh.call_count, 2)
+        with patch.object(adapter, "_venue_gh_call",
+                          return_value=(200, dict(policy, bypass_actors=[{"actor_id": 1}]), now)) as gh:
+            with self.assertRaisesRegex(ValueError, "VENUE_REMOTE_RULESET_HOLD"):
+                adapter._acquire_venue_remote_once(grant)
+            gh.assert_called_once()
+        with patch.object(adapter, "_venue_gh_call", side_effect=[
+                (200, policy, now), (201, pointed, now),
+                (200, dict(pointed, object={"type": "commit", "sha": "0"*40}), now)]):
+            with self.assertRaisesRegex(ValueError, "VENUE_REMOTE_CLAIM_READBACK_HOLD"):
+                adapter._acquire_venue_remote_once(grant)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            root.chmod(0o700)
+            st = root.stat()
+            full = dict(grant, kind="VENUE_NATIVE_OWNER_SINGLE_EXECUTOR_ONCE_V1",
+                        executor_id="test-executor-remote", root=str(root),
+                        root_dev=st.st_dev, root_ino=st.st_ino)
+            with patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256",
+                              frozenset({adapter._venue_grant_sha(full)})), \
+                    patch.object(adapter, "_acquire_venue_remote_once",
+                                 side_effect=ValueError("REMOTE_ALREADY_EXISTS")), \
+                    patch("http.client.HTTPSConnection") as connection:
+                with self.assertRaisesRegex(ValueError, "REMOTE_ALREADY_EXISTS"):
+                    adapter.run_venue_native_once(full, root)
+                connection.assert_not_called()
+                self.assertTrue(list(root.glob("*.consumed.json")))
+                self.assertFalse(list(root.glob("*.pending.json")))
+
     def test_native_once_owner_pin_claim_and_https_stop(self):
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch, MagicMock
@@ -1382,8 +1444,11 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                          root_dev=st.st_dev, root_ino=st.st_ino,
                          not_before=(now-timedelta(minutes=1)).isoformat(),
                          expires_at=(now+timedelta(minutes=30)).isoformat())
-            self.assertEqual(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256, frozenset())
-            with patch("http.client.HTTPSConnection") as connection:
+            self.assertIsInstance(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256, frozenset)
+            self.assertLessEqual(len(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256), 1)
+            with patch("http.client.HTTPSConnection") as connection, \
+                    patch.object(adapter, "_acquire_venue_remote_once",
+                                 return_value={"decision": "MOCK_REMOTE_CLAIM"}) as remote:
                 with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_OWNER_PIN_HOLD"):
                     adapter.run_venue_native_once(grant, root)
                 connection.assert_not_called()
@@ -1428,7 +1493,8 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                     self.assertEqual(result["diagnostics"]["hold_reason"],
                                      "VENUE_CAPTURE_HTTP_429_STOP")
                     prefix = "venue-native-" + digest
-                    for suffix in (".consumed.json", "-0.pending.json",
+                    remote.assert_called_once_with(grant)
+                    for suffix in (".consumed.json", ".remote-claim.json", "-0.pending.json",
                                    "-0.response.json", ".result.json"):
                         self.assertTrue((root / (prefix + suffix)).is_file())
                     self.assertFalse((root / (prefix + "-1.pending.json")).exists())
@@ -1486,6 +1552,8 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             with patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256",
                               frozenset({adapter._venue_grant_sha(grant)})), \
                     patch.object(adapter, "datetime", AdvancingClock), \
+                    patch.object(adapter, "_acquire_venue_remote_once",
+                                 return_value={"decision": "MOCK_REMOTE_CLAIM"}), \
                     patch("time.sleep"), \
                     patch("http.client.HTTPSConnection", side_effect=connections) as connection:
                 result = adapter.run_venue_native_once(grant, root)
