@@ -1958,13 +1958,110 @@ def _venue_grant_sha(grant):
                                     separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
+
+VENUE_CLAIM_REPO = "easonliu714/event_scraper_public"
+VENUE_CLAIM_RULESET = 27026973
+VENUE_CLAIM_ANCHOR = "9ecc4fc572483983234aa8d2fa47b2d6470b8e5c"
+
+
+def _venue_gh_call(method, path, payload=None):
+    """Authenticated GitHub metadata only; never print credentials or retry."""
+    import os
+    import subprocess
+    from datetime import timezone
+    from email.utils import parsedate_to_datetime
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_PAGER="cat", NO_COLOR="1")
+    env.pop("GH_DEBUG", None)
+    cmd = ["gh", "api", "--hostname", "github.com", "--include",
+           "--method", method, path]
+    raw = None
+    if payload is not None:
+        cmd += ["--input", "-"]
+        raw = json.dumps(payload, sort_keys=True)
+    proc = subprocess.run(cmd, input=raw, capture_output=True, text=True,
+                          timeout=30, env=env)
+    # No second attempt on timeout, authentication failure or ambiguous output.
+    if proc.returncode:
+        raise ValueError("VENUE_REMOTE_CLAIM_HTTP_OR_AUTH_HOLD")
+    header, separator, body = proc.stdout.replace("\r\n", "\n").partition("\n\n")
+    if not separator:
+        raise ValueError("VENUE_REMOTE_CLAIM_RESPONSE_HOLD")
+    lines = header.splitlines()
+    match = re.fullmatch(r"HTTP/[0-9.]+\s+([0-9]{3})(?:\s+.*)?", lines[0])
+    dates = [line.split(":", 1)[1].strip() for line in lines[1:]
+             if line.lower().startswith("date:")]
+    if match is None or len(dates) != 1:
+        raise ValueError("VENUE_REMOTE_CLAIM_RESPONSE_HOLD")
+    stamp = parsedate_to_datetime(dates[0])
+    if stamp.utcoffset() is None:
+        raise ValueError("VENUE_REMOTE_CLAIM_SERVER_CLOCK_HOLD")
+    return int(match.group(1)), json.loads(body), stamp.astimezone(timezone.utc)
+
+
+def _acquire_venue_remote_once(grant):
+    """One protected permanent ref per approved run, not a rolling host lease.
+
+    This gate is restricted to the pinned one-shot grant. Ruleset admin changes
+    are outside the trust boundary; no general TPAC or recurring authority.
+    """
+    from datetime import timezone
+    start = datetime.fromisoformat(grant["not_before"])
+    end = datetime.fromisoformat(grant["expires_at"])
+    prefix = "repos/" + VENUE_CLAIM_REPO
+    run_digest = hashlib.sha256(grant["run_id"].encode()).hexdigest()
+    branch = "source-claims/venue-once-" + grant["provider"] + "-" + run_digest
+    ref = "refs/heads/" + branch
+
+    def call(method, path, expected, payload=None):
+        status, body, server_at = _venue_gh_call(method, prefix + path, payload)
+        if (status != expected or type(body) is not dict
+                or not start <= server_at < end
+                or abs((datetime.now(timezone.utc) - server_at).total_seconds()) > 120):
+            raise ValueError("VENUE_REMOTE_CLAIM_STATUS_OR_CLOCK_HOLD")
+        return body, server_at
+
+    def verify_ruleset():
+        policy, _ = call("GET", "/rulesets/" + str(VENUE_CLAIM_RULESET), 200)
+        if (policy.get("id") != VENUE_CLAIM_RULESET
+                or policy.get("source") != VENUE_CLAIM_REPO
+                or policy.get("target") != "branch"
+                or policy.get("enforcement") != "active"
+                or policy.get("conditions") != {"ref_name": {
+                    "include": ["refs/heads/source-claims/*"], "exclude": []}}
+                or policy.get("bypass_actors") != []
+                or policy.get("current_user_can_bypass") != "never"
+                or {rule.get("type") for rule in policy.get("rules", [])} != {
+                    "update", "deletion", "non_fast_forward"}):
+            raise ValueError("VENUE_REMOTE_RULESET_HOLD")
+
+    verify_ruleset()
+    # A successful CREATE (201) is required on THIS invocation. A preexisting
+    # ref, even with an identical SHA, is never a successful acquisition.
+    created, server_at = call("POST", "/git/refs", 201,
+                              {"ref": ref, "sha": VENUE_CLAIM_ANCHOR})
+
+    def bind(value):
+        if (value.get("ref") != ref or value.get("object", {}).get("type") != "commit"
+                or value.get("object", {}).get("sha") != VENUE_CLAIM_ANCHOR):
+            raise ValueError("VENUE_REMOTE_CLAIM_READBACK_HOLD")
+
+    bind(created)
+    observed, _ = call("GET", "/git/ref/heads/" + branch, 200)
+    bind(observed)
+    verify_ruleset()
+    return {"ref": ref, "anchor_sha": VENUE_CLAIM_ANCHOR,
+            "ruleset_id": VENUE_CLAIM_RULESET, "created_at": server_at.isoformat(),
+            "grant_sha256": _venue_grant_sha(grant),
+            "decision": "REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK"}
+
+
 def run_venue_native_once(grant, output_root):
     """One-shot native HTTPS binding. No live authority is shipped in this revision.
 
     The pinned grant binds a private POSIX directory on the approved executor.
-    The local O_EXCL tombstone is durable, not a cross-host claim. A separately
-    verified single-executor deployment and protection against directory rollback
-    are required before Owner pins a grant. No retry, redirect, cookies or CAS.
+    The local O_EXCL tombstone and protected GitHub create-ref must both succeed.
+    This is a one-shot remote fence under the unchanged ruleset and Owner's
+    sole-executor deployment; not a recurring cross-host lease. No retry, redirect, cookies or CAS.
     """
     import http.client
     import os
@@ -2040,6 +2137,11 @@ def run_venue_native_once(grant, output_root):
                  {"grant_sha256": digest, "source_host": host, "state": "SOURCE_ONCE_CONSUMED"})
         except FileExistsError:
             raise ValueError("VENUE_NATIVE_SOURCE_ALREADY_CONSUMED_HOLD") from None
+        # A local rollback cannot recover the permanent remote claim. Any
+        # uncertain GitHub response consumes the local grant and stops.
+        remote_claim = _acquire_venue_remote_once(grant)
+        seal("venue-native-" + digest + ".remote-claim.json", remote_claim)
+        check_window()
         robots_url = "https://" + host + "/robots.txt"
         list_url = {"twtc": "https://twtc.com.tw/exhibition?p=home",
                     "cksmh": "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr"}[provider]
@@ -2113,6 +2215,7 @@ def run_venue_native_once(grant, output_root):
         # Shared parser remains REVIEW only. Separate reserved attempts from
         # observed HTTP responses; never turn them into FIELD/PUBLISH authority.
         native = {"kind": "VENUE_NATIVE_ATTEMPT_REVIEW_V1", "grant_sha256": digest,
+                  "remote_claim": remote_claim,
                   "attempts": attempts, "network_attempts": len(attempts),
                   "observed_http_responses": sum("http_status" in a for a in attempts),
                   "formal_publish_allowed": False, "candidate_commit_allowed": False,
