@@ -1367,6 +1367,132 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                 load_offline_candidate_lkg(root, first["sha256"])
 
 
+    def test_native_once_owner_pin_claim_and_https_stop(self):
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch, MagicMock
+        from scripts import p30_offline_source_adapters as adapter
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            root.chmod(0o700)
+            now = datetime.now(timezone.utc)
+            st = root.stat()
+            grant = dict(kind="VENUE_NATIVE_OWNER_SINGLE_EXECUTOR_ONCE_V1",
+                         provider="twtc", run_id="native-test-001",
+                         executor_id="test-executor-001", root=str(root),
+                         root_dev=st.st_dev, root_ino=st.st_ino,
+                         not_before=(now-timedelta(minutes=1)).isoformat(),
+                         expires_at=(now+timedelta(minutes=30)).isoformat())
+            self.assertEqual(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256, frozenset())
+            with patch("http.client.HTTPSConnection") as connection:
+                with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_OWNER_PIN_HOLD"):
+                    adapter.run_venue_native_once(grant, root)
+                connection.assert_not_called()
+                self.assertEqual(list(root.iterdir()), [])
+                grantfile = root / "grant.json"
+                grantfile.write_text(json.dumps(grant), encoding="utf-8")
+                cmd = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                       "--venue-native-once", str(grantfile), "--native-output-root", str(root)]
+                denied = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertIn("VENUE_NATIVE_OWNER_PIN_HOLD", denied.stderr)
+                self.assertEqual(list(root.iterdir()), [grantfile])
+                cas = subprocess.run(cmd + ["--candidate-root", str(root)],
+                                     capture_output=True, text=True, timeout=30)
+                self.assertNotEqual(cas.returncode, 0)
+                self.assertIn("CAS is forbidden", cas.stderr)
+                digest = adapter._venue_grant_sha(grant)
+                with patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256", frozenset({digest})):
+                    tampered = dict(grant, run_id="other-run-001")
+                    with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_OWNER_PIN_HOLD"):
+                        adapter.run_venue_native_once(tampered, root)
+                    with tempfile.TemporaryDirectory() as other:
+                        with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_EXECUTOR_ROOT_HOLD"):
+                            adapter.run_venue_native_once(grant, Path(other).resolve())
+                    connection.assert_not_called()
+                    response = MagicMock()
+                    response.status = 429
+                    response.getheader.side_effect = lambda k, default=None: (
+                        "120" if k == "Retry-After" else default)
+                    connection.return_value.getresponse.return_value = response
+                    result = adapter.run_venue_native_once(grant, root)
+                    connection.assert_called_once()
+                    self.assertEqual(connection.call_args.args, ("twtc.com.tw",))
+                    connection.return_value.request.assert_called_once()
+                    self.assertEqual(connection.return_value.request.call_args.args,
+                                     ("GET", "/robots.txt"))
+                    response.read.assert_not_called()
+                    native = result["native_attempt_review"]
+                    self.assertEqual(native["decision"], "HOLD")
+                    self.assertEqual(native["network_attempts"], 1)
+                    self.assertEqual(native["attempts"][0]["retry_after"], "120")
+                    self.assertEqual(result["diagnostics"]["hold_reason"],
+                                     "VENUE_CAPTURE_HTTP_429_STOP")
+                    prefix = "venue-native-" + digest
+                    for suffix in (".consumed.json", "-0.pending.json",
+                                   "-0.response.json", ".result.json"):
+                        self.assertTrue((root / (prefix + suffix)).is_file())
+                    self.assertFalse((root / (prefix + "-1.pending.json")).exists())
+                    with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_GRANT_ALREADY_CONSUMED_HOLD"):
+                        adapter.run_venue_native_once(grant, root)
+                    connection.assert_called_once()
+                self.assertFalse((root / "docs").exists())
+                self.assertFalse((root / "_isolated_multi_source_candidates").exists())
+
+    def test_native_once_full_protocol_with_mock_https(self):
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch, MagicMock
+        from scripts import p30_offline_source_adapters as adapter
+        now = datetime.now(timezone.utc)
+        class AdvancingClock(datetime):
+            tick = now
+            @classmethod
+            def now(cls, tz=None):
+                cls.tick += timedelta(seconds=65)
+                return cls.tick
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            root.chmod(0o700)
+            st = root.stat()
+            grant = dict(kind="VENUE_NATIVE_OWNER_SINGLE_EXECUTOR_ONCE_V1",
+                         provider="cksmh", run_id="native-test-002",
+                         executor_id="test-executor-001", root=str(root),
+                         root_dev=st.st_dev, root_ino=st.st_ino,
+                         not_before=now.isoformat(),
+                         expires_at=(now+timedelta(minutes=50)).isoformat())
+            bodies = [b"User-agent: *\nDisallow:\nCrawl-delay: 10\n",
+                      '<a href="https://event.culture.tw/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000">活動測試61000</a>'.encode(),
+                      "<h1>活動測試61000</h1><p>展出日期：2026/11/06 ~ 2026/11/09</p>".encode()]
+            connections = []
+            for i, body in enumerate(bodies):
+                conn = MagicMock()
+                response = conn.getresponse.return_value
+                response.status = 200
+                mime = "text/plain" if i == 0 else "text/html"
+                response.getheader.side_effect = lambda k, default=None, m=mime: (
+                    m if k == "Content-Type" else default)
+                response.read.return_value = body
+                connections.append(conn)
+            with patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256",
+                              frozenset({adapter._venue_grant_sha(grant)})), \
+                    patch.object(adapter, "datetime", AdvancingClock), \
+                    patch("time.sleep"), \
+                    patch("http.client.HTTPSConnection", side_effect=connections) as connection:
+                result = adapter.run_venue_native_once(grant, root)
+            self.assertEqual(connection.call_count, 3)
+            self.assertEqual([c.request.call_args.args for c in connections],
+                             [("GET", "/robots.txt"),
+                              ("GET", "/mocweb/reg/CKSMH/Query.list.ctr"),
+                              ("GET", "/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000")])
+            native = result["native_attempt_review"]
+            self.assertEqual(native["decision"], "NATIVE_CAPTURE_REVIEW_ONLY")
+            self.assertEqual(native["network_attempts"], 3)
+            self.assertFalse(native["formal_publish_allowed"])
+            self.assertFalse(native["candidate_commit_allowed"])
+            self.assertIn("cksmh:61000", result["report"]["records"])
+            dest = Path(result["directory"])
+            for name, body in zip(("robots.txt", "list.html", "detail.html"), bodies):
+                self.assertEqual((dest / name).read_bytes(), body)
+
     def test_transcript_cli_positive_and_stop_contract(self):
         import base64
         with tempfile.TemporaryDirectory() as td:
