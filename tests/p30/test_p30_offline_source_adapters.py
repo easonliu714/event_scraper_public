@@ -1455,11 +1455,11 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
         from scripts import p30_offline_source_adapters as adapter
         now = datetime.now(timezone.utc)
         class AdvancingClock(datetime):
-            tick = now
             @classmethod
             def now(cls, tz=None):
                 cls.tick += timedelta(seconds=65)
                 return cls.tick
+        AdvancingClock.tick = now
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
             root.chmod(0o700)
