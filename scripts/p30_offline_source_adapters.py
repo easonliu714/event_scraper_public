@@ -1950,7 +1950,7 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
 
 # Empty by design: a new, independent Owner-approved commit must pin the
 # canonical grant SHA. Neither a CLI flag nor an input file can add a pin.
-VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset()
+VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset({"55828f998c5aed3d47b9fa8a6b657ec688a424054ebf2c7cae1711f428bd5cc1"})
 
 
 def _venue_grant_sha(grant):
@@ -2056,7 +2056,7 @@ def _acquire_venue_remote_once(grant):
 
 
 def run_venue_native_once(grant, output_root):
-    """One-shot native HTTPS binding. No live authority is shipped in this revision.
+    """One-shot native HTTPS binding. Only the exact Owner-approved grant pin is admitted.
 
     The pinned grant binds a private POSIX directory on the approved executor.
     The local O_EXCL tombstone and protected GitHub create-ref must both succeed.
