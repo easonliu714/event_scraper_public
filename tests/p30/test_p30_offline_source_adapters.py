@@ -1432,9 +1432,20 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                                    "-0.response.json", ".result.json"):
                         self.assertTrue((root / (prefix + suffix)).is_file())
                     self.assertFalse((root / (prefix + "-1.pending.json")).exists())
+                    self.assertTrue((root / "venue-native-twtc.source-consumed.json").is_file())
+                    self.assertEqual(native["observed_http_responses"], 1)
+                    self.assertIsNone(result["diagnostics"]["new_official_get"])
+                    self.assertEqual(result["diagnostics"]["transport_scope"],
+                                     "OWNER_PINNED_SINGLE_EXECUTOR_REVIEW")
                     with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_GRANT_ALREADY_CONSUMED_HOLD"):
                         adapter.run_venue_native_once(grant, root)
                     connection.assert_called_once()
+                next_grant = dict(grant, run_id="native-test-next")
+                with patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256",
+                                  frozenset({adapter._venue_grant_sha(next_grant)})):
+                    with self.assertRaisesRegex(ValueError, "VENUE_NATIVE_SOURCE_ALREADY_CONSUMED_HOLD"):
+                        adapter.run_venue_native_once(next_grant, root)
+                connection.assert_called_once()
                 self.assertFalse((root / "docs").exists())
                 self.assertFalse((root / "_isolated_multi_source_candidates").exists())
 
@@ -1486,6 +1497,9 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             native = result["native_attempt_review"]
             self.assertEqual(native["decision"], "NATIVE_CAPTURE_REVIEW_ONLY")
             self.assertEqual(native["network_attempts"], 3)
+            self.assertEqual(native["observed_http_responses"], 3)
+            self.assertEqual(result["diagnostics"]["decision"], "NATIVE_CAPTURE_REVIEW_ONLY")
+            self.assertEqual(result["diagnostics"]["observed_http_responses"], 3)
             self.assertFalse(native["formal_publish_allowed"])
             self.assertFalse(native["candidate_commit_allowed"])
             self.assertIn("cksmh:61000", result["report"]["records"])
