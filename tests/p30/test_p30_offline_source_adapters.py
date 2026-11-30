@@ -1429,6 +1429,55 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                 self.assertTrue(list(root.glob("*.consumed.json")))
                 self.assertFalse(list(root.glob("*.pending.json")))
 
+    def test_native_once_robots_404_real_result_contract(self):
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch, MagicMock
+        from scripts import p30_offline_source_adapters as adapter
+        self.assertEqual(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256, frozenset())
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            root.chmod(0o700)
+            st = root.stat()
+            now = datetime.now(timezone.utc)
+            grant = dict(kind="VENUE_NATIVE_OWNER_SINGLE_EXECUTOR_ONCE_V1",
+                         provider="twtc", run_id="native-robots404-test",
+                         executor_id="test-executor-404", root=str(root),
+                         root_dev=st.st_dev, root_ino=st.st_ino,
+                         not_before=(now-timedelta(minutes=1)).isoformat(),
+                         expires_at=(now+timedelta(minutes=30)).isoformat())
+            digest = adapter._venue_grant_sha(grant)
+            response = MagicMock()
+            response.status = 404
+            response.getheader.side_effect = lambda key, default=None: default
+            with patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256",
+                              frozenset({digest})), \
+                    patch.object(adapter, "_acquire_venue_remote_once",
+                                 return_value={"decision": "MOCK_REMOTE_CLAIM"}), \
+                    patch("http.client.HTTPSConnection") as conn:
+                conn.return_value.getresponse.return_value = response
+                result = adapter.run_venue_native_once(grant, root)
+                conn.assert_called_once()
+                conn.return_value.request.assert_called_once()
+                self.assertEqual(conn.return_value.request.call_args.args,
+                                 ("GET", "/robots.txt"))
+                response.read.assert_not_called()
+            d = result["diagnostics"]
+            n = result["native_attempt_review"]
+            self.assertEqual(d["hold_reason"], "VENUE_CAPTURE_ROBOTS_UNAVAILABLE_404_HOLD")
+            self.assertEqual(d["native_min_request_gap_seconds"], 60)
+            self.assertEqual(n["network_attempts"], 1)
+            self.assertEqual(n["observed_http_responses"], 1)
+            self.assertFalse(n["attempts"][0]["response_body_read"])
+            self.assertIsNone(n["attempts"][0]["body_sha256"])
+            self.assertFalse(n["formal_publish_allowed"])
+            self.assertFalse(n["candidate_commit_allowed"])
+            self.assertIsNone(result["report"])
+            self.assertFalse(list(root.glob("*-1.pending.json")))
+            saved = json.loads((root / ("venue-native-" + digest +
+                                         "-0.response.json")).read_text())
+            self.assertFalse(saved["response_body_read"])
+            self.assertIsNone(saved["body_sha256"])
+
     def test_native_once_owner_pin_claim_and_https_stop(self):
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch, MagicMock
@@ -1490,6 +1539,8 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                     self.assertEqual(native["decision"], "HOLD")
                     self.assertEqual(native["network_attempts"], 1)
                     self.assertEqual(native["attempts"][0]["retry_after"], "120")
+                    self.assertFalse(native["attempts"][0]["response_body_read"])
+                    self.assertIsNone(native["attempts"][0]["body_sha256"])
                     self.assertEqual(result["diagnostics"]["hold_reason"],
                                      "VENUE_CAPTURE_HTTP_429_STOP")
                     prefix = "venue-native-" + digest
