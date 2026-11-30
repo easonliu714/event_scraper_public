@@ -1367,6 +1367,74 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                 load_offline_candidate_lkg(root, first["sha256"])
 
 
+    def test_transcript_cli_positive_and_stop_contract(self):
+        import base64
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            for provider, listing, detail, html in (
+                ("twtc", "https://twtc.com.tw/exhibition?p=home",
+                 "https://twtc.com.tw/exhibition_more.aspx?id=61000&p=home",
+                 '<table><tr><td>11/06 ~ 11/09</td><td><a href="https://twtc.com.tw/exhibition_more.aspx?id=61000&p=home">活動測試61000</a></td><td>主辦</td></tr></table>'),
+                ("cksmh", "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr",
+                 "https://event.culture.tw/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000",
+                 '<a href="https://event.culture.tw/mocweb/reg/CKSMH/Detail.init.ctr?actId=61000">活動測試61000</a>'),
+            ):
+                robots = listing.split("/", 3)[0] + "//" + listing.split("/", 3)[2] + "/robots.txt"
+                bodies = [b"User-agent: *\nDisallow:\nCrawl-delay: 10\n", html.encode(),
+                          "<h1>活動測試61000</h1><p>展出日期：2026/11/06 ~ 2026/11/09</p>".encode()]
+                urls = [robots, listing, detail]
+                rows = [dict(requested_url=url, final_url=url, http_status=200,
+                             content_type="text/plain" if i == 0 else "text/html",
+                             observed_at="2026-11-30T07:00:%02d+08:00" % (i * 10),
+                             body_base64=base64.b64encode(body).decode("ascii"),
+                             body_sha256=hashlib.sha256(body).hexdigest())
+                        for i, (url, body) in enumerate(zip(urls, bodies))]
+                transcript = dict(kind="VENUE_OFFLINE_TRANSCRIPT_V1", provider=provider,
+                                  run_id="transcript-run-001", executor_id="fixture-executor-001",
+                                  responses=rows)
+                path = root / "transcript.json"
+                def execute(data, expected_exit):
+                    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                    cmd = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                           "--venue-native-transcript", str(path),
+                           "--transcript-output-root", str(root)]
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                    self.assertEqual(proc.returncode, expected_exit, proc.stderr)
+                    return json.loads(proc.stdout)
+                good = execute(transcript, 0)
+                self.assertEqual(good["transcript_decision"], "ISOLATED_CAPTURE_REVIEW_ONLY")
+                self.assertEqual(good["transcript_consumed"], 3)
+                self.assertEqual(good["transcript_total"], 3)
+                self.assertIn(provider + ":61000", good["report"]["records"])
+                dest = Path(good["directory"])
+                for name, raw in zip(("robots.txt", "list.html", "detail.html"), bodies):
+                    self.assertEqual((dest / name).read_bytes(), raw)
+                for code in (403, 429):
+                    stopped = copy.deepcopy(transcript)
+                    stopped["responses"][1]["http_status"] = code
+                    result = execute(stopped, 2)
+                    self.assertEqual(result["transcript_decision"], "HOLD_UNUSED_TRANSCRIPT_RESPONSES")
+                    self.assertEqual(result["transcript_consumed"], 2)
+                    self.assertEqual(result["diagnostics"]["hold_reason"],
+                                     "VENUE_CAPTURE_HTTP_%s_STOP" % code)
+                    self.assertFalse((Path(result["directory"]) / "detail.html").exists())
+                    self.assertFalse(result["diagnostics"]["native_get_allowed"])
+                    self.assertFalse(result["diagnostics"]["formal_publish_allowed"])
+                    stopped["responses"].pop()
+                    result = execute(stopped, 2)
+                    self.assertEqual(result["transcript_decision"], "HOLD")
+                    self.assertEqual(result["transcript_consumed"], 2)
+                swapped = copy.deepcopy(transcript)
+                swapped["responses"][1], swapped["responses"][2] = (
+                    swapped["responses"][2], swapped["responses"][1])
+                held = execute(swapped, 2)
+                self.assertEqual(held["transcript_consumed"], 1)
+                self.assertEqual(held["transcript_decision"], "HOLD_UNUSED_TRANSCRIPT_RESPONSES")
+                self.assertFalse((Path(held["directory"]) / "detail.html").exists())
+                self.assertFalse((root / "_isolated_multi_source_candidates").exists())
+                self.assertFalse((root / "docs").exists())
+                self.assertEqual((dest / "list.html").read_bytes(), bodies[1])
+
     def test_transcript_cli_rejects_tampered_bytes_and_cas(self):
         import base64
         from scripts.p30_offline_source_adapters import replay_venue_transcript
