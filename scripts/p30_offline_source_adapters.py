@@ -1800,7 +1800,8 @@ def produce_venue_native_capture(*, provider, run_id, executor_id,
                                   transport=fixture_transport, output_root=output_root)
 
 
-def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_root):
+def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_root,
+                           native_attempts=None):
     """Shared capture protocol, called only by offline or separately admitted entry."""
     import tempfile
     from urllib.robotparser import RobotFileParser
@@ -1928,6 +1929,19 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
                    "transport_scope": "OFFLINE_INJECTED_UNVERIFIED",
                    "native_get_allowed": False, "formal_publish_allowed": False,
                    "new_official_get": 0, "accepted_fields": 0, "published": 0}
+    if native_attempts is not None:
+        # This is a native attempt, not an offline replay. Count reservations
+        # separately from requests that demonstrably returned an HTTP status.
+        diagnostics.update(kind="VENUE_NATIVE_CAPTURE_DIAGNOSTICS_V1",
+                           transport_scope="OWNER_PINNED_SINGLE_EXECUTOR_REVIEW",
+                           network_attempts=len(native_attempts),
+                           observed_http_responses=sum("http_status" in a for a in native_attempts),
+                           new_official_get=None,
+                           decision="NATIVE_CAPTURE_REVIEW_ONLY" if decision ==
+                           "ISOLATED_CAPTURE_REVIEW_ONLY" else "HOLD")
+        if report is not None:
+            # Existing parser values are REVIEW projection, not native counters.
+            report["native_capture_review"]["transport_scope"] = "NATIVE_ATTEMPT_REVIEW"
     with (dest / "diagnostics.json").open("x", encoding="utf-8") as out:
         json.dump(diagnostics, out, ensure_ascii=False, sort_keys=True)
     return {"directory": str(dest), "diagnostics": diagnostics, "report": report}
@@ -1970,6 +1984,7 @@ def run_venue_native_once(grant, output_root):
             or type(grant["root"]) is not str
             or any(type(grant[k]) is not int or grant[k] < 0
                    for k in ("root_dev", "root_ino"))
+            or len(VENUE_NATIVE_OWNER_GRANT_SHA256) != 1
             or _venue_grant_sha(grant) not in VENUE_NATIVE_OWNER_GRANT_SHA256):
         raise ValueError("VENUE_NATIVE_OWNER_PIN_HOLD")
     try:
@@ -2018,6 +2033,13 @@ def run_venue_native_once(grant, output_root):
             raise ValueError("VENUE_NATIVE_GRANT_ALREADY_CONSUMED_HOLD") from None
         provider = grant["provider"]
         host = SOURCES[provider][0]
+        # Do not let a different grant restart the same source in this root.
+        # A later recurring service requires its own reviewed cooldown ledger.
+        try:
+            seal("venue-native-" + provider + ".source-consumed.json",
+                 {"grant_sha256": digest, "source_host": host, "state": "SOURCE_ONCE_CONSUMED"})
+        except FileExistsError:
+            raise ValueError("VENUE_NATIVE_SOURCE_ALREADY_CONSUMED_HOLD") from None
         robots_url = "https://" + host + "/robots.txt"
         list_url = {"twtc": "https://twtc.com.tw/exhibition?p=home",
                     "cksmh": "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr"}[provider]
@@ -2047,7 +2069,8 @@ def run_venue_native_once(grant, output_root):
             now = check_window()
             # Bind the request attempt before opening a network connection.
             current = root.stat()
-            if (current.st_dev, current.st_ino) != (st.st_dev, st.st_ino):
+            if (root.resolve() != root or
+                    (current.st_dev, current.st_ino) != (st.st_dev, st.st_ino)):
                 raise ValueError("VENUE_NATIVE_EXECUTOR_ROOT_HOLD")
             attempt = {"url": url, "attempted_at": now.isoformat()}
             seal("venue-native-" + digest + "-%d.pending.json" % index, attempt)
@@ -2085,14 +2108,16 @@ def run_venue_native_once(grant, output_root):
 
         result = _produce_venue_capture(provider=provider, run_id=grant["run_id"],
                                         executor_id=grant["executor_id"],
-                                        transport=transport, output_root=root)
-        # Shared parser remains REVIEW only. Preserve its offline-compatible
-        # report and a separate authoritative attempt ledger; no FIELD/PUBLISH.
+                                        transport=transport, output_root=root,
+                                        native_attempts=attempts)
+        # Shared parser remains REVIEW only. Separate reserved attempts from
+        # observed HTTP responses; never turn them into FIELD/PUBLISH authority.
         native = {"kind": "VENUE_NATIVE_ATTEMPT_REVIEW_V1", "grant_sha256": digest,
                   "attempts": attempts, "network_attempts": len(attempts),
+                  "observed_http_responses": sum("http_status" in a for a in attempts),
                   "formal_publish_allowed": False, "candidate_commit_allowed": False,
                   "decision": "NATIVE_CAPTURE_REVIEW_ONLY" if
-                  result["diagnostics"]["decision"] == "ISOLATED_CAPTURE_REVIEW_ONLY"
+                  result["diagnostics"]["decision"] == "NATIVE_CAPTURE_REVIEW_ONLY"
                   else "HOLD"}
         seal("venue-native-" + digest + ".result.json", native)
         result["native_attempt_review"] = native
