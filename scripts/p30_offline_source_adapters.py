@@ -1792,18 +1792,21 @@ def review_venue_native_capture(capture, fixture_root):
 
 def produce_venue_native_capture(*, provider, run_id, executor_id,
                                  fixture_transport, output_root, mode):
-    """Execute the bounded capture protocol against an OFFLINE injected transport.
+    """Offline public entry point. It never confers native source authority."""
+    if mode != "ISOLATED_TRANSPORT_REPLAY_ONLY":
+        raise ValueError("VENUE_CAPTURE_PREFLIGHT_HOLD")
+    return _produce_venue_capture(provider=provider, run_id=run_id,
+                                  executor_id=executor_id,
+                                  transport=fixture_transport, output_root=output_root)
 
-    No HTTP client, live grant, scheduling, or CAS. The transport must return
-    recorded response metadata and original bytes, not synthesized receipts.
-    Real network binding requires a separate independently admitted executor.
-    """
+
+def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_root):
+    """Shared capture protocol, called only by offline or separately admitted entry."""
     import tempfile
     from urllib.robotparser import RobotFileParser
 
-    if (mode != "ISOLATED_TRANSPORT_REPLAY_ONLY"
-            or provider not in ("twtc", "cksmh")
-            or not callable(fixture_transport)
+    if (provider not in ("twtc", "cksmh")
+            or not callable(transport)
             or any(type(x) is not str or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", x)
                 for x in (run_id, executor_id))):
@@ -1828,7 +1831,7 @@ def produce_venue_native_capture(*, provider, run_id, executor_id,
         attempt = {"requested_url": url, "state": "PENDING_REPLAY"}
         attempts.append(attempt)
         try:
-            response = fixture_transport(url)
+            response = transport(url)
         except Exception:
             raise ValueError("VENUE_CAPTURE_TRANSPORT_HOLD") from None
         if (type(response) is not dict or set(response) != {
@@ -1928,6 +1931,174 @@ def produce_venue_native_capture(*, provider, run_id, executor_id,
     with (dest / "diagnostics.json").open("x", encoding="utf-8") as out:
         json.dump(diagnostics, out, ensure_ascii=False, sort_keys=True)
     return {"directory": str(dest), "diagnostics": diagnostics, "report": report}
+
+
+
+# Empty by design: a new, independent Owner-approved commit must pin the
+# canonical grant SHA. Neither a CLI flag nor an input file can add a pin.
+VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset()
+
+
+def _venue_grant_sha(grant):
+    return hashlib.sha256(json.dumps(grant, ensure_ascii=True, sort_keys=True,
+                                    separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def run_venue_native_once(grant, output_root):
+    """One-shot native HTTPS binding. No live authority is shipped in this revision.
+
+    The pinned grant binds a private POSIX directory on the approved executor.
+    The local O_EXCL tombstone is durable, not a cross-host claim. A separately
+    verified single-executor deployment and protection against directory rollback
+    are required before Owner pins a grant. No retry, redirect, cookies or CAS.
+    """
+    import http.client
+    import os
+    import ssl
+    import stat
+    import time
+    from datetime import timezone
+
+    keys = {"kind", "provider", "run_id", "executor_id", "root",
+            "root_dev", "root_ino", "not_before", "expires_at"}
+    if (type(grant) is not dict or set(grant) != keys
+            or grant["kind"] != "VENUE_NATIVE_OWNER_SINGLE_EXECUTOR_ONCE_V1"
+            or grant["provider"] not in ("twtc", "cksmh")
+            or any(type(grant[k]) is not str or not re.fullmatch(
+                r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", grant[k])
+                for k in ("run_id", "executor_id"))
+            or type(grant["root"]) is not str
+            or any(type(grant[k]) is not int or grant[k] < 0
+                   for k in ("root_dev", "root_ino"))
+            or _venue_grant_sha(grant) not in VENUE_NATIVE_OWNER_GRANT_SHA256):
+        raise ValueError("VENUE_NATIVE_OWNER_PIN_HOLD")
+    try:
+        start = datetime.fromisoformat(grant["not_before"])
+        end = datetime.fromisoformat(grant["expires_at"])
+        if start.utcoffset() is None or end.utcoffset() is None:
+            raise ValueError("offset")
+        if not 0 < (end - start).total_seconds() <= 3600:
+            raise ValueError("window")
+    except (TypeError, ValueError):
+        raise ValueError("VENUE_NATIVE_GRANT_TIME_HOLD") from None
+
+    def check_window():
+        now = datetime.now(timezone.utc)
+        if not start <= now < end:
+            raise ValueError("VENUE_NATIVE_GRANT_TIME_HOLD")
+        return now
+
+    check_window()
+    root = Path(output_root).absolute()
+    if (os.name != "posix" or str(root) != grant["root"] or root.resolve() != root
+            or any(part.casefold() == "docs" for part in root.parts)):
+        raise ValueError("VENUE_NATIVE_EXECUTOR_ROOT_HOLD")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if (st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077
+                or (st.st_dev, st.st_ino) != (grant["root_dev"], grant["root_ino"])):
+            raise ValueError("VENUE_NATIVE_EXECUTOR_ROOT_HOLD")
+        digest = _venue_grant_sha(grant)
+        # Claim is consumed even if the process dies before a response. No cleanup.
+        def seal(name, payload):
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+            handle = os.open(name, flags, 0o600, dir_fd=fd)
+            with os.fdopen(handle, "wb") as out:
+                out.write(json.dumps(payload, sort_keys=True).encode())
+                out.flush()
+                os.fsync(out.fileno())
+            os.fsync(fd)
+
+        check_window()
+        try:
+            seal("venue-native-" + digest + ".consumed.json",
+                 {"grant_sha256": digest, "grant": grant, "state": "CONSUMED_BEFORE_GET"})
+        except FileExistsError:
+            raise ValueError("VENUE_NATIVE_GRANT_ALREADY_CONSUMED_HOLD") from None
+        provider = grant["provider"]
+        host = SOURCES[provider][0]
+        robots_url = "https://" + host + "/robots.txt"
+        list_url = {"twtc": "https://twtc.com.tw/exhibition?p=home",
+                    "cksmh": "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr"}[provider]
+        attempts = []
+        previous = None
+        stopped = False
+
+        def transport(url):
+            nonlocal previous, stopped
+            index = len(attempts)
+            if stopped or index >= 3:
+                raise ValueError("VENUE_NATIVE_REQUEST_BUDGET_HOLD")
+            if index < 2:
+                if url != (robots_url, list_url)[index]:
+                    raise ValueError("VENUE_NATIVE_REQUEST_ORDER_HOLD")
+            else:
+                identity = _canonical_event_url(provider, url)
+                if identity is None or identity[1] != url:
+                    raise ValueError("VENUE_NATIVE_REQUEST_ID_HOLD")
+            # Shared producer refuses robots delays above 60s. Waiting the
+            # maximum conservative interval here ensures actual request spacing,
+            # rather than relying on response timestamps after the request.
+            if previous is not None:
+                delay = 60 - (time.monotonic() - previous)
+                if delay > 0:
+                    time.sleep(delay)
+            now = check_window()
+            # Bind the request attempt before opening a network connection.
+            current = root.stat()
+            if (current.st_dev, current.st_ino) != (st.st_dev, st.st_ino):
+                raise ValueError("VENUE_NATIVE_EXECUTOR_ROOT_HOLD")
+            attempt = {"url": url, "attempted_at": now.isoformat()}
+            seal("venue-native-" + digest + "-%d.pending.json" % index, attempt)
+            attempts.append(attempt)
+            stopped = True  # only a successful 200 can allow another call
+            parts = urlsplit(url)
+            target = parts.path + ("?" + parts.query if parts.query else "")
+            conn = http.client.HTTPSConnection(host, timeout=20,
+                                               context=ssl.create_default_context())
+            try:
+                conn.request("GET", target, headers={
+                    "User-Agent": "EventRadarTaiwan-SourceAudit/1.0",
+                    "Accept-Encoding": "identity",
+                    "Connection": "close"})
+                response = conn.getresponse()
+                status = response.status
+                mime = response.getheader("Content-Type", "")
+                encoding = response.getheader("Content-Encoding", "identity")
+                cap = 65536 if index == 0 else LIMIT
+                body = response.read(cap + 1) if status == 200 else b""
+                observed = datetime.now(timezone.utc).isoformat()
+                receipt = {"http_status": status, "observed_at": observed,
+                           "body_sha256": hashlib.sha256(body).hexdigest(),
+                           "retry_after": response.getheader("Retry-After")}
+                seal("venue-native-" + digest + "-%d.response.json" % index, receipt)
+                attempt.update(receipt)
+                if status == 200 and (encoding.lower() != "identity" or len(body) > cap):
+                    raise ValueError("VENUE_NATIVE_ENCODING_OR_SIZE_HOLD")
+                stopped = status != 200
+                return {"requested_url": url, "final_url": url, "http_status": status,
+                        "content_type": mime, "observed_at": observed, "body": body}
+            finally:
+                conn.close()
+                previous = time.monotonic()
+
+        result = _produce_venue_capture(provider=provider, run_id=grant["run_id"],
+                                        executor_id=grant["executor_id"],
+                                        transport=transport, output_root=root)
+        # Shared parser remains REVIEW only. Preserve its offline-compatible
+        # report and a separate authoritative attempt ledger; no FIELD/PUBLISH.
+        native = {"kind": "VENUE_NATIVE_ATTEMPT_REVIEW_V1", "grant_sha256": digest,
+                  "attempts": attempts, "network_attempts": len(attempts),
+                  "formal_publish_allowed": False, "candidate_commit_allowed": False,
+                  "decision": "NATIVE_CAPTURE_REVIEW_ONLY" if
+                  result["diagnostics"]["decision"] == "ISOLATED_CAPTURE_REVIEW_ONLY"
+                  else "HOLD"}
+        seal("venue-native-" + digest + ".result.json", native)
+        result["native_attempt_review"] = native
+        return result
+    finally:
+        os.close(fd)
 
 
 def replay_venue_transcript(transcript, output_root):
