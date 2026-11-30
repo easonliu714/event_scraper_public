@@ -1477,6 +1477,14 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                                          "-0.response.json")).read_text())
             self.assertFalse(saved["response_body_read"])
             self.assertIsNone(saved["body_sha256"])
+            terminal = json.loads((root / ("venue-native-" + digest +
+                                            ".result.json")).read_text())
+            self.assertEqual(terminal, n)
+            self.assertEqual(terminal["capture_directory"], Path(result["directory"]).name)
+            self.assertEqual(set(terminal["capture_artifacts"]), {"diagnostics.json"})
+            raw = (root / terminal["capture_directory"] / "diagnostics.json").read_bytes()
+            self.assertEqual(terminal["capture_artifacts"]["diagnostics.json"],
+                             {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
 
     def test_native_once_owner_pin_claim_and_https_stop(self):
         from datetime import datetime, timedelta, timezone
@@ -1625,6 +1633,18 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             dest = Path(result["directory"])
             for name, body in zip(("robots.txt", "list.html", "detail.html"), bodies):
                 self.assertEqual((dest / name).read_bytes(), body)
+            digest = adapter._venue_grant_sha(grant)
+            terminal = json.loads((root / ("venue-native-" + digest +
+                                            ".result.json")).read_text())
+            self.assertEqual(terminal, native)
+            self.assertEqual(terminal["capture_directory"], dest.name)
+            self.assertEqual(set(terminal["capture_artifacts"]),
+                             {"diagnostics.json", "capture.json", "robots.txt",
+                              "list.html", "detail.html"})
+            for name, evidence in terminal["capture_artifacts"].items():
+                raw = (root / terminal["capture_directory"] / name).read_bytes()
+                self.assertEqual(evidence, {"sha256": hashlib.sha256(raw).hexdigest(),
+                                            "bytes": len(raw)})
 
     def test_transcript_cli_positive_and_stop_contract(self):
         import base64

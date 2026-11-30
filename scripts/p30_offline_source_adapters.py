@@ -2228,6 +2228,43 @@ def run_venue_native_once(grant, output_root):
                   "decision": "NATIVE_CAPTURE_REVIEW_ONLY" if
                   result["diagnostics"]["decision"] == "NATIVE_CAPTURE_REVIEW_ONLY"
                   else "HOLD"}
+        # Bind the terminal receipt to the actual capture directory so that a
+        # lost stdout or restarted reviewer cannot associate a different run's
+        # files. Sync existing capture bytes before publishing the receipt.
+        capture_dir = Path(result["directory"])
+        if (capture_dir.parent != root or capture_dir.resolve() != capture_dir
+                or not capture_dir.name.startswith("venue-capture-")):
+            raise ValueError("VENUE_NATIVE_RESULT_DIRECTORY_HOLD")
+        artifacts = {}
+        capture_fd = os.open(capture_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for name in ("diagnostics.json", "capture.json", "robots.txt",
+                         "list.html", "detail.html"):
+                try:
+                    member_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW,
+                                        dir_fd=capture_fd)
+                except FileNotFoundError:
+                    if name == "diagnostics.json":
+                        raise ValueError("VENUE_NATIVE_RESULT_DIAGNOSTICS_HOLD") from None
+                    continue
+                with os.fdopen(member_fd, "rb") as member:
+                    if not stat.S_ISREG(os.fstat(member.fileno()).st_mode):
+                        raise ValueError("VENUE_NATIVE_RESULT_MEMBER_HOLD")
+                    raw = member.read(LIMIT + 1)
+                    if len(raw) > LIMIT:
+                        raise ValueError("VENUE_NATIVE_RESULT_MEMBER_SIZE_HOLD")
+                    os.fsync(member.fileno())
+                artifacts[name] = {"sha256": hashlib.sha256(raw).hexdigest(),
+                                   "bytes": len(raw)}
+            if (native["decision"] == "NATIVE_CAPTURE_REVIEW_ONLY"
+                    and set(artifacts) != {"diagnostics.json", "capture.json",
+                                           "robots.txt", "list.html", "detail.html"}):
+                raise ValueError("VENUE_NATIVE_RESULT_INCOMPLETE_HOLD")
+            os.fsync(capture_fd)
+        finally:
+            os.close(capture_fd)
+        native["capture_directory"] = capture_dir.name
+        native["capture_artifacts"] = artifacts
         seal("venue-native-" + digest + ".result.json", native)
         result["native_attempt_review"] = native
         return result
