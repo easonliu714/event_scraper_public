@@ -2158,6 +2158,9 @@ def main(argv=None):
     inputs.add_argument("--manifest", type=Path)
     inputs.add_argument("--venue-native-transcript", type=Path,
                         help="Offline hash-pinned transcript; no native GET or CAS")
+    inputs.add_argument("--venue-native-once", type=Path,
+                        help="One-shot Owner-pinned native grant; disabled without independent pin")
+    parser.add_argument("--native-output-root", type=Path)
     parser.add_argument("--transcript-output-root", type=Path)
     inputs.add_argument("--venue-native-capture", type=Path,
                         help="Verify caller-supplied TWTC/CKSMH native receipts; REVIEW only")
@@ -2179,6 +2182,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.expected_sha is not None and args.candidate_root is None:
         parser.error("--expected-sha requires --candidate-root")
+    if args.venue_native_once is not None:
+        if (args.native_output_root is None or args.fixture_root is not None
+                or args.candidate_root is not None or args.expected_sha is not None
+                or args.tpac_inventory_sha is not None or args.transcript_output_root is not None):
+            parser.error("native once requires isolated native output root; CAS is forbidden")
+        with args.venue_native_once.open("rb") as stream:
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ValueError("VENUE_NATIVE_GRANT_SIZE_HOLD")
+        result = run_venue_native_once(json.loads(raw), args.native_output_root)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0 if result["native_attempt_review"]["decision"] == "NATIVE_CAPTURE_REVIEW_ONLY" else 2
+    if args.native_output_root is not None:
+        parser.error("--native-output-root requires --venue-native-once")
     if args.venue_native_transcript is not None:
         if (args.transcript_output_root is None or args.fixture_root is not None
                 or args.candidate_root is not None or args.expected_sha is not None
