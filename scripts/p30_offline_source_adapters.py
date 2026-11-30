@@ -1845,6 +1845,10 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
         attempt["http_status"] = status
         if status in (403, 429):
             raise ValueError("VENUE_CAPTURE_HTTP_" + str(status) + "_STOP")
+        if status == 404 and url == robots_url:
+            # Missing robots is not a verified permission to crawl. Preserve
+            # the default fail-closed policy until separately approved.
+            raise ValueError("VENUE_CAPTURE_ROBOTS_UNAVAILABLE_404_HOLD")
         if status != 200:
             raise ValueError("VENUE_CAPTURE_HTTP_NOT_200_HOLD")
         if response["requested_url"] != url or response["final_url"] != url:
@@ -1934,6 +1938,7 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
         # separately from requests that demonstrably returned an HTTP status.
         diagnostics.update(kind="VENUE_NATIVE_CAPTURE_DIAGNOSTICS_V1",
                            transport_scope="OWNER_PINNED_SINGLE_EXECUTOR_REVIEW",
+                           native_min_request_gap_seconds=60,
                            network_attempts=len(native_attempts),
                            observed_http_responses=sum("http_status" in a for a in native_attempts),
                            new_official_get=None,
@@ -1950,7 +1955,7 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
 
 # Empty by design: a new, independent Owner-approved commit must pin the
 # canonical grant SHA. Neither a CLI flag nor an input file can add a pin.
-VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset({"55828f998c5aed3d47b9fa8a6b657ec688a424054ebf2c7cae1711f428bd5cc1"})
+VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset()  # Previous TWTC grant consumed; never reissue.
 
 
 def _venue_grant_sha(grant):
@@ -2056,7 +2061,7 @@ def _acquire_venue_remote_once(grant):
 
 
 def run_venue_native_once(grant, output_root):
-    """One-shot native HTTPS binding. Only the exact Owner-approved grant pin is admitted.
+    """One-shot native HTTPS binding. No current grant is pinned.
 
     The pinned grant binds a private POSIX directory on the approved executor.
     The local O_EXCL tombstone and protected GitHub create-ref must both succeed.
@@ -2195,7 +2200,8 @@ def run_venue_native_once(grant, output_root):
                 body = response.read(cap + 1) if status == 200 else b""
                 observed = datetime.now(timezone.utc).isoformat()
                 receipt = {"http_status": status, "observed_at": observed,
-                           "body_sha256": hashlib.sha256(body).hexdigest(),
+                           "response_body_read": status == 200,
+                           "body_sha256": hashlib.sha256(body).hexdigest() if status == 200 else None,
                            "retry_after": response.getheader("Retry-After")}
                 seal("venue-native-" + digest + "-%d.response.json" % index, receipt)
                 attempt.update(receipt)
