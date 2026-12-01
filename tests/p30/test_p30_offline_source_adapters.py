@@ -1608,11 +1608,18 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                     m if k == "Content-Type" else default)
                 response.read.return_value = body
                 connections.append(conn)
+            claim = dict(ref="refs/heads/source-claims/venue-once-cksmh-" +
+                         hashlib.sha256(grant["run_id"].encode()).hexdigest(),
+                         anchor_sha=adapter.VENUE_CLAIM_ANCHOR,
+                         ruleset_id=adapter.VENUE_CLAIM_RULESET,
+                         grant_sha256=adapter._venue_grant_sha(grant),
+                         decision="REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK",
+                         created_at=now.isoformat())
             with patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256",
                               frozenset({adapter._venue_grant_sha(grant)})), \
                     patch.object(adapter, "datetime", AdvancingClock), \
                     patch.object(adapter, "_acquire_venue_remote_once",
-                                 return_value={"decision": "MOCK_REMOTE_CLAIM"}), \
+                                 return_value=claim), \
                     patch("time.sleep"), \
                     patch("http.client.HTTPSConnection", side_effect=connections) as connection:
                 result = adapter.run_venue_native_once(grant, root)
@@ -1645,6 +1652,117 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                 raw = (root / terminal["capture_directory"] / name).read_bytes()
                 self.assertEqual(evidence, {"sha256": hashlib.sha256(raw).hexdigest(),
                                             "bytes": len(raw)})
+            result_file = root / ("venue-native-" + digest + ".result.json")
+            result_sha = hashlib.sha256(result_file.read_bytes()).hexdigest()
+            verified = adapter.verify_venue_terminal_receipt(root, digest, result_sha)
+            self.assertEqual(verified["native_decision"], "NATIVE_CAPTURE_REVIEW_ONLY")
+            self.assertEqual(verified["observed_http_responses"], 3)
+            self.assertEqual(set(verified["verified_members"]), set(terminal["capture_artifacts"]))
+            self.assertFalse(verified["formal_publish_allowed"])
+            # Swap a complete directory with a different run while keeping the receipt unchanged.
+            saved = root / "saved-capture"
+            dest.rename(saved)
+            dest.mkdir()
+            for member in saved.iterdir():
+                (dest / member.name).write_bytes(member.read_bytes())
+            d = json.loads((dest / "diagnostics.json").read_text())
+            d["run_id"] = "different-run"
+            (dest / "diagnostics.json").write_text(json.dumps(d))
+            with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_MEMBER_SHA_HOLD"):
+                adapter.verify_venue_terminal_receipt(root, digest, result_sha)
+
+    def test_terminal_receipt_offline_restart_and_tamper(self):
+        from scripts import p30_offline_source_adapters as adapter
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            grant = dict(kind="VENUE_NATIVE_OWNER_SINGLE_EXECUTOR_ONCE_V1",
+                         provider="cksmh", run_id="terminal-test-001", executor_id="fixture-executor",
+                         root=str(root), root_dev=1, root_ino=2,
+                         not_before="2026-12-01T10:00:00+08:00",
+                         expires_at="2026-12-01T11:00:00+08:00")
+            g = adapter._venue_grant_sha(grant)
+            p = "venue-native-" + g
+            def put(path, value):
+                path.write_text(json.dumps(value, sort_keys=True), encoding="utf-8")
+            claim = dict(ref="refs/heads/source-claims/venue-once-cksmh-" +
+                         hashlib.sha256(grant["run_id"].encode()).hexdigest(),
+                         anchor_sha=adapter.VENUE_CLAIM_ANCHOR,
+                         ruleset_id=adapter.VENUE_CLAIM_RULESET, grant_sha256=g,
+                         decision="REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK",
+                         created_at="2026-12-01T02:01:00+00:00")
+            put(root / (p + ".consumed.json"), dict(grant=grant, grant_sha256=g,
+                state="CONSUMED_BEFORE_GET"))
+            put(root / "venue-native-cksmh.source-consumed.json",
+                dict(grant_sha256=g, source_host="event.culture.tw", state="SOURCE_ONCE_CONSUMED"))
+            put(root / (p + ".remote-claim.json"), claim)
+            pending = dict(url="https://event.culture.tw/robots.txt",
+                           attempted_at="2026-12-01T02:02:00+00:00")
+            response = dict(http_status=404, observed_at="2026-12-01T02:02:01+00:00",
+                            response_body_read=False, body_sha256=None, retry_after=None)
+            put(root / (p + "-0.pending.json"), pending)
+            put(root / (p + "-0.response.json"), response)
+            dest = root / "venue-capture-test"
+            dest.mkdir()
+            diagnostic = dict(kind="VENUE_NATIVE_CAPTURE_DIAGNOSTICS_V1", provider="cksmh",
+                              run_id=grant["run_id"], executor_id=grant["executor_id"],
+                              decision="HOLD", network_attempts=1, observed_http_responses=1,
+                              native_get_allowed=False, formal_publish_allowed=False)
+            put(dest / "diagnostics.json", diagnostic)
+            def pin(path):
+                raw = path.read_bytes()
+                return {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+            result = dict(kind="VENUE_NATIVE_ATTEMPT_REVIEW_V1", grant_sha256=g,
+                          remote_claim=claim, attempts=[dict(pending, **response)],
+                          network_attempts=1, observed_http_responses=1, decision="HOLD",
+                          formal_publish_allowed=False, candidate_commit_allowed=False,
+                          capture_directory=dest.name,
+                          capture_artifacts={"diagnostics.json": pin(dest / "diagnostics.json")})
+            terminal = root / (p + ".result.json")
+            put(terminal, result)
+            expected = pin(terminal)["sha256"]
+            good = adapter.verify_venue_terminal_receipt(root, g, expected)
+            self.assertEqual(good["decision"], "INTEGRITY_MATCH_REVIEW_ONLY")
+            self.assertEqual(good["native_decision"], "HOLD")
+            self.assertFalse(good["native_get_allowed"])
+            self.assertFalse(good["candidate_commit_allowed"])
+            self.assertFalse(good["formal_publish_allowed"])
+            cmd = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                   "--venue-terminal-root", str(root), "--terminal-grant-sha", g,
+                   "--terminal-result-sha", expected]
+            self.assertEqual(json.loads(subprocess.check_output(cmd, text=True)), good)
+            denied = subprocess.run(cmd + ["--candidate-root", str(root)],
+                                    capture_output=True, text=True)
+            self.assertNotEqual(denied.returncode, 0)
+            original = (dest / "diagnostics.json").read_bytes()
+            (dest / "diagnostics.json").write_bytes(original + b" ")
+            with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_MEMBER_SHA_HOLD"):
+                adapter.verify_venue_terminal_receipt(root, g, expected)
+            (dest / "diagnostics.json").unlink()
+            with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_MEMBER_SET_HOLD"):
+                adapter.verify_venue_terminal_receipt(root, g, expected)
+            other = root / "other.json"
+            other.write_bytes(original)
+            (dest / "diagnostics.json").symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_READ_OR_SCHEMA_HOLD"):
+                adapter.verify_venue_terminal_receipt(root, g, expected)
+            (dest / "diagnostics.json").unlink()
+            (dest / "diagnostics.json").write_bytes(original)
+            altered = dict(result)
+            altered.pop("capture_artifacts")
+            put(terminal, altered)
+            with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_RESULT_SHA_HOLD"):
+                adapter.verify_venue_terminal_receipt(root, g, expected)
+            with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_INDEX_HOLD"):
+                adapter.verify_venue_terminal_receipt(root, g, pin(terminal)["sha256"])
+            put(terminal, result)
+            # Re-sealed but wrong run must still fail independent linkage.
+            put(dest / "diagnostics.json", dict(diagnostic, run_id="wrong-run"))
+            result["capture_artifacts"]["diagnostics.json"] = pin(dest / "diagnostics.json")
+            put(terminal, result)
+            with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_DIAGNOSTIC_HOLD"):
+                adapter.verify_venue_terminal_receipt(root, g, pin(terminal)["sha256"])
+            self.assertFalse((root / "_isolated_multi_source_candidates").exists())
+            self.assertFalse((root / "docs").exists())
 
     def test_transcript_cli_positive_and_stop_contract(self):
         import base64

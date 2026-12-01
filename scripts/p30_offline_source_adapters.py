@@ -2272,6 +2272,179 @@ def run_venue_native_once(grant, output_root):
         os.close(fd)
 
 
+def verify_venue_terminal_receipt(root, grant_sha256, expected_result_sha256):
+    """Offline integrity and linkage only; neither authenticates a host nor grants GET/CAS."""
+    import os
+    import stat
+
+    def need(condition, reason):
+        if not condition:
+            raise ValueError("VENUE_TERMINAL_" + reason + "_HOLD")
+
+    def sha(value):
+        return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    def read_member(fd, name):
+        # Descriptor-relative, bounded regular-file reads; never follow a link or block on a FIFO.
+        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        with os.fdopen(handle, "rb") as stream:
+            need(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "MEMBER")
+            raw = stream.read(LIMIT + 1)
+        need(len(raw) <= LIMIT, "SIZE")
+        return raw
+
+    def obj(raw):
+        value = json.loads(raw)
+        need(type(value) is dict, "SCHEMA")
+        return value
+
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    need(sha(grant_sha256) and sha(expected_result_sha256), "PIN")
+    root = Path(root).absolute()
+    need(os.name == "posix" and root.resolve() == root
+         and not any(p.casefold() == "docs" for p in root.parts), "ROOT")
+    prefix = "venue-native-" + grant_sha256
+    root_fd = None
+    cap_fd = None
+    try:
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        raw = read_member(root_fd, prefix + ".result.json")
+        need(digest(raw) == expected_result_sha256, "RESULT_SHA")
+        result = obj(raw)
+        need(result.get("kind") == "VENUE_NATIVE_ATTEMPT_REVIEW_V1"
+             and result.get("grant_sha256") == grant_sha256
+             and result.get("formal_publish_allowed") is False
+             and result.get("candidate_commit_allowed") is False
+             and result.get("decision") in ("HOLD", "NATIVE_CAPTURE_REVIEW_ONLY"), "RESULT")
+        directory = result.get("capture_directory")
+        artifacts = result.get("capture_artifacts")
+        allowed = {"diagnostics.json", "capture.json", "robots.txt", "list.html", "detail.html"}
+        need(type(directory) is str and re.fullmatch(r"venue-capture-[A-Za-z0-9_-]+", directory)
+             and type(artifacts) is dict and "diagnostics.json" in artifacts
+             and set(artifacts) <= allowed, "INDEX")
+        success = result["decision"] == "NATIVE_CAPTURE_REVIEW_ONLY"
+        need(not success or set(artifacts) == allowed, "INCOMPLETE")
+        consumed = obj(read_member(root_fd, prefix + ".consumed.json"))
+        grant = consumed.get("grant")
+        need(type(grant) is dict and _venue_grant_sha(grant) == grant_sha256
+             and consumed.get("grant_sha256") == grant_sha256
+             and consumed.get("state") == "CONSUMED_BEFORE_GET"
+             and grant.get("kind") == "VENUE_NATIVE_OWNER_SINGLE_EXECUTOR_ONCE_V1"
+             and grant.get("provider") in ("twtc", "cksmh"), "GRANT")
+        provider = grant["provider"]
+        marker = obj(read_member(root_fd, "venue-native-" + provider + ".source-consumed.json"))
+        need(marker == {"grant_sha256": grant_sha256, "source_host": SOURCES[provider][0],
+                        "state": "SOURCE_ONCE_CONSUMED"}, "SOURCE_MARKER")
+        claim = obj(read_member(root_fd, prefix + ".remote-claim.json"))
+        ref = "refs/heads/source-claims/venue-once-" + provider + "-" + digest(grant["run_id"].encode())
+        need(claim == result.get("remote_claim")
+             and claim.get("grant_sha256") == grant_sha256 and claim.get("ref") == ref
+             and claim.get("anchor_sha") == VENUE_CLAIM_ANCHOR
+             and claim.get("ruleset_id") == VENUE_CLAIM_RULESET
+             and claim.get("decision") == "REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK", "CLAIM")
+        cap_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+        need(set(os.listdir(cap_fd)) == set(artifacts), "MEMBER_SET")
+        members = {}
+        for name, pin in artifacts.items():
+            body = read_member(cap_fd, name)
+            need(type(pin) is dict and set(pin) == {"sha256", "bytes"}
+                 and type(pin["bytes"]) is int and pin["bytes"] == len(body)
+                 and pin["sha256"] == digest(body), "MEMBER_SHA")
+            members[name] = body
+        diagnostic = obj(members["diagnostics.json"])
+        attempts = result.get("attempts")
+        need(type(attempts) is list and 0 <= len(attempts) <= 3
+             and type(result.get("network_attempts")) is int
+             and result["network_attempts"] == len(attempts), "ATTEMPTS")
+        need(diagnostic.get("kind") == "VENUE_NATIVE_CAPTURE_DIAGNOSTICS_V1"
+             and diagnostic.get("provider") == provider
+             and diagnostic.get("run_id") == grant.get("run_id")
+             and diagnostic.get("executor_id") == grant.get("executor_id")
+             and diagnostic.get("decision") == result["decision"]
+             and diagnostic.get("native_get_allowed") is False
+             and diagnostic.get("formal_publish_allowed") is False
+             and diagnostic.get("network_attempts") == len(attempts), "DIAGNOSTIC")
+        urls = ["https://" + SOURCES[provider][0] + "/robots.txt",
+                {"twtc": "https://twtc.com.tw/exhibition?p=home",
+                 "cksmh": "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr"}[provider]]
+        names = ("robots.txt", "list.html", "detail.html")
+        observed = 0
+        sidecars = set()
+        for index, attempt in enumerate(attempts):
+            need(type(attempt) is dict and type(attempt.get("url")) is str, "ATTEMPT")
+            url = attempt["url"]
+            need((url == urls[index] if index < 2 else
+                  _canonical_event_url(provider, url) is not None
+                  and _canonical_event_url(provider, url)[1] == url), "URL")
+            pending = prefix + "-%d.pending.json" % index
+            response = prefix + "-%d.response.json" % index
+            sidecars.add(pending)
+            need(obj(read_member(root_fd, pending)) == {k: attempt[k] for k in
+                 ("url", "attempted_at")}, "PENDING")
+            if "http_status" in attempt:
+                sidecars.add(response)
+                observed += 1
+                receipt = obj(read_member(root_fd, response))
+                need(receipt == {k: v for k, v in attempt.items()
+                                 if k not in ("url", "attempted_at")}, "RESPONSE")
+                status = receipt.get("http_status")
+                need(type(status) is int and 100 <= status <= 599
+                     and (status == 200 or index == len(attempts) - 1), "STATUS")
+                need(receipt.get("response_body_read") is (status == 200)
+                     and (sha(receipt.get("body_sha256")) if status == 200
+                          else receipt.get("body_sha256") is None), "BODY")
+                if names[index] in members:
+                    need(status == 200 and digest(members[names[index]]) ==
+                         receipt["body_sha256"], "BODY_SHA")
+            else:
+                need(index == len(attempts) - 1 and names[index] not in members, "PENDING")
+        need({n for n in os.listdir(root_fd) if n.startswith(prefix + "-")
+              and n.endswith((".pending.json", ".response.json"))} == sidecars, "SIDECAR_SET")
+        need(result.get("observed_http_responses") == observed
+             and diagnostic.get("observed_http_responses") == observed, "COUNT")
+        for index, name in enumerate(names):
+            if name in members:
+                need(index < len(attempts) and attempts[index].get("http_status") == 200,
+                     "UNBOUND_BODY")
+        if "capture.json" in members:
+            capture = obj(members["capture.json"])
+            need(capture.get("provider") == provider and type(capture.get("details")) is dict
+                 and len(capture["details"]) <= 1, "CAPTURE")
+            records = [(1, capture.get("list"))] + [(2, r) for r in capture["details"].values()]
+            for index, record in records:
+                need(type(record) is dict and record.get("body_file") == names[index]
+                     and names[index] in members and index < len(attempts), "CAPTURE_MEMBER")
+                receipt = record.get("receipt")
+                need(type(receipt) is dict and receipt.get("run_id") == grant.get("run_id")
+                     and receipt.get("executor_id") == grant.get("executor_id")
+                     and receipt.get("requested_url") == attempts[index]["url"]
+                     and receipt.get("final_url") == attempts[index]["url"]
+                     and receipt.get("body_sha256") == digest(members[names[index]])
+                     and receipt.get("observed_at") == attempts[index].get("observed_at")
+                     and receipt.get("http_status") == 200, "CAPTURE_BINDING")
+        if success:
+            need(len(attempts) == observed == 3 and len(capture["details"]) == 1
+                 and all(a.get("http_status") == 200 for a in attempts), "SUCCESS")
+        return {"kind": "VENUE_TERMINAL_OFFLINE_VERIFICATION_V1",
+                "decision": "INTEGRITY_MATCH_REVIEW_ONLY", "native_decision": result["decision"],
+                "grant_sha256": grant_sha256, "result_sha256": expected_result_sha256,
+                "provider": provider, "run_id": grant["run_id"], "capture_directory": directory,
+                "verified_members": sorted(members), "network_attempts": len(attempts),
+                "observed_http_responses": observed, "executor_provenance": "UNVERIFIED_OFFLINE",
+                "new_official_get": 0, "accepted_fields": 0, "published": 0,
+                "native_get_allowed": False, "candidate_commit_allowed": False,
+                "formal_publish_allowed": False}
+    except (OSError, KeyError, TypeError, AttributeError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("VENUE_TERMINAL_READ_OR_SCHEMA_HOLD") from exc
+    finally:
+        if cap_fd is not None:
+            os.close(cap_fd)
+        if root_fd is not None:
+            os.close(root_fd)
+
+
 def replay_venue_transcript(transcript, output_root):
     """Replay a bounded, hash-pinned transcript; never grant native access."""
     import base64
@@ -2333,6 +2506,10 @@ def main(argv=None):
                         help="One-shot Owner-pinned native grant; disabled without independent pin")
     parser.add_argument("--native-output-root", type=Path)
     parser.add_argument("--transcript-output-root", type=Path)
+    inputs.add_argument("--venue-terminal-root", type=Path,
+                        help="Verify sealed terminal result offline; never GET/CAS")
+    parser.add_argument("--terminal-grant-sha")
+    parser.add_argument("--terminal-result-sha")
     inputs.add_argument("--venue-native-capture", type=Path,
                         help="Verify caller-supplied TWTC/CKSMH native receipts; REVIEW only")
     inputs.add_argument("--export-tpac-preview", action="store_true",
@@ -2351,6 +2528,17 @@ def main(argv=None):
     parser.add_argument("--expected-sha",
                         help="Current Candidate SHA for CAS; omit only for first creation")
     args = parser.parse_args(argv)
+    if args.venue_terminal_root is not None:
+        if (args.terminal_grant_sha is None or args.terminal_result_sha is None
+                or any(v is not None for v in (args.fixture_root, args.candidate_root,
+                   args.expected_sha, args.native_output_root, args.transcript_output_root,
+                   args.tpac_inventory_sha))):
+            parser.error("terminal verification requires independent pins; CAS is forbidden")
+        print(json.dumps(verify_venue_terminal_receipt(args.venue_terminal_root,
+              args.terminal_grant_sha, args.terminal_result_sha), sort_keys=True))
+        return 0
+    if args.terminal_grant_sha is not None or args.terminal_result_sha is not None:
+        parser.error("terminal pins require --venue-terminal-root")
     if args.expected_sha is not None and args.candidate_root is None:
         parser.error("--expected-sha requires --candidate-root")
     if args.venue_native_once is not None:
