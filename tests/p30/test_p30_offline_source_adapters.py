@@ -1433,7 +1433,8 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch, MagicMock
         from scripts import p30_offline_source_adapters as adapter
-        self.assertEqual(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256, frozenset())
+        self.assertIsInstance(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256, frozenset)
+        self.assertLessEqual(len(adapter.VENUE_NATIVE_OWNER_GRANT_SHA256), 1)
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
             root.chmod(0o700)
@@ -1703,7 +1704,23 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                     "--admission-source-blob", source_pin, "--admission-test-blob", test_pin,
                     "--admission-run-id", "cksmh-fixture-001",
                     "--admission-executor-id", "fixture-executor"]
+            # The actual pinned CLI must refuse local admission while any grant is active.
+            # Only the isolated synthetic checkout's positive regression mocks the pin.
+            active = adapter.VENUE_NATIVE_OWNER_GRANT_SHA256
+            if active:
+                blocked = subprocess.run(args, cwd=checkout, capture_output=True, text=True)
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn("CKSMH_ADMISSION_ACTIVE_GRANT_HOLD", blocked.stderr)
+                self.assertEqual(list(state.iterdir()), [])
             def run(argv):
+                if active:
+                    fixture_only = (
+                        "import sys; from unittest.mock import patch; "
+                        "from scripts import p30_offline_source_adapters as a; "
+                        "p=patch.object(a, 'VENUE_NATIVE_OWNER_GRANT_SHA256', frozenset()); "
+                        "p.start(); raise SystemExit(a.main(sys.argv[1:]))"
+                    )
+                    argv = [sys.executable, "-c", fixture_only, *argv[3:]]
                 return subprocess.run(argv, cwd=checkout, capture_output=True, text=True)
             proc = run(args)
             self.assertEqual(proc.returncode, 0, proc.stderr)

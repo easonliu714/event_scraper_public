@@ -1955,7 +1955,9 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
 
 # Empty by design: a new, independent Owner-approved commit must pin the
 # canonical grant SHA. Neither a CLI flag nor an input file can add a pin.
-VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset()  # Previous TWTC grant consumed; never reissue.
+# Owner-approved CKSMH Termux one-shot only, expires 2026-12-01T15:30:00+00:00.
+# TWTC consumed grant remains retired. No other executor, source or publication authority.
+VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset({"a05a5c1ff96088f297a5a952ed9569dd4e740162dd9903092543db80f9d56061"})
 
 
 def _venue_grant_sha(grant):
@@ -2061,7 +2063,7 @@ def _acquire_venue_remote_once(grant):
 
 
 def run_venue_native_once(grant, output_root):
-    """One-shot native HTTPS binding. No current grant is pinned.
+    """One-shot native HTTPS binding. Only the independently approved pin is accepted.
 
     The pinned grant binds a private POSIX directory on the approved executor.
     The local O_EXCL tombstone and protected GitHub create-ref must both succeed.
