@@ -1672,6 +1672,67 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_MEMBER_SHA_HOLD"):
                 adapter.verify_venue_terminal_receipt(root, digest, result_sha)
 
+    def test_source_admission_404_distinct_from_denial_and_cksmh_routes(self):
+        from scripts import p30_offline_source_adapters as adapter
+        check = adapter.evaluate_source_admission
+        self.assertEqual(check(robots_status=404)["decision"], "REVIEW")
+        good = dict(terms_review="VERIFIED_COMPATIBLE", independent_scope=True,
+                    claim_verified=True, budget_verified=True)
+        self.assertEqual(check(robots_status=404, **good)["decision"],
+                         "ELIGIBLE_FOR_CONTROLLED_ADMISSION_REVIEW")
+        for status in (401, 403, 429):
+            self.assertEqual(check(robots_status=status, **good)["decision"], "STOP")
+        for status in (None, 301, 500, 503, 410):
+            self.assertEqual(check(robots_status=status, **good)["decision"], "HOLD")
+        self.assertEqual(check(robots_status=200, **good)["decision"], "HOLD")
+        self.assertEqual(check(robots_status=404, robots_rules_allow=False, **good)["decision"], "STOP")
+        self.assertEqual(check(robots_status=404, host_stop=True, **good)["decision"], "STOP")
+        self.assertEqual(check(robots_status=404, terms_review="DENIED")["decision"], "STOP")
+        for key in ("independent_scope", "claim_verified", "budget_verified"):
+            self.assertEqual(check(robots_status=404, **dict(good, **{key: False}))["decision"], "REVIEW")
+        self.assertFalse(check(robots_status=404, **good)["native_get_allowed"])
+        routes = adapter.plan_cksmh_source_routes(["event.culture.tw"])["routes"]
+        self.assertEqual([x["format"] for x in routes],
+                         ["OFFICIAL_JSON", "OFFICIAL_VENUE_HTML", "OFFICIAL_REGISTRATION_HTML"])
+        self.assertEqual(routes[2]["decision"], "HOST_STOP")
+        self.assertTrue(all(not x["native_get_allowed"] for x in routes))
+
+    def test_cksmh_open_data_offline_uid_session_and_cli(self):
+        from scripts import p30_offline_source_adapters as adapter
+        stamp = "2026-12-01T12:00:00+08:00"
+        rows = [
+            {"UID":"api001","title":"展覽測試","startDate":"2026/12/01",
+             "showInfo":[{"locationName":"國立中正紀念堂","location":"臺北市中山南路21號",
+                          "time":"2026/12/02 10:00","price":"免費參觀"},
+                         {"locationName":"其他展館","price":"900"},
+                         {"locationName":"中正紀念堂／第二展廳","time":"2026/12/03 11:00"}]},
+            {"UID":"api002","title":"中正紀念堂主題講座","showInfo":[{"locationName":"其他展館"}]},
+            {"UID":"api003","title":"重複","showInfo":[{"locationName":"中正紀念堂"}]},
+            {"UID":"api003","title":"重複異動","showInfo":[{"locationName":"中正紀念堂"}]},
+        ]
+        raw = json.dumps(rows, ensure_ascii=False).encode()
+        sha = hashlib.sha256(raw).hexdigest()
+        result = adapter.replay_cksmh_open_data(raw, expected_sha256=sha, observed_at=stamp)
+        self.assertEqual(set(result["records"]), {"cksmh_moc_open_data:api001"})
+        self.assertEqual(result["holds"]["api003"], "DUPLICATE_UID_HOLD")
+        item = result["records"]["cksmh_moc_open_data:api001"]
+        self.assertEqual([s["source_session_index"] for s in item["sessions"]], [0, 2])
+        self.assertEqual(item["sessions"][0]["fields"]["price"]["value"], "免費參觀")
+        self.assertEqual(item["cross_source_identity"], "UNVERIFIED")
+        self.assertFalse(item["formal_field_pass"])
+        self.assertEqual((result["new_official_get"],result["accepted_fields"],result["published"]), (0,0,0))
+        with self.assertRaisesRegex(ValueError, "SHA_OR_SIZE_HOLD"):
+            adapter.replay_cksmh_open_data(raw + b" ", expected_sha256=sha, observed_at=stamp)
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "fixture.json"
+            path.write_bytes(raw)
+            cmd = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                   "--cksmh-open-data-replay", str(path), "--open-data-sha", sha,
+                   "--open-data-observed-at", stamp]
+            self.assertEqual(json.loads(subprocess.check_output(cmd, text=True)), result)
+            bad = subprocess.run(cmd + ["--candidate-root", td], capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+
     def test_cksmh_local_admission_cli_pinned_checkout_and_private_empty_state(self):
         import shutil
         from unittest.mock import patch

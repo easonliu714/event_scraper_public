@@ -1790,6 +1790,162 @@ def review_venue_native_capture(capture, fixture_root):
 
 
 
+# Source routing is independent of event identity and of native execution grants.
+# These are documented discovery candidates, not live-verified endpoints.
+CKSMH_SOURCE_ROUTES = (
+    ("cksmh_moc_open_data", "OFFICIAL_JSON",
+     "https://cloud.culture.tw/frontsite/trans/SearchShowAction.do?method=doFindTypeJ&category=all",
+     "https://data.gov.tw/dataset/6478"),
+    ("cksmh_venue_site", "OFFICIAL_VENUE_HTML",
+     "https://www.cksmh.gov.tw/", "https://www.cksmh.gov.tw/"),
+    ("cksmh_registration", "OFFICIAL_REGISTRATION_HTML",
+     "https://event.culture.tw/mocweb/reg/CKSMH/Query.list.ctr",
+     "https://event.culture.tw/CKSMH"),
+)
+
+
+def evaluate_source_admission(*, robots_status, robots_rules_allow=None,
+                              terms_review=None, independent_scope=False,
+                              claim_verified=False, budget_verified=False,
+                              host_stop=False):
+    """Policy decision only, never a transport capability or publication grant.
+
+    RFC 9309 distinguishes unavailable robots from unreachable servers. The
+    project deliberately keeps 401/403/429, redirects and ambiguous errors
+    stricter than the RFC. Every new source still needs independent authority.
+    """
+    def result(state, reason):
+        return {"decision": state, "reason": reason,
+                "native_get_allowed": False, "formal_publish_allowed": False,
+                "candidate_commit_allowed": False}
+
+    if host_stop is not False or (type(robots_status) is int and
+                                 robots_status in (401, 403, 429)):
+        return result("STOP", "HOST_OR_HTTP_ACCESS_STOP")
+    if terms_review == "DENIED" or robots_rules_allow is False:
+        return result("STOP", "SOURCE_RULE_DENIED")
+    if type(robots_status) is not int or robots_status not in (200, 404):
+        return result("HOLD", "ROBOTS_UNREACHABLE_OR_UNVERIFIED")
+    if robots_status == 200 and robots_rules_allow is not True:
+        return result("HOLD", "ROBOTS_RULES_NOT_VERIFIED")
+    if terms_review != "VERIFIED_COMPATIBLE":
+        return result("REVIEW", "ROBOTS_UNAVAILABLE_TERMS_REVIEW_REQUIRED"
+                      if robots_status == 404 else "TERMS_REVIEW_REQUIRED")
+    if not all(x is True for x in (independent_scope, claim_verified, budget_verified)):
+        return result("REVIEW", "INDEPENDENT_SCOPE_CLAIM_BUDGET_REQUIRED")
+    return result("ELIGIBLE_FOR_CONTROLLED_ADMISSION_REVIEW",
+                  "ROBOTS_UNAVAILABLE_404_NOT_DENIAL" if robots_status == 404
+                  else "ROBOTS_RULES_COMPATIBLE")
+
+
+def plan_cksmh_source_routes(stopped_hosts=()):
+    """Select discovery priorities without carrying approval across hosts."""
+    stopped = set(stopped_hosts)
+    return {"kind": "CKSMH_SOURCE_ROUTING_REVIEW_V1", "routes": [
+        {"source_id": sid, "format": fmt, "entry_url": url, "documentation_url": doc,
+         "host": urlsplit(url).hostname, "priority": index + 1,
+         "decision": "HOST_STOP" if urlsplit(url).hostname in stopped
+                     else "DISCOVERY_REVIEW_REQUIRED",
+         "native_get_allowed": False, "scope_authorization": "NOT_GRANTED"}
+        for index, (sid, fmt, url, doc) in enumerate(CKSMH_SOURCE_ROUTES)],
+        "new_official_get": 0, "published": 0,
+        "release_state": "HARD_HOLD_NO_PUBLICATION"}
+
+
+def replay_cksmh_open_data(raw, *, expected_sha256, observed_at):
+    """Replay dataset 6478 JSON bytes, preserving UID and per-session provenance.
+
+    Exact venue names only; an organizer/title mention is not venue evidence.
+    No cross-source merge, inferred price, independent FIELD or LKG authority.
+    """
+    url = CKSMH_SOURCE_ROUTES[0][2]
+    if (type(raw) is not bytes or not 0 < len(raw) <= 20_000_000
+            or type(expected_sha256) is not str
+            or hashlib.sha256(raw).hexdigest() != expected_sha256):
+        raise ValueError("CKSMH_OPEN_DATA_SHA_OR_SIZE_HOLD")
+    try:
+        stamp = datetime.fromisoformat(observed_at)
+        if stamp.utcoffset() is None:
+            raise ValueError("offset")
+        rows = json.loads(raw)
+    except (ValueError, TypeError, UnicodeError):
+        raise ValueError("CKSMH_OPEN_DATA_SCHEMA_HOLD") from None
+    if type(rows) is not list or len(rows) > 100_000:
+        raise ValueError("CKSMH_OPEN_DATA_SCHEMA_HOLD")
+    records, holds, seen = {}, {}, set()
+    venues = ("國立中正紀念堂", "中正紀念堂", "國立中正紀念堂管理處")
+
+    def owned_venue(value):
+        if type(value) is not str:
+            return False
+        name = value.strip()
+        # Match the venue itself or explicit named hall, never arbitrary substring.
+        return any(name == v or re.fullmatch(re.escape(v) +
+                   r"(?:[／/・－—：: 　]|[（(])[^\r\n]{1,80}", name) for v in venues)
+
+    def field(value, role, uid):
+        return {"value": value, "role": role, "event_id": uid, "source_url": url,
+                "observed_at": observed_at, "source_body_sha256": expected_sha256,
+                "decision": "REVIEW", "hold_reason": "INDEPENDENT_FIELD_NOT_ACCEPTED"}
+
+    for row in rows:
+        if type(row) is not dict:
+            raise ValueError("CKSMH_OPEN_DATA_ROW_HOLD")
+        uid = row.get("UID")
+        if type(uid) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", uid):
+            raise ValueError("CKSMH_OPEN_DATA_UID_HOLD")
+        if uid in seen:
+            # Never silently overwrite the same UID, including conflicting venues.
+            records.pop("cksmh_moc_open_data:" + uid, None)
+            holds[uid] = "DUPLICATE_UID_HOLD"
+            continue
+        seen.add(uid)
+        sessions = row.get("showInfo", row.get("showinfo"))
+        if type(sessions) is not list:
+            holds[uid] = "SESSION_SCHEMA_HOLD"
+            continue
+        matched = []
+        for index, session in enumerate(sessions):
+            if type(session) is not dict or not owned_venue(session.get("locationName")):
+                continue
+            # Keep source text and semantic roles; no invented time/price.
+            fields = {}
+            for key, role in (("locationName", "EVENT_VENUE_SPACE"),
+                              ("location", "EVENT_ADDRESS"),
+                              ("time", "EVENT_SHOW_START_SOURCE_TEXT"),
+                              ("endTime", "EVENT_SHOW_END_SOURCE_TEXT"),
+                              ("price", "EVENT_PRICE_SOURCE_TEXT"),
+                              ("Price", "EVENT_PRICE_SOURCE_TEXT")):
+                value = session.get(key)
+                if type(value) is str and value.strip() and len(value) <= 2048:
+                    fields[key] = field(value, role, uid)
+            matched.append({"source_session_index": index, "fields": fields})
+        if not matched:
+            continue
+        title = row.get("title", row.get("titile"))
+        if type(title) is not str or not title.strip() or len(title) > 2048:
+            holds[uid] = "TITLE_HOLD"
+            continue
+        fields = {"title": field(title, "EVENT_TITLE", uid)}
+        for key, role in (("startDate", "EVENT_PERIOD_START_SOURCE_TEXT"),
+                          ("endDate", "EVENT_PERIOD_END_SOURCE_TEXT")):
+            value = row.get(key)
+            if type(value) is str and value.strip() and len(value) <= 2048:
+                fields[key] = field(value, role, uid)
+        records["cksmh_moc_open_data:" + uid] = {
+            "provider": "cksmh", "source_id": "cksmh_moc_open_data", "event_id": uid,
+            "fields": fields, "sessions": matched,
+            "cross_source_identity": "UNVERIFIED", "formal_field_pass": False,
+            "published": False}
+    return {"kind": "CKSMH_OPEN_DATA_OFFLINE_REVIEW_V1",
+            "scope": "SEALED_OFFLINE_REPLAY_ONLY", "source_url": url,
+            "source_body_sha256": expected_sha256, "records": records, "holds": holds,
+            "source_rows": len(rows), "review_identities": len(records),
+            "new_official_get": 0, "accepted_fields": 0, "published": 0,
+            "candidate_commit_allowed": False, "formal_publish_allowed": False,
+            "release_state": "HARD_HOLD_NO_PUBLICATION"}
+
+
 def produce_venue_native_capture(*, provider, run_id, executor_id,
                                  fixture_transport, output_root, mode):
     """Offline public entry point. It never confers native source authority."""
@@ -1846,8 +2002,10 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
         if status in (403, 429):
             raise ValueError("VENUE_CAPTURE_HTTP_" + str(status) + "_STOP")
         if status == 404 and url == robots_url:
-            # Missing robots is not a verified permission to crawl. Preserve
-            # the default fail-closed policy until separately approved.
+            # Legacy one-shot scopes explicitly required 404 HOLD. New policy
+            # distinguishes missing rules from denial, but cannot expand a grant.
+            admission = evaluate_source_admission(robots_status=status)
+            attempt["source_admission_review"] = admission
             raise ValueError("VENUE_CAPTURE_ROBOTS_UNAVAILABLE_404_HOLD")
         if status != 200:
             raise ValueError("VENUE_CAPTURE_HTTP_NOT_200_HOLD")
@@ -2604,6 +2762,10 @@ def main(argv=None):
                         help="One-shot Owner-pinned native grant; disabled without independent pin")
     parser.add_argument("--native-output-root", type=Path)
     parser.add_argument("--transcript-output-root", type=Path)
+    inputs.add_argument("--cksmh-source-routes", action="store_true")
+    inputs.add_argument("--cksmh-open-data-replay", type=Path)
+    parser.add_argument("--open-data-sha")
+    parser.add_argument("--open-data-observed-at")
     inputs.add_argument("--cksmh-local-admission-root", type=Path,
                         help="Read-only CKSMH local admission; no grant, claim or GET")
     parser.add_argument("--admission-checkout", type=Path)
@@ -2634,6 +2796,28 @@ def main(argv=None):
     parser.add_argument("--expected-sha",
                         help="Current Candidate SHA for CAS; omit only for first creation")
     args = parser.parse_args(argv)
+    if args.cksmh_source_routes or args.cksmh_open_data_replay is not None:
+        if any(v is not None for v in (args.fixture_root, args.candidate_root,
+                args.expected_sha, args.native_output_root, args.transcript_output_root,
+                args.tpac_inventory_sha, args.terminal_grant_sha, args.terminal_result_sha,
+                args.admission_checkout, args.admission_head, args.admission_source_blob,
+                args.admission_test_blob, args.admission_run_id, args.admission_executor_id)):
+            parser.error("source discovery/replay is read-only; CAS and native options forbidden")
+        if args.cksmh_source_routes:
+            if args.open_data_sha is not None or args.open_data_observed_at is not None:
+                parser.error("route discovery accepts no replay pins")
+            result = plan_cksmh_source_routes()
+        else:
+            if args.open_data_sha is None or args.open_data_observed_at is None:
+                parser.error("open data replay requires independent SHA and observation time")
+            with args.cksmh_open_data_replay.open("rb") as stream:
+                raw = stream.read(20_000_001)
+            result = replay_cksmh_open_data(raw, expected_sha256=args.open_data_sha,
+                                           observed_at=args.open_data_observed_at)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0
+    if args.open_data_sha is not None or args.open_data_observed_at is not None:
+        parser.error("open data pins require --cksmh-open-data-replay")
     admission_args = (args.admission_checkout, args.admission_head,
                       args.admission_source_blob, args.admission_test_blob,
                       args.admission_run_id, args.admission_executor_id)
