@@ -1957,7 +1957,9 @@ def _produce_venue_capture(*, provider, run_id, executor_id, transport, output_r
 # canonical grant SHA. Neither a CLI flag nor an input file can add a pin.
 # Owner-approved CKSMH Termux one-shot only, expires 2026-12-01T15:30:00+00:00.
 # TWTC consumed grant remains retired. No other executor, source or publication authority.
-VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset({"a05a5c1ff96088f297a5a952ed9569dd4e740162dd9903092543db80f9d56061"})
+# CKSMH one-shot reconciled: protected Claim and local consumed evidence retained.
+# No active grant; never reissue the consumed authorization.
+VENUE_NATIVE_OWNER_GRANT_SHA256 = frozenset()
 
 
 def _venue_grant_sha(grant):
