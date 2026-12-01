@@ -1671,6 +1671,87 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "VENUE_TERMINAL_MEMBER_SHA_HOLD"):
                 adapter.verify_venue_terminal_receipt(root, digest, result_sha)
 
+    def test_cksmh_local_admission_cli_pinned_checkout_and_private_empty_state(self):
+        import shutil
+        from unittest.mock import patch
+        from scripts import p30_offline_source_adapters as adapter
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            checkout = base / "checkout"
+            checkout.mkdir()
+            paths = ("scripts/p30_offline_source_adapters.py",
+                     "tests/p30/test_p30_offline_source_adapters.py")
+            for path, original in zip(paths, (Path(adapter.__file__), Path(__file__))):
+                dest = checkout / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(original, dest)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(checkout), *args],
+                                               text=True).strip()
+            git("init", "-q")
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "admission fixture")
+            head = git("rev-parse", "HEAD")
+            source_pin, test_pin = [git("rev-parse", "HEAD:" + path) for path in paths]
+            state = base / "p0_cksmh_native_admission_v100" / "native_state"
+            state.parent.mkdir()
+            state.mkdir(mode=0o700)
+            args = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                    "--cksmh-local-admission-root", str(state),
+                    "--admission-checkout", str(checkout), "--admission-head", head,
+                    "--admission-source-blob", source_pin, "--admission-test-blob", test_pin,
+                    "--admission-run-id", "cksmh-fixture-001",
+                    "--admission-executor-id", "fixture-executor"]
+            def run(argv):
+                return subprocess.run(argv, cwd=checkout, capture_output=True, text=True)
+            proc = run(args)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            evidence = json.loads(proc.stdout)
+            self.assertEqual(evidence["decision"], "LOCAL_ADMISSION_EVIDENCE_ONLY")
+            self.assertEqual(evidence["scope_authorization"], "NOT_GRANTED")
+            self.assertEqual(evidence["source_gets"], 0)
+            self.assertFalse(evidence["native_get_allowed"])
+            self.assertFalse(evidence["formal_publish_allowed"])
+            self.assertFalse(evidence["candidate_commit_allowed"])
+            self.assertFalse(evidence["owner_pin_active"])
+            self.assertEqual(evidence["cross_host_exclusivity"], "OWNER_ATTESTATION_REQUIRED")
+            digest = evidence.pop("evidence_sha256")
+            self.assertEqual(digest, adapter._venue_grant_sha(evidence))
+            self.assertEqual((evidence["root_dev"], evidence["root_ino"]),
+                             (state.stat().st_dev, state.stat().st_ino))
+            self.assertEqual(list(state.iterdir()), [])
+            def reject(argv, reason):
+                proc = run(argv)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(reason, proc.stderr)
+            wrong = list(args)
+            wrong[wrong.index("--admission-head") + 1] = "0" * 40
+            reject(wrong, "CKSMH_ADMISSION_HEAD_HOLD")
+            reject(args + ["--candidate-root", str(state)], "CAS is forbidden")
+            state.chmod(0o755)
+            reject(args, "CKSMH_ADMISSION_PRIVATE_ROOT_HOLD")
+            state.chmod(0o700)
+            marker = state / "retained.consumed.json"
+            marker.write_bytes(b"retained")
+            reject(args, "CKSMH_ADMISSION_NONEMPTY_ROOT_HOLD")
+            self.assertEqual(marker.read_bytes(), b"retained")
+            # Only the synthetic fixture marker is removed for the next test.
+            marker.unlink()
+            twtc = base / "p0_twtc_native_admission_v100"
+            twtc.mkdir(mode=0o700)
+            wrong = list(args)
+            wrong[wrong.index("--cksmh-local-admission-root") + 1] = str(twtc)
+            reject(wrong, "CKSMH_ADMISSION_ROOT_HOLD")
+            symlink = base / "alias"
+            symlink.symlink_to(state, target_is_directory=True)
+            wrong[wrong.index("--cksmh-local-admission-root") + 1] = str(symlink)
+            reject(wrong, "CKSMH_ADMISSION_ROOT_HOLD")
+            with (checkout / paths[1]).open("ab") as out:
+                out.write(b"\\n# tampered")
+            reject(args, "CKSMH_ADMISSION_BLOB_HOLD")
+            self.assertEqual(list(state.iterdir()), [])
+
     def test_terminal_receipt_offline_restart_and_tamper(self):
         from scripts import p30_offline_source_adapters as adapter
         with tempfile.TemporaryDirectory() as td:

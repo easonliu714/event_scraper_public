@@ -2272,6 +2272,100 @@ def run_venue_native_once(grant, output_root):
         os.close(fd)
 
 
+def collect_cksmh_local_admission(checkout, root, *, expected_head,
+                                  expected_source_blob, expected_test_blob,
+                                  run_id, executor_id):
+    """Observe a fresh CKSMH-only workspace. No grant, claim, GET or writes.
+
+    Pins must be supplied independently from the reviewed engineering commit.
+    Local evidence is not executor authentication or cross-host exclusion.
+    """
+    import os
+    import stat
+    import subprocess
+    from datetime import timezone
+
+    def need(ok, reason):
+        if not ok:
+            raise ValueError("CKSMH_ADMISSION_" + reason + "_HOLD")
+
+    for pin in (expected_head, expected_source_blob, expected_test_blob):
+        need(type(pin) is str and re.fullmatch(r"[0-9a-f]{40}", pin), "PIN")
+    for label in (run_id, executor_id):
+        need(type(label) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", label),
+             "IDENTITY")
+    need(run_id.startswith("cksmh-"), "IDENTITY")
+    checkout, root = Path(checkout).absolute(), Path(root).absolute()
+    need(os.name == "posix" and checkout.resolve() == checkout
+         and root.resolve() == root and root != checkout
+         and root not in checkout.parents and checkout not in root.parents
+         and not any("twtc" in p.casefold() or p.casefold() == "docs" for p in root.parts),
+         "ROOT")
+    paths = ("scripts/p30_offline_source_adapters.py",
+             "tests/p30/test_p30_offline_source_adapters.py")
+    need(Path(__file__).resolve() == checkout / paths[0], "RUNNING_SOURCE")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null")
+
+    def git(*args):
+        try:
+            return subprocess.run(["git", "-C", str(checkout), *args],
+                                  check=True, capture_output=True, text=True,
+                                  timeout=15, env=env).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("CKSMH_ADMISSION_GIT_HOLD") from None
+
+    def verify_checkout():
+        need(git("rev-parse", "--show-toplevel") == str(checkout)
+             and git("rev-parse", "HEAD") == expected_head, "HEAD")
+        for path, pin in zip(paths, (expected_source_blob, expected_test_blob)):
+            member = checkout / path
+            need(member.resolve() == member and member.is_file()
+                 and git("rev-parse", "HEAD:" + path) == pin
+                 and git("hash-object", "--no-filters", str(member)) == pin, "BLOB")
+
+    verify_checkout()
+    need(not VENUE_NATIVE_OWNER_GRANT_SHA256, "ACTIVE_GRANT")
+    fd = None
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        observed = os.fstat(fd)
+        need(observed.st_uid == os.getuid() and stat.S_IMODE(observed.st_mode) == 0o700,
+             "PRIVATE_ROOT")
+        # Never clean or reuse a state directory. A consumed/partial marker is evidence.
+        need(not os.listdir(fd), "NONEMPTY_ROOT")
+        verify_checkout()
+        current = root.stat()
+        need(root.resolve() == root and (current.st_dev, current.st_ino) ==
+             (observed.st_dev, observed.st_ino) and not os.listdir(fd), "ROOT_CHANGED")
+        evidence = {
+            "kind": "VENUE_LOCAL_ADMISSION_EVIDENCE_V1",
+            "provider": "cksmh", "decision": "LOCAL_ADMISSION_EVIDENCE_ONLY",
+            "native_get_allowed": False, "formal_publish_allowed": False,
+            "candidate_commit_allowed": False, "owner_pin_active": False,
+            "cross_host_exclusivity": "OWNER_ATTESTATION_REQUIRED",
+            "executor_provenance": "UNVERIFIED_LOCAL_OBSERVATION",
+            "source_gets": 0, "source_head": expected_head,
+            "source_blob": expected_source_blob, "test_blob": expected_test_blob,
+            "root": str(root), "root_dev": observed.st_dev, "root_ino": observed.st_ino,
+            "run_id": run_id, "executor_id": executor_id,
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+            "proposed_scope": {"robots": 1, "list": 1, "same_id_detail": 1,
+                               "min_gap_seconds": 60, "concurrency": 1,
+                               "http_403_429": "STOP", "robots_404": "HOLD",
+                               "retry": 0, "redirect": False, "publication": False},
+            "scope_authorization": "NOT_GRANTED",
+        }
+        evidence["evidence_sha256"] = _venue_grant_sha(evidence)
+        return evidence
+    except OSError:
+        raise ValueError("CKSMH_ADMISSION_ROOT_READ_HOLD") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def verify_venue_terminal_receipt(root, grant_sha256, expected_result_sha256):
     """Offline integrity and linkage only; neither authenticates a host nor grants GET/CAS."""
     import os
@@ -2506,6 +2600,14 @@ def main(argv=None):
                         help="One-shot Owner-pinned native grant; disabled without independent pin")
     parser.add_argument("--native-output-root", type=Path)
     parser.add_argument("--transcript-output-root", type=Path)
+    inputs.add_argument("--cksmh-local-admission-root", type=Path,
+                        help="Read-only CKSMH local admission; no grant, claim or GET")
+    parser.add_argument("--admission-checkout", type=Path)
+    parser.add_argument("--admission-head")
+    parser.add_argument("--admission-source-blob")
+    parser.add_argument("--admission-test-blob")
+    parser.add_argument("--admission-run-id")
+    parser.add_argument("--admission-executor-id")
     inputs.add_argument("--venue-terminal-root", type=Path,
                         help="Verify sealed terminal result offline; never GET/CAS")
     parser.add_argument("--terminal-grant-sha")
@@ -2528,6 +2630,24 @@ def main(argv=None):
     parser.add_argument("--expected-sha",
                         help="Current Candidate SHA for CAS; omit only for first creation")
     args = parser.parse_args(argv)
+    admission_args = (args.admission_checkout, args.admission_head,
+                      args.admission_source_blob, args.admission_test_blob,
+                      args.admission_run_id, args.admission_executor_id)
+    if args.cksmh_local_admission_root is not None:
+        if (any(v is None for v in admission_args)
+                or any(v is not None for v in (args.fixture_root, args.candidate_root,
+                   args.expected_sha, args.native_output_root, args.transcript_output_root,
+                   args.tpac_inventory_sha, args.terminal_grant_sha, args.terminal_result_sha))):
+            parser.error("CKSMH admission requires exact pins and isolated root; CAS is forbidden")
+        result = collect_cksmh_local_admission(args.admission_checkout,
+                 args.cksmh_local_admission_root, expected_head=args.admission_head,
+                 expected_source_blob=args.admission_source_blob,
+                 expected_test_blob=args.admission_test_blob,
+                 run_id=args.admission_run_id, executor_id=args.admission_executor_id)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0
+    if any(v is not None for v in admission_args):
+        parser.error("admission arguments require --cksmh-local-admission-root")
     if args.venue_terminal_root is not None:
         if (args.terminal_grant_sha is None or args.terminal_result_sha is None
                 or any(v is not None for v in (args.fixture_root, args.candidate_root,
