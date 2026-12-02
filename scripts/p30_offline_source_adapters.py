@@ -1946,6 +1946,157 @@ def replay_cksmh_open_data(raw, *, expected_sha256, observed_at):
             "release_state": "HARD_HOLD_NO_PUBLICATION"}
 
 
+def evaluate_list_detail(*, list_raw, list_sha, list_observed_at, detail_raw,
+                         detail_sha, detail_observed_at, expected_uid):
+    """MOC #6478 -> #10045 offline REVIEW; never grants GET, CAS or publication.
+
+    Integrates the 2026-12-02 local candidate into the existing adapter and CI.
+    Detail object/one-element array are provisional until actual API evidence.
+    """
+    limit = 20_000_000
+    source_id = "cksmh_moc_open_data"
+    list_catalog = "https://data.gov.tw/dataset/6478"
+    detail_catalog = "https://data.gov.tw/dataset/10045"
+    venues = ("國立中正紀念堂", "中正紀念堂", "國立中正紀念堂管理處")
+
+    def require(ok, reason):
+        if not ok:
+            raise ValueError(reason)
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, "DUPLICATE_JSON_KEY_HOLD")
+            result[key] = value
+        return result
+
+    def checked_json(raw, sha, observed_at):
+        require(type(raw) is bytes and 0 < len(raw) <= limit, "BODY_SIZE_HOLD")
+        require(type(sha) is str and hashlib.sha256(raw).hexdigest() == sha, "BODY_SHA_HOLD")
+        try:
+            stamp = datetime.fromisoformat(observed_at)
+            require(stamp.utcoffset() is not None, "TIME_OFFSET_HOLD")
+            data = json.loads(raw, object_pairs_hook=unique_object,
+                              parse_constant=lambda _: require(False, "JSON_CONSTANT_HOLD"))
+        except (TypeError, UnicodeError, ValueError, RecursionError) as exc:
+            raise ValueError("JSON_OR_TIME_HOLD: " + str(exc)) from exc
+        return data, stamp
+
+    def alias(row, first, second):
+        if first in row and second in row:
+            require(row[first] == row[second], "ALIAS_CONFLICT_HOLD")
+        return row.get(first, row.get(second))
+
+    def uid_of(row):
+        require(type(row) is dict, "ROW_SCHEMA_HOLD")
+        uid = row.get("UID")
+        require(type(uid) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", uid), "UID_HOLD")
+        return uid
+
+    def owned(name):
+        if type(name) is not str:
+            return False
+        name = name.strip()
+        return any(name == v or re.fullmatch(re.escape(v) +
+                   r"(?:[／/・－—：: 　]|[（(])[^\r\n]{1,80}", name) for v in venues)
+
+    def sessions(row):
+        data = alias(row, "showInfo", "showinfo")
+        require(type(data) is list and len(data) <= 10000, "SESSION_SCHEMA_HOLD")
+        require(all(type(x) is dict for x in data), "SESSION_ROW_HOLD")
+        return [(i, x) for i, x in enumerate(data) if owned(x.get("locationName"))]
+
+    def title(row):
+        value = alias(row, "title", "titile")
+        require(type(value) is str and 0 < len(value.strip()) <= 2048, "TITLE_HOLD")
+        return value.strip()
+
+    rows, lt = checked_json(list_raw, list_sha, list_observed_at)
+    detail, dt = checked_json(detail_raw, detail_sha, detail_observed_at)
+    require(dt >= lt, "DETAIL_BEFORE_LIST_HOLD")
+    require(type(rows) is list and 0 < len(rows) <= 100000, "LIST_SCHEMA_OR_EMPTY_HOLD")
+    require(type(expected_uid) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", expected_uid),
+            "EXPECTED_UID_HOLD")
+    matches = [row for row in rows if uid_of(row) == expected_uid]
+    require(len(matches) == 1, "LIST_UID_MISSING_OR_DUPLICATE_HOLD")
+    listing = matches[0]
+    if type(detail) is list:
+        require(len(detail) == 1, "DETAIL_CARDINALITY_HOLD")
+        detail = detail[0]
+    require(uid_of(detail) == expected_uid, "DETAIL_UID_MISMATCH_HOLD")
+    require(title(listing) == title(detail), "TITLE_CONFLICT_HOLD")
+    ls, ds = sessions(listing), sessions(detail)
+    require(ls and ds, "VENUE_IDENTITY_HOLD")
+
+    def session_key(row):
+        values = tuple(row.get(k, "") for k in ("locationName", "location", "time", "endTime"))
+        require(all(type(v) is str and len(v) <= 2048 for v in values),
+                "SESSION_IDENTITY_TYPE_HOLD")
+        return tuple(v.strip() for v in values)
+
+    def index_sessions(items):
+        result = {}
+        for _, row in items:
+            key = session_key(row)
+            require(key not in result, "DUPLICATE_SESSION_IDENTITY_HOLD")
+            result[key] = row
+        return result
+
+    list_sessions, detail_sessions = index_sessions(ls), index_sessions(ds)
+    require(list_sessions.keys() == detail_sessions.keys(), "LIST_DETAIL_SESSION_CONFLICT_HOLD")
+
+    def field(value, role, index=None):
+        return {"value": value, "role": role, "event_id": expected_uid,
+                "source_id": source_id, "source_catalog": detail_catalog,
+                "source_url": None, "source_url_status": "UNVERIFIED_ACTUAL_REQUEST_URL",
+                "source_body_sha256": detail_sha, "observed_at": detail_observed_at,
+                "source_session_index": index, "decision": "REVIEW",
+                "hold_reason": "INDEPENDENT_FIELD_NOT_ACCEPTED"}
+
+    fields = {"title": field(title(detail), "EVENT_TITLE")}
+    for key, role in (("startDate", "EVENT_PERIOD_START_SOURCE_TEXT"),
+                      ("endDate", "EVENT_PERIOD_END_SOURCE_TEXT"),
+                      ("descriptionFilterHtml", "EVENT_DESCRIPTION_SOURCE_TEXT"),
+                      ("imageURL", "EVENT_IMAGE_URL_SOURCE_TEXT"),
+                      ("webSales", "EVENT_TICKETING_URL_SOURCE_TEXT"),
+                      ("sourceWebPromote", "EVENT_PROMOTION_URL_SOURCE_TEXT")):
+        val = detail.get(key)
+        if type(val) is str and val.strip() and len(val) <= 100000:
+            if key in ("startDate", "endDate") and listing.get(key) not in (None, "", val):
+                fields[key] = dict(field(None, role), decision="HOLD",
+                                   hold_reason="LIST_DETAIL_PERIOD_CONFLICT")
+            else:
+                fields[key] = field(val, role)
+    output = []
+    for index, row in ds:
+        values = {}
+        for key, role in (("locationName", "EVENT_VENUE_SPACE"), ("location", "EVENT_ADDRESS"),
+                          ("time", "EVENT_SHOW_START_SOURCE_TEXT"),
+                          ("endTime", "EVENT_SHOW_END_SOURCE_TEXT"),
+                          ("onSales", "EVENT_ON_SALE_SOURCE_TEXT")):
+            val = row.get(key)
+            if type(val) is str and val.strip() and len(val) <= 2048:
+                values[key] = field(val, role, index)
+        price = alias(row, "price", "Price")
+        prior_price = alias(list_sessions[session_key(row)], "price", "Price")
+        if type(price) is str and price.strip() and len(price) <= 2048:
+            values["price"] = field(price, "EVENT_PRICE_SOURCE_TEXT", index)
+            if prior_price not in (None, "", price):
+                values["price"].update(value=None, decision="HOLD",
+                                       hold_reason="LIST_DETAIL_PRICE_CONFLICT")
+        output.append({"source_session_index": index, "fields": values})
+    return {"kind": "MOC_LIST_DETAIL_OFFLINE_REVIEW_V1", "source_id": source_id,
+            "identity": source_id + ":" + expected_uid, "event_id": expected_uid,
+            "list_catalog": list_catalog, "detail_catalog": detail_catalog,
+            "list_sha256": list_sha, "detail_sha256": detail_sha,
+            "list_observed_at": list_observed_at, "detail_observed_at": detail_observed_at,
+            "decision": "SAME_UID_OFFLINE_REVIEW_ONLY", "fields": fields, "sessions": output,
+            "native_provenance": "UNVERIFIED_CALLER_SUPPLIED", "cross_source_identity": "UNVERIFIED",
+            "native_get_allowed": False, "candidate_commit_allowed": False,
+            "formal_publish_allowed": False, "new_official_get": 0, "accepted_fields": 0,
+            "published": 0, "release_state": "HARD_HOLD_NO_PUBLICATION"}
+
+
 def produce_venue_native_capture(*, provider, run_id, executor_id,
                                  fixture_transport, output_root, mode):
     """Offline public entry point. It never confers native source authority."""
@@ -2764,6 +2915,14 @@ def main(argv=None):
     parser.add_argument("--transcript-output-root", type=Path)
     inputs.add_argument("--cksmh-source-routes", action="store_true")
     inputs.add_argument("--cksmh-open-data-replay", type=Path)
+    inputs.add_argument("--moc-list-detail-review", type=Path,
+                        help="Offline pinned LIST/DETAIL review, no GET or CAS")
+    parser.add_argument("--moc-detail", type=Path)
+    parser.add_argument("--moc-list-sha")
+    parser.add_argument("--moc-detail-sha")
+    parser.add_argument("--moc-list-observed-at")
+    parser.add_argument("--moc-detail-observed-at")
+    parser.add_argument("--moc-uid")
     parser.add_argument("--open-data-sha")
     parser.add_argument("--open-data-observed-at")
     inputs.add_argument("--cksmh-local-admission-root", type=Path,
@@ -2796,6 +2955,30 @@ def main(argv=None):
     parser.add_argument("--expected-sha",
                         help="Current Candidate SHA for CAS; omit only for first creation")
     args = parser.parse_args(argv)
+    moc_args = (args.moc_detail, args.moc_list_sha, args.moc_detail_sha,
+                args.moc_list_observed_at, args.moc_detail_observed_at, args.moc_uid)
+    if args.moc_list_detail_review is not None:
+        if any(v is None for v in moc_args) or any(v is not None for v in (
+                args.fixture_root, args.candidate_root, args.expected_sha,
+                args.native_output_root, args.transcript_output_root, args.tpac_inventory_sha,
+                args.terminal_grant_sha, args.terminal_result_sha, args.open_data_sha,
+                args.open_data_observed_at, args.admission_checkout, args.admission_head,
+                args.admission_source_blob, args.admission_test_blob, args.admission_run_id,
+                args.admission_executor_id)) or args.batch_limit != 20:
+            parser.error("MOC offline review requires exact pins; native and CAS options forbidden")
+        with args.moc_list_detail_review.open("rb") as stream:
+            list_raw = stream.read(20_000_001)
+        with args.moc_detail.open("rb") as stream:
+            detail_raw = stream.read(20_000_001)
+        result = evaluate_list_detail(
+            list_raw=list_raw, list_sha=args.moc_list_sha,
+            list_observed_at=args.moc_list_observed_at, detail_raw=detail_raw,
+            detail_sha=args.moc_detail_sha, detail_observed_at=args.moc_detail_observed_at,
+            expected_uid=args.moc_uid)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0
+    if any(v is not None for v in moc_args):
+        parser.error("MOC pins require --moc-list-detail-review")
     if args.cksmh_source_routes or args.cksmh_open_data_replay is not None:
         if any(v is not None for v in (args.fixture_root, args.candidate_root,
                 args.expected_sha, args.native_output_root, args.transcript_output_root,

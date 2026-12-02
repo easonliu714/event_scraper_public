@@ -1697,6 +1697,85 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
         self.assertEqual(routes[2]["decision"], "HOST_STOP")
         self.assertTrue(all(not x["native_get_allowed"] for x in routes))
 
+    def test_moc_list_detail_integrated_review_and_negative_contract(self):
+        from scripts.p30_offline_source_adapters import evaluate_list_detail
+        row = {"UID": "uid01", "titile": "測試活動", "startDate": "2026/12/02",
+               "showinfo": [{"locationName": "國立中正紀念堂", "location": "測試地址",
+                             "time": "2026/12/02 10:00", "Price": "免費"},
+                            {"locationName": "其他場館", "Price": "900"},
+                            {"locationName": "中正紀念堂／第二展廳",
+                             "time": "2026/12/03 11:00"}]}
+        stamp = "2026-12-02T08:00:00+08:00"
+
+        def args(rows, detail):
+            a, b = [json.dumps(x, ensure_ascii=False).encode() for x in (rows, detail)]
+            return dict(list_raw=a, detail_raw=b, list_sha=hashlib.sha256(a).hexdigest(),
+                        detail_sha=hashlib.sha256(b).hexdigest(), list_observed_at=stamp,
+                        detail_observed_at=stamp, expected_uid="uid01")
+
+        base = args([row], row)
+        result = evaluate_list_detail(**base)
+        self.assertEqual(result["identity"], "cksmh_moc_open_data:uid01")
+        self.assertEqual([s["source_session_index"] for s in result["sessions"]], [0, 2])
+        self.assertEqual(result["sessions"][0]["fields"]["price"]["value"], "免費")
+        self.assertIsNone(result["fields"]["title"]["source_url"])
+        self.assertFalse(result["native_get_allowed"] or result["candidate_commit_allowed"]
+                         or result["formal_publish_allowed"])
+        self.assertEqual((result["new_official_get"], result["accepted_fields"], result["published"]),
+                         (0, 0, 0))
+        self.assertEqual(evaluate_list_detail(**args([row], [row]))["decision"],
+                         "SAME_UID_OFFLINE_REVIEW_ONLY")
+        changed = copy.deepcopy(row)
+        changed["startDate"] = "2026/12/03"
+        changed["showinfo"][0]["Price"] = "999"
+        conflict = evaluate_list_detail(**args([row], changed))
+        self.assertEqual(conflict["fields"]["startDate"]["hold_reason"], "LIST_DETAIL_PERIOD_CONFLICT")
+        self.assertEqual(conflict["sessions"][0]["fields"]["price"]["hold_reason"],
+                         "LIST_DETAIL_PRICE_CONFLICT")
+        mutations = [
+            ("DETAIL_UID_MISMATCH", lambda d: d.update(UID="other")),
+            ("TITLE_CONFLICT", lambda d: d.update(titile="其他")),
+            ("ALIAS_CONFLICT", lambda d: d.update(title="其他")),
+            ("VENUE_IDENTITY", lambda d: d.update(showinfo=[{"locationName": "其他場館"}])),
+            ("LIST_DETAIL_SESSION_CONFLICT", lambda d: d["showinfo"][0].update(time="different")),
+            ("ALIAS_CONFLICT", lambda d: d["showinfo"][0].update(price="999")),
+            ("SESSION_IDENTITY_TYPE", lambda d: d["showinfo"][0].update(time=1000)),
+            ("DUPLICATE_SESSION_IDENTITY", lambda d: d["showinfo"].append(copy.deepcopy(d["showinfo"][0]))),
+        ]
+        for reason, mutate in mutations:
+            with self.subTest(reason=reason):
+                detail = copy.deepcopy(row)
+                mutate(detail)
+                with self.assertRaisesRegex(ValueError, reason):
+                    evaluate_list_detail(**args([row], detail))
+        for reason, case in (
+                ("LIST_SCHEMA_OR_EMPTY", args([], row)),
+                ("LIST_UID_MISSING_OR_DUPLICATE", args([row, row], row)),
+                ("DETAIL_CARDINALITY", args([row], [row, row])),
+                ("BODY_SHA", dict(base, detail_sha="0" * 64)),
+                ("DETAIL_BEFORE_LIST", dict(base, detail_observed_at="2026-12-01T08:00:00+08:00")),
+                ("TIME_OFFSET", dict(base, detail_observed_at="2026-12-02T08:00:00"))):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                evaluate_list_detail(**case)
+        raw = b'{"UID":"uid01","UID":"uid02"}'
+        with self.assertRaisesRegex(ValueError, "DUPLICATE_JSON_KEY"):
+            evaluate_list_detail(**dict(base, detail_raw=raw,
+                                        detail_sha=hashlib.sha256(raw).hexdigest()))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "list.json").write_bytes(base["list_raw"])
+            (root / "detail.json").write_bytes(base["detail_raw"])
+            cmd = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                   "--moc-list-detail-review", str(root / "list.json"),
+                   "--moc-detail", str(root / "detail.json"), "--moc-list-sha", base["list_sha"],
+                   "--moc-detail-sha", base["detail_sha"], "--moc-list-observed-at", stamp,
+                   "--moc-detail-observed-at", stamp, "--moc-uid", "uid01"]
+            self.assertEqual(json.loads(subprocess.check_output(cmd, text=True)), result)
+            self.assertEqual(set(p.name for p in root.iterdir()), {"list.json", "detail.json"})
+            for extra in (["--candidate-root", td], ["--native-output-root", td],
+                          ["--batch-limit", "1"]):
+                self.assertNotEqual(subprocess.run(cmd + extra, capture_output=True).returncode, 0)
+
     def test_cksmh_open_data_offline_uid_session_and_cli(self):
         from scripts import p30_offline_source_adapters as adapter
         stamp = "2026-12-01T12:00:00+08:00"
