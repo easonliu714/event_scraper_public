@@ -2585,6 +2585,222 @@ def run_venue_native_once(grant, output_root):
         os.close(fd)
 
 
+# New source and new authorization namespace: neither old venue pin nor
+# a caller-supplied grant can authorize this independent LIST-only execution.
+MOC_LIST_OWNER_GRANT_SHA256 = frozenset()
+MOC_LIST_URL = CKSMH_SOURCE_ROUTES[0][2]
+MOC_ROBOTS_URL = "https://cloud.culture.tw/robots.txt"
+MOC_DETAIL_CONTRACT = {
+    "catalog": "https://data.gov.tw/dataset/10045",
+    "oas": "https://cloud.culture.tw/frontsite/opendata/activityOpenDataJsonAction.do?method=doFindActivityByIdOpenApi",
+    "documented_method": "doFindActivityById", "documented_uid_parameter": "id",
+    "historical_user_key_parameter": "uk", "current_authentication": "UNVERIFIED",
+    "native_detail_allowed": False,
+}
+
+
+def run_moc_list_native_once(grant, output_root):
+    """Independently pinned MOC LIST-only native capture; no DETAIL or CAS.
+
+    Grant binds explicit reviewed terms, exact host/URL, 404 policy and a new
+    local root; the protected Claim is per-run, not a rolling host lease.
+    No live grant is present in the development baseline. No API key is used.
+    """
+    import http.client
+    import os
+    import ssl
+    import stat
+    import time
+    from datetime import timezone
+    from urllib.robotparser import RobotFileParser
+
+    def need(ok, reason):
+        if not ok:
+            raise ValueError("MOC_LIST_" + reason + "_HOLD")
+
+    keys = {"kind", "provider", "run_id", "executor_id", "root", "root_dev",
+            "root_ino", "not_before", "expires_at", "list_url", "robots_url",
+            "terms_evidence_sha256", "robots404_review_approved"}
+    need(type(grant) is dict and set(grant) == keys, "GRANT_SCHEMA")
+    need(grant["kind"] == "MOC_LIST_OWNER_SINGLE_EXECUTOR_ONCE_V1"
+         and grant["provider"] == "moc_open_data"
+         and grant["list_url"] == MOC_LIST_URL and grant["robots_url"] == MOC_ROBOTS_URL
+         and type(grant["robots404_review_approved"]) is bool
+         and type(grant["terms_evidence_sha256"]) is str
+         and re.fullmatch(r"[0-9a-f]{64}", grant["terms_evidence_sha256"])
+         and grant["terms_evidence_sha256"] != "0" * 64
+         and type(grant["root"]) is str
+         and all(type(grant[k]) is int and grant[k] >= 0 for k in ("root_dev", "root_ino"))
+         and all(type(grant[k]) is str and re.fullmatch(
+             r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", grant[k])
+                 for k in ("run_id", "executor_id"))
+         and grant["run_id"].startswith("moc-list-"), "GRANT_SCOPE")
+    digest = _venue_grant_sha(grant)
+    need(len(MOC_LIST_OWNER_GRANT_SHA256) == 1
+         and digest in MOC_LIST_OWNER_GRANT_SHA256
+         and not VENUE_NATIVE_OWNER_GRANT_SHA256, "OWNER_PIN")
+    try:
+        start = datetime.fromisoformat(grant["not_before"])
+        end = datetime.fromisoformat(grant["expires_at"])
+        need(start.utcoffset() is not None and end.utcoffset() is not None
+             and 0 < (end - start).total_seconds() <= 3600, "WINDOW")
+    except (TypeError, ValueError):
+        raise ValueError("MOC_LIST_WINDOW_HOLD") from None
+
+    def now():
+        stamp = datetime.now(timezone.utc)
+        need(start <= stamp < end, "WINDOW")
+        return stamp
+
+    now()
+    root = Path(output_root).absolute()
+    need(os.name == "posix" and str(root) == grant["root"] and root.resolve() == root
+         and not any(p.casefold() == "docs" or "twtc" in p.casefold()
+                     for p in root.parts)
+         and root.name.startswith("moc-list-"), "ROOT")
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        need(st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700
+             and (st.st_dev, st.st_ino) == (grant["root_dev"], grant["root_ino"])
+             and not os.listdir(fd), "ROOT_NOT_FRESH_PRIVATE")
+        artifacts = {}
+
+        def seal(name, raw):
+            handle = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                             0o600, dir_fd=fd)
+            with os.fdopen(handle, "wb") as out:
+                out.write(raw)
+                out.flush()
+                os.fsync(out.fileno())
+            os.fsync(fd)
+            artifacts[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+
+        def seal_json(name, value):
+            seal(name, json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                  allow_nan=False).encode("utf-8"))
+
+        def check_root():
+            current = root.stat()
+            need(root.resolve() == root and (current.st_dev, current.st_ino) ==
+                 (st.st_dev, st.st_ino), "ROOT_CHANGED")
+
+        check_root()
+        now()
+        seal_json("consumed.json", {"grant": grant, "grant_sha256": digest,
+                                    "state": "CONSUMED_BEFORE_GET"})
+        # Existing protected create-ref implementation supports an independent
+        # provider namespace. It checks ruleset and successful 201/readback.
+        claim = _acquire_venue_remote_once(grant)
+        expected_ref = ("refs/heads/source-claims/venue-once-moc_open_data-" +
+                        hashlib.sha256(grant["run_id"].encode()).hexdigest())
+        need(claim.get("ref") == expected_ref and claim.get("grant_sha256") == digest
+             and claim.get("anchor_sha") == VENUE_CLAIM_ANCHOR
+             and claim.get("ruleset_id") == VENUE_CLAIM_RULESET
+             and claim.get("decision") == "REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK",
+             "CLAIM")
+        seal_json("remote-claim.json", claim)
+        attempts = []
+        agent = "EventRadarTaiwan-SourceAudit/1.0"
+
+        def receive(url, cap, allowed_mime):
+            index = len(attempts)
+            need(index < 2 and url == (MOC_ROBOTS_URL, MOC_LIST_URL)[index], "BUDGET")
+            check_root()
+            attempt = {"url": url, "attempted_at": now().isoformat()}
+            seal_json("%d.pending.json" % index, attempt)
+            attempts.append(attempt)
+            parts = urlsplit(url)
+            conn = http.client.HTTPSConnection("cloud.culture.tw", timeout=20,
+                                                context=ssl.create_default_context())
+            try:
+                conn.request("GET", parts.path + ("?" + parts.query if parts.query else ""),
+                             headers={"User-Agent": agent, "Accept-Encoding": "identity",
+                                      "Connection": "close"})
+                response = conn.getresponse()
+                status = response.status
+                mime = response.getheader("Content-Type", "").split(";")[0].strip().lower()
+                encoding = response.getheader("Content-Encoding", "identity").lower()
+                read = status == 200 and mime in allowed_mime and encoding == "identity"
+                observed = datetime.now(timezone.utc).isoformat()
+                # Persist observed status before reading potentially failing body.
+                receipt = {"http_status": status, "observed_at": observed,
+                           "body_read": False, "body_sha256": None,
+                           "content_type": mime, "retry_after": response.getheader("Retry-After")}
+                seal_json("%d.http.json" % index, receipt)
+                attempt.update(receipt)
+                raw = response.read(cap + 1) if read else None
+                if raw is not None:
+                    if len(raw) <= cap:
+                        seal("robots.txt" if index == 0 else "list.json", raw)
+                        receipt.update(body_read=True, body_sha256=hashlib.sha256(raw).hexdigest())
+                    else:
+                        receipt.update(body_read=True, body_truncated=True)
+                seal_json("%d.response.json" % index, receipt)
+                attempt.update(receipt)
+                if status == 200:
+                    need(raw is not None and 0 < len(raw) <= cap, "BODY_MIME_ENCODING_SIZE")
+                return status, raw, observed
+            finally:
+                conn.close()
+
+        reason, report, admission = None, None, None
+        try:
+            status, raw, _ = receive(MOC_ROBOTS_URL, 65536, {"text/plain"})
+            rules_allow = None
+            if status == 200:
+                lines = raw.decode("utf-8", "strict").splitlines()
+                need(any(re.match(r"(?i)^\s*user-agent\s*:", line) for line in lines),
+                     "ROBOTS_SCHEMA")
+                policy = RobotFileParser()
+                policy.parse(lines)
+                for directive, getter in (("crawl-delay", policy.crawl_delay),
+                                          ("request-rate", policy.request_rate)):
+                    values = [getter(agent), getter("*")]
+                    need(not any(re.match(r"(?i)^\s*" + directive + r"\s*:", line)
+                                 for line in lines) or any(v is not None for v in values),
+                         "ROBOTS_RATE")
+                for who in (agent, "*"):
+                    delay, rate = policy.crawl_delay(who), policy.request_rate(who)
+                    need(delay is None or 0 <= delay <= 60, "ROBOTS_RATE")
+                    need(rate is None or (rate.requests > 0 and
+                         0 < rate.seconds <= 60 * rate.requests), "ROBOTS_RATE")
+                rules_allow = policy.can_fetch(agent, MOC_LIST_URL) and policy.can_fetch("*", MOC_LIST_URL)
+            admission = evaluate_source_admission(
+                robots_status=status, robots_rules_allow=rules_allow,
+                terms_review="VERIFIED_COMPATIBLE", independent_scope=True,
+                claim_verified=True, budget_verified=True)
+            need(admission["decision"] == "ELIGIBLE_FOR_CONTROLLED_ADMISSION_REVIEW", "ROBOTS_ADMISSION")
+            need(status != 404 or grant["robots404_review_approved"], "ROBOTS404_SCOPE")
+            # Wait after completion, not after request start; no retry/redirect.
+            time.sleep(60)
+            status, raw, stamp = receive(MOC_LIST_URL, 20_000_000, {"application/json"})
+            need(status == 200, "HTTP_" + str(status))
+            report = replay_cksmh_open_data(raw, expected_sha256=hashlib.sha256(raw).hexdigest(),
+                                            observed_at=stamp)
+            need(report["source_rows"] > 0, "EMPTY_LIST")
+            seal_json("review.json", report)
+        except (ValueError, OSError, UnicodeError, http.client.HTTPException) as exc:
+            # Never expose arbitrary exception text or credentials in evidence.
+            reason = str(exc) if isinstance(exc, ValueError) and re.fullmatch(
+                r"(?:MOC_LIST|CKSMH_OPEN_DATA)_[A-Z0-9_]+_HOLD", str(exc)) else "MOC_LIST_CAPTURE_HOLD"
+        result = {"kind": "MOC_LIST_NATIVE_TERMINAL_REVIEW_V1", "grant_sha256": digest,
+                  "remote_claim": claim, "attempts": attempts, "network_attempts": len(attempts),
+                  "observed_http_responses": sum("http_status" in x for x in attempts),
+                  "admission_review": admission, "hold_reason": reason,
+                  "decision": "NATIVE_LIST_CAPTURE_REVIEW_ONLY" if reason is None else "HOLD",
+                  "source_rows": report["source_rows"] if report is not None else None,
+                  "cksmh_review_identities": report["review_identities"] if report is not None else None,
+                  "detail_contract": MOC_DETAIL_CONTRACT, "detail_gets": 0,
+                  "candidate_commit_allowed": False, "formal_publish_allowed": False,
+                  "accepted_fields": 0, "published": 0, "artifacts": dict(artifacts)}
+        check_root()
+        seal_json("result.json", result)
+        return result
+    finally:
+        os.close(fd)
+
+
 def collect_cksmh_local_admission(checkout, root, *, expected_head,
                                   expected_source_blob, expected_test_blob,
                                   run_id, executor_id):
@@ -2915,6 +3131,9 @@ def main(argv=None):
     parser.add_argument("--transcript-output-root", type=Path)
     inputs.add_argument("--cksmh-source-routes", action="store_true")
     inputs.add_argument("--cksmh-open-data-replay", type=Path)
+    inputs.add_argument("--moc-list-native-once", type=Path,
+                        help="Separate Owner-pinned MOC LIST-only capture")
+    parser.add_argument("--moc-native-root", type=Path)
     inputs.add_argument("--moc-list-detail-review", type=Path,
                         help="Offline pinned LIST/DETAIL review, no GET or CAS")
     parser.add_argument("--moc-detail", type=Path)
@@ -2955,6 +3174,25 @@ def main(argv=None):
     parser.add_argument("--expected-sha",
                         help="Current Candidate SHA for CAS; omit only for first creation")
     args = parser.parse_args(argv)
+    if args.moc_list_native_once is not None:
+        if args.moc_native_root is None or any(v is not None for v in (
+                args.fixture_root, args.candidate_root, args.expected_sha, args.native_output_root,
+                args.transcript_output_root, args.tpac_inventory_sha, args.terminal_grant_sha,
+                args.terminal_result_sha, args.open_data_sha, args.open_data_observed_at,
+                args.admission_checkout, args.admission_head, args.admission_source_blob,
+                args.admission_test_blob, args.admission_run_id, args.admission_executor_id,
+                args.moc_detail, args.moc_list_sha, args.moc_detail_sha,
+                args.moc_list_observed_at, args.moc_detail_observed_at, args.moc_uid)):
+            parser.error("MOC native LIST requires independent grant/root; no CAS or DETAIL")
+        with args.moc_list_native_once.open("rb") as stream:
+            raw = stream.read(16385)
+        if len(raw) > 16384:
+            raise ValueError("MOC_LIST_GRANT_SIZE_HOLD")
+        result = run_moc_list_native_once(json.loads(raw), args.moc_native_root)
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+        return 0 if result["decision"] == "NATIVE_LIST_CAPTURE_REVIEW_ONLY" else 2
+    if args.moc_native_root is not None:
+        parser.error("MOC native root requires --moc-list-native-once")
     moc_args = (args.moc_detail, args.moc_list_sha, args.moc_detail_sha,
                 args.moc_list_observed_at, args.moc_detail_observed_at, args.moc_uid)
     if args.moc_list_detail_review is not None:

@@ -1697,6 +1697,88 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
         self.assertEqual(routes[2]["decision"], "HOST_STOP")
         self.assertTrue(all(not x["native_get_allowed"] for x in routes))
 
+    def test_moc_native_list_once_claim_budget_404_and_stops(self):
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import patch, MagicMock
+        from scripts import p30_offline_source_adapters as adapter
+        body = json.dumps([{"UID": "moc1", "title": "測試",
+                            "showInfo": [{"locationName": "中正紀念堂"}]}],
+                          ensure_ascii=False).encode()
+        for case, status, approved, expected, requests in (
+                ("allow", 200, False, "NATIVE_LIST_CAPTURE_REVIEW_ONLY", 2),
+                ("404-reviewed", 404, True, "NATIVE_LIST_CAPTURE_REVIEW_ONLY", 2),
+                ("404-no-scope", 404, False, "HOLD", 1),
+                ("403", 403, True, "HOLD", 1),
+                ("429", 429, True, "HOLD", 1),
+                ("redirect", 302, True, "HOLD", 1),
+                ("503", 503, True, "HOLD", 1),
+                ("denied", 200, True, "HOLD", 1)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
+                root = Path(td).resolve() / "moc-list-fixture"
+                root.mkdir(mode=0o700)
+                st, now = root.stat(), datetime.now(timezone.utc)
+                grant = dict(kind="MOC_LIST_OWNER_SINGLE_EXECUTOR_ONCE_V1",
+                             provider="moc_open_data", run_id="moc-list-fixture-" + case,
+                             executor_id="fixture-executor", root=str(root),
+                             root_dev=st.st_dev, root_ino=st.st_ino,
+                             not_before=(now-timedelta(minutes=1)).isoformat(),
+                             expires_at=(now+timedelta(minutes=40)).isoformat(),
+                             list_url=adapter.MOC_LIST_URL, robots_url=adapter.MOC_ROBOTS_URL,
+                             terms_evidence_sha256="a" * 64, robots404_review_approved=approved)
+                digest = adapter._venue_grant_sha(grant)
+                claim = dict(ref="refs/heads/source-claims/venue-once-moc_open_data-" +
+                             hashlib.sha256(grant["run_id"].encode()).hexdigest(),
+                             grant_sha256=digest, anchor_sha=adapter.VENUE_CLAIM_ANCHOR,
+                             ruleset_id=adapter.VENUE_CLAIM_RULESET,
+                             decision="REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK")
+                connections = []
+                robots = b"User-agent: *\nDisallow:\n" if case != "denied" else b"User-agent: *\nDisallow: /\n"
+                for code, mime, raw in ((status, "text/plain", robots),
+                                        (200, "application/json", body)):
+                    conn = MagicMock()
+                    response = conn.getresponse.return_value
+                    response.status = code
+                    response.getheader.side_effect = lambda k, default=None, m=mime: (
+                        m if k == "Content-Type" else default)
+                    response.read.return_value = raw
+                    connections.append(conn)
+                with patch.object(adapter, "MOC_LIST_OWNER_GRANT_SHA256", frozenset()), \
+                        patch("http.client.HTTPSConnection") as conn:
+                    with self.assertRaisesRegex(ValueError, "OWNER_PIN"):
+                        adapter.run_moc_list_native_once(grant, root)
+                    conn.assert_not_called()
+                    self.assertFalse(list(root.iterdir()))
+                with patch.object(adapter, "MOC_LIST_OWNER_GRANT_SHA256", frozenset({digest})), \
+                        patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256", frozenset()), \
+                        patch.object(adapter, "_acquire_venue_remote_once", return_value=claim) as acquire, \
+                        patch("time.sleep") as sleep, \
+                        patch("http.client.HTTPSConnection", side_effect=connections) as conn:
+                    result = adapter.run_moc_list_native_once(grant, root)
+                    self.assertEqual(result["decision"], expected)
+                    self.assertEqual(result["network_attempts"], requests)
+                    self.assertEqual(conn.call_count, requests)
+                    acquire.assert_called_once_with(grant)
+                    if requests == 2:
+                        sleep.assert_called_once_with(60)
+                        self.assertEqual((root / "list.json").read_bytes(), body)
+                        self.assertEqual(result["cksmh_review_identities"], 1)
+                    else:
+                        sleep.assert_not_called()
+                        self.assertFalse((root / "list.json").exists())
+                    if status != 200:
+                        connections[0].getresponse.return_value.read.assert_not_called()
+                    self.assertEqual(result["detail_gets"], 0)
+                    self.assertFalse(result["formal_publish_allowed"])
+                    for name, meta in result["artifacts"].items():
+                        raw = (root / name).read_bytes()
+                        self.assertEqual(meta, {"sha256": hashlib.sha256(raw).hexdigest(),
+                                                "bytes": len(raw)})
+                    self.assertEqual(json.loads((root / "result.json").read_bytes()), result)
+                    with self.assertRaisesRegex(ValueError, "ROOT_NOT_FRESH_PRIVATE"):
+                        adapter.run_moc_list_native_once(grant, root)
+                    self.assertEqual(conn.call_count, requests)
+        self.assertFalse(adapter.MOC_DETAIL_CONTRACT["native_detail_allowed"])
+
     def test_moc_list_detail_integrated_review_and_negative_contract(self):
         from scripts.p30_offline_source_adapters import evaluate_list_detail
         row = {"UID": "uid01", "titile": "測試活動", "startDate": "2026/12/02",
