@@ -1697,6 +1697,27 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
         self.assertEqual(routes[2]["decision"], "HOST_STOP")
         self.assertTrue(all(not x["native_get_allowed"] for x in routes))
 
+    def test_moc_robots_conservative_group_pattern_and_rate(self):
+        from scripts.p30_offline_source_adapters import moc_robots_list_allowed
+        cases = (
+            ("User-agent: *\nDisallow:\n", True),
+            ("User-agent: *\nDisallow: /unrelated/\nCrawl-delay: 60\nRequest-rate: 1/60\n", True),
+            ("User-agent: *\nAllow: /\nDisallow: /\n", False),
+            ("User-agent: *\nDisallow:\n\nUser-agent: *\nDisallow: /\n", False),
+            ("User-agent: *\nDisallow: /*.json$\n", False),
+            ("User-agent: *\nDisallow: /%66rontsite\n", False),
+            ("User-agent: *\nCrawl-delay: 60\nCrawl-delay: 61\n", False),
+            ("User-agent: *\nRequest-rate: 2/120\n", False),
+            ("User-agent: *\nRequest-rate: invalid\n", False),
+            ("User-agent: *\nDisallow /\n", False),
+            ("Disallow: /\nUser-agent: *\n", False),
+            ("User-agent: *\nUnknown-policy: deny\n", False),
+        )
+        for rules, expected in cases:
+            with self.subTest(rules=rules):
+                self.assertEqual(moc_robots_list_allowed(rules.encode()), expected)
+
+
     def test_moc_native_list_once_claim_budget_404_and_stops(self):
         from datetime import datetime, timedelta, timezone
         from unittest.mock import patch, MagicMock
@@ -1712,7 +1733,9 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                 ("429", 429, True, "HOLD", 1),
                 ("redirect", 302, True, "HOLD", 1),
                 ("503", 503, True, "HOLD", 1),
-                ("denied", 200, True, "HOLD", 1)):
+                ("denied", 200, True, "HOLD", 1),
+                ("wildcard-denied", 200, True, "HOLD", 1),
+                ("allow-before-deny", 200, True, "HOLD", 1)):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as td:
                 root = Path(td).resolve() / "moc-list-fixture"
                 root.mkdir(mode=0o700)
@@ -1732,7 +1755,10 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                              ruleset_id=adapter.VENUE_CLAIM_RULESET,
                              decision="REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK")
                 connections = []
-                robots = b"User-agent: *\nDisallow:\n" if case != "denied" else b"User-agent: *\nDisallow: /\n"
+                robots = {"denied": b"User-agent: *\nDisallow: /\n",
+                          "wildcard-denied": b"User-agent: *\nDisallow: /*\n",
+                          "allow-before-deny": b"User-agent: *\nAllow: /\nDisallow: /\n"}.get(
+                              case, b"User-agent: *\nDisallow:\n")
                 for code, mime, raw in ((status, "text/plain", robots),
                                         (200, "application/json", body)):
                     conn = MagicMock()

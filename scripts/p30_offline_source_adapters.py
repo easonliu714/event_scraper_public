@@ -2599,6 +2599,68 @@ MOC_DETAIL_CONTRACT = {
 }
 
 
+def moc_robots_list_allowed(raw):
+    """Conservative LIST-only subset; ambiguous REP syntax requires review.
+
+    RobotFileParser alone uses first-match rules and does not implement all
+    RFC 9309 pattern/group semantics. Never use an Allow to override a
+    potentially applicable Disallow in this bounded one-shot policy.
+    """
+    from urllib.robotparser import RobotFileParser
+
+    lines = raw.decode("utf-8", "strict").splitlines()
+    target = urlsplit(MOC_LIST_URL)
+    path = target.path + ("?" + target.query if target.query else "")
+    agent = "EventRadarTaiwan-SourceAudit/1.0"
+    seen_agent = False
+    for line in lines:
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        key, sep, value = line.partition(":")
+        key, value = key.strip().lower(), value.strip()
+        if not sep or not key:
+            return False
+        if key == "user-agent":
+            if not re.fullmatch(r"[A-Za-z_-]+|[*]", value):
+                return False
+            seen_agent = True
+        elif key in ("allow", "disallow", "crawl-delay", "request-rate"):
+            if not seen_agent:
+                return False
+            if key in ("allow", "disallow"):
+                # Encoded paths, patterns, anchors and non-ASCII need a
+                # separately reviewed REP implementation; no speculative GET.
+                if value and (not value.startswith("/") or
+                              not re.fullmatch(r"[!-~]+", value) or
+                              any(c in value for c in "*$%")):
+                    return False
+                # All groups are considered conservatively, including
+                # duplicate groups and rules following an earlier Allow.
+                if key == "disallow" and value and path.startswith(value):
+                    return False
+            elif key == "crawl-delay":
+                if not re.fullmatch(r"[0-9]{1,9}", value) or int(value) > 60:
+                    return False
+            else:
+                match = re.fullmatch(r"([0-9]{1,9})/([0-9]{1,9})", value)
+                if not match:
+                    return False
+                requests, seconds = map(int, match.groups())
+                # A 60-second wait cannot establish an arbitrary rolling
+                # request-rate history; accept only bounded short windows.
+                if requests < 1 or not 1 <= seconds <= 60:
+                    return False
+        elif key != "sitemap":
+            # Unknown directive may express an additional access constraint.
+            return False
+    if not seen_agent:
+        return False
+    policy = RobotFileParser()
+    policy.parse(lines)
+    return policy.can_fetch(agent, MOC_LIST_URL) and policy.can_fetch("*", MOC_LIST_URL)
+
+
 def run_moc_list_native_once(grant, output_root):
     """Independently pinned MOC LIST-only native capture; no DETAIL or CAS.
 
@@ -2612,8 +2674,6 @@ def run_moc_list_native_once(grant, output_root):
     import stat
     import time
     from datetime import timezone
-    from urllib.robotparser import RobotFileParser
-
     def need(ok, reason):
         if not ok:
             raise ValueError("MOC_LIST_" + reason + "_HOLD")
@@ -2749,23 +2809,7 @@ def run_moc_list_native_once(grant, output_root):
             status, raw, _ = receive(MOC_ROBOTS_URL, 65536, {"text/plain"})
             rules_allow = None
             if status == 200:
-                lines = raw.decode("utf-8", "strict").splitlines()
-                need(any(re.match(r"(?i)^\s*user-agent\s*:", line) for line in lines),
-                     "ROBOTS_SCHEMA")
-                policy = RobotFileParser()
-                policy.parse(lines)
-                for directive, getter in (("crawl-delay", policy.crawl_delay),
-                                          ("request-rate", policy.request_rate)):
-                    values = [getter(agent), getter("*")]
-                    need(not any(re.match(r"(?i)^\s*" + directive + r"\s*:", line)
-                                 for line in lines) or any(v is not None for v in values),
-                         "ROBOTS_RATE")
-                for who in (agent, "*"):
-                    delay, rate = policy.crawl_delay(who), policy.request_rate(who)
-                    need(delay is None or 0 <= delay <= 60, "ROBOTS_RATE")
-                    need(rate is None or (rate.requests > 0 and
-                         0 < rate.seconds <= 60 * rate.requests), "ROBOTS_RATE")
-                rules_allow = policy.can_fetch(agent, MOC_LIST_URL) and policy.can_fetch("*", MOC_LIST_URL)
+                rules_allow = moc_robots_list_allowed(raw)
             admission = evaluate_source_admission(
                 robots_status=status, robots_rules_allow=rules_allow,
                 terms_review="VERIFIED_COMPATIBLE", independent_scope=True,
