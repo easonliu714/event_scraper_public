@@ -1752,6 +1752,7 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                 claim = dict(ref="refs/heads/source-claims/venue-once-moc_open_data-" +
                              hashlib.sha256(grant["run_id"].encode()).hexdigest(),
                              grant_sha256=digest, anchor_sha=adapter.VENUE_CLAIM_ANCHOR,
+                             created_at=now.isoformat(),
                              ruleset_id=adapter.VENUE_CLAIM_RULESET,
                              decision="REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK")
                 connections = []
@@ -1774,10 +1775,18 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                         adapter.run_moc_list_native_once(grant, root)
                     conn.assert_not_called()
                     self.assertFalse(list(root.iterdir()))
-                with patch.object(adapter, "MOC_LIST_OWNER_GRANT_SHA256", frozenset({digest})), \
+                class Clock(datetime):
+                    current = now
+                    @classmethod
+                    def now(cls, tz=None):
+                        return cls.current.astimezone(tz) if tz else cls.current.replace(tzinfo=None)
+                def advance(seconds):
+                    Clock.current += timedelta(seconds=seconds)
+                with patch.object(adapter, "datetime", Clock), \
+                        patch.object(adapter, "MOC_LIST_OWNER_GRANT_SHA256", frozenset({digest})), \
                         patch.object(adapter, "VENUE_NATIVE_OWNER_GRANT_SHA256", frozenset()), \
                         patch.object(adapter, "_acquire_venue_remote_once", return_value=claim) as acquire, \
-                        patch("time.sleep") as sleep, \
+                        patch("time.sleep", side_effect=advance) as sleep, \
                         patch("http.client.HTTPSConnection", side_effect=connections) as conn:
                     result = adapter.run_moc_list_native_once(grant, root)
                     self.assertEqual(result["decision"], expected)
@@ -1800,6 +1809,27 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                         self.assertEqual(meta, {"sha256": hashlib.sha256(raw).hexdigest(),
                                                 "bytes": len(raw)})
                     self.assertEqual(json.loads((root / "result.json").read_bytes()), result)
+                    result_sha = hashlib.sha256((root / "result.json").read_bytes()).hexdigest()
+                    if requests == 2:
+                        verified = adapter.verify_moc_list_terminal_receipt(root, digest, result_sha)
+                        self.assertEqual(verified["decision"], "MOC_TERMINAL_INTEGRITY_REVIEW_ONLY")
+                        self.assertFalse(verified["formal_publish_allowed"])
+                        with self.assertRaisesRegex(ValueError, "RESULT_SHA"):
+                            adapter.verify_moc_list_terminal_receipt(root, digest, "0" * 64)
+                        member = root / "list.json"
+                        original = member.read_bytes()
+                        member.write_bytes(original + b" ")
+                        with self.assertRaisesRegex(ValueError, "MEMBER_SHA"):
+                            adapter.verify_moc_list_terminal_receipt(root, digest, result_sha)
+                        member.write_bytes(original)
+                        extra = root / "unexpected.json"
+                        extra.write_text("{}", encoding="utf-8")
+                        with self.assertRaisesRegex(ValueError, "INDEX"):
+                            adapter.verify_moc_list_terminal_receipt(root, digest, result_sha)
+                        extra.unlink()
+                    else:
+                        with self.assertRaisesRegex(ValueError, "NOT_SUCCESS"):
+                            adapter.verify_moc_list_terminal_receipt(root, digest, result_sha)
                     with self.assertRaisesRegex(ValueError, "ROOT_NOT_FRESH_PRIVATE"):
                         adapter.run_moc_list_native_once(grant, root)
                     self.assertEqual(conn.call_count, requests)

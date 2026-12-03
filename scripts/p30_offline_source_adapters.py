@@ -2796,6 +2796,8 @@ def run_moc_list_native_once(grant, output_root):
                         receipt.update(body_read=True, body_sha256=hashlib.sha256(raw).hexdigest())
                     else:
                         receipt.update(body_read=True, body_truncated=True)
+                # Seal body completion separately; verifier checks the gap from completion.
+                receipt["completed_at"] = datetime.now(timezone.utc).isoformat()
                 seal_json("%d.response.json" % index, receipt)
                 attempt.update(receipt)
                 if status == 200:
@@ -2843,6 +2845,165 @@ def run_moc_list_native_once(grant, output_root):
         return result
     finally:
         os.close(fd)
+
+
+def verify_moc_list_terminal_receipt(root, grant_sha256, expected_result_sha256):
+    """Verify a complete successful MOC receipt offline; never grant GET or CAS.
+
+    Pins must come from an independent trusted record. Integrity and replay
+    do not authenticate the original device or prove the remote Claim exists.
+    HOLD and incomplete captures remain unqualified and must be retained.
+    """
+    import os
+    import stat
+
+    def need(ok, reason):
+        if not ok:
+            raise ValueError("MOC_TERMINAL_" + reason + "_HOLD")
+
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    def sha(value):
+        return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    def obj(raw):
+        value = json.loads(raw)
+        need(type(value) is dict and raw == json.dumps(
+            value, ensure_ascii=False, sort_keys=True, allow_nan=False).encode("utf-8"), "JSON")
+        return value
+
+    def stamp(value):
+        dt = datetime.fromisoformat(value)
+        need(dt.utcoffset() is not None, "TIME")
+        return dt
+
+    need(sha(grant_sha256) and sha(expected_result_sha256), "PIN")
+    root = Path(root).absolute()
+    need(os.name == "posix" and root.resolve() == root
+         and not any(p.casefold() == "docs" for p in root.parts), "ROOT")
+    fd = None
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        def read(name, cap):
+            handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            with os.fdopen(handle, "rb") as stream:
+                st = os.fstat(stream.fileno())
+                need(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "MEMBER")
+                raw = stream.read(cap + 1)
+            need(0 < len(raw) <= cap, "SIZE")
+            return raw
+
+        raw = read("result.json", LIMIT)
+        need(digest(raw) == expected_result_sha256, "RESULT_SHA")
+        result = obj(raw)
+        need(result.get("decision") == "NATIVE_LIST_CAPTURE_REVIEW_ONLY", "NOT_SUCCESS")
+        index = result.get("artifacts")
+        required = {"consumed.json", "remote-claim.json", "list.json", "review.json"}
+        required.update("%d.%s.json" % (i, k) for i in range(2)
+                        for k in ("pending", "http", "response"))
+        need(type(index) is dict and set(index) in (required, required | {"robots.txt"})
+             and set(os.listdir(fd)) == set(index) | {"result.json"}, "INDEX")
+        members = {}
+        for name, pin in index.items():
+            cap = 20_000_000 if name == "list.json" else (65536 if name == "robots.txt" else LIMIT)
+            body = read(name, cap)
+            need(type(pin) is dict and set(pin) == {"sha256", "bytes"}
+                 and type(pin["bytes"]) is int and pin["bytes"] == len(body)
+                 and pin["sha256"] == digest(body), "MEMBER_SHA")
+            members[name] = body
+        consumed = obj(members["consumed.json"])
+        grant = consumed.get("grant")
+        keys = {"kind", "provider", "run_id", "executor_id", "root", "root_dev",
+                "root_ino", "not_before", "expires_at", "list_url", "robots_url",
+                "terms_evidence_sha256", "robots404_review_approved"}
+        need(type(grant) is dict and set(grant) == keys
+             and consumed == {"grant": grant, "grant_sha256": grant_sha256,
+                              "state": "CONSUMED_BEFORE_GET"}
+             and _venue_grant_sha(grant) == grant_sha256
+             and grant["kind"] == "MOC_LIST_OWNER_SINGLE_EXECUTOR_ONCE_V1"
+             and grant["provider"] == "moc_open_data"
+             and grant["list_url"] == MOC_LIST_URL and grant["robots_url"] == MOC_ROBOTS_URL
+             and type(grant["robots404_review_approved"]) is bool
+             and sha(grant["terms_evidence_sha256"]) and grant["terms_evidence_sha256"] != "0" * 64
+             and type(grant["root"]) is str and Path(grant["root"]).is_absolute()
+             and Path(grant["root"]).name.startswith("moc-list-")
+             and not any(p.casefold() == "docs" or "twtc" in p.casefold()
+                         for p in Path(grant["root"]).parts)
+             and all(type(grant[k]) is int and grant[k] >= 0 for k in ("root_dev", "root_ino"))
+             and all(type(grant[k]) is str and re.fullmatch(
+                 r"[A-Za-z0-9][A-Za-z0-9_.:-]{2,127}", grant[k])
+                     for k in ("run_id", "executor_id"))
+             and grant["run_id"].startswith("moc-list-"), "GRANT")
+        start, end = stamp(grant["not_before"]), stamp(grant["expires_at"])
+        need(0 < (end - start).total_seconds() <= 3600, "WINDOW")
+        claim = obj(members["remote-claim.json"])
+        expected_claim = {"ref": "refs/heads/source-claims/venue-once-moc_open_data-" +
+                          digest(grant["run_id"].encode()), "anchor_sha": VENUE_CLAIM_ANCHOR,
+                          "ruleset_id": VENUE_CLAIM_RULESET, "created_at": claim.get("created_at"),
+                          "grant_sha256": grant_sha256,
+                          "decision": "REMOTE_ONCE_CLAIM_CREATED_AND_READ_BACK"}
+        need(claim == expected_claim, "CLAIM")
+        created = stamp(claim["created_at"])
+        need(start <= created < end, "CLAIM_TIME")
+        attempts, completed = [], None
+        for i, url, name, mime in ((0, MOC_ROBOTS_URL, "robots.txt", "text/plain"),
+                                   (1, MOC_LIST_URL, "list.json", "application/json")):
+            pending = obj(members["%d.pending.json" % i])
+            http = obj(members["%d.http.json" % i])
+            response = obj(members["%d.response.json" % i])
+            need(set(pending) == {"url", "attempted_at"} and pending["url"] == url, "URL")
+            attempted, observed, finished = (stamp(pending["attempted_at"]),
+                stamp(http.get("observed_at")), stamp(response.get("completed_at")))
+            need(start <= attempted <= observed <= finished < end
+                 and created <= attempted
+                 and (completed is None or (attempted - completed).total_seconds() >= 60), "ORDER")
+            completed = finished
+            status = http.get("http_status")
+            need(type(status) is int and (status == 200 or (i == 0 and status == 404
+                 and grant["robots404_review_approved"])), "STATUS")
+            need(set(http) == {"http_status", "observed_at", "body_read", "body_sha256",
+                              "content_type", "retry_after"}
+                 and http["body_read"] is False and http["body_sha256"] is None
+                 and http["retry_after"] is None, "HTTP")
+            expected = dict(http, completed_at=response["completed_at"])
+            if status == 200:
+                need(name in members and http["content_type"] == mime, "BODY")
+                expected.update(body_read=True, body_sha256=digest(members[name]))
+            else:
+                need(name not in members, "404_BODY")
+            need(response == expected, "RESPONSE")
+            attempts.append(dict(pending, **response))
+            if i == 0:
+                allowed = moc_robots_list_allowed(members[name]) if status == 200 else None
+                admission = evaluate_source_admission(robots_status=status, robots_rules_allow=allowed,
+                    terms_review="VERIFIED_COMPATIBLE", independent_scope=True,
+                    claim_verified=True, budget_verified=True)
+                need(admission["decision"] == "ELIGIBLE_FOR_CONTROLLED_ADMISSION_REVIEW", "ROBOTS")
+        report = replay_cksmh_open_data(members["list.json"],
+            expected_sha256=digest(members["list.json"]), observed_at=attempts[1]["observed_at"])
+        need(report["source_rows"] > 0 and obj(members["review.json"]) == report, "REPLAY")
+        expected_result = {"kind": "MOC_LIST_NATIVE_TERMINAL_REVIEW_V1",
+            "grant_sha256": grant_sha256, "remote_claim": claim, "attempts": attempts,
+            "network_attempts": 2, "observed_http_responses": 2, "admission_review": admission,
+            "hold_reason": None, "decision": "NATIVE_LIST_CAPTURE_REVIEW_ONLY",
+            "source_rows": report["source_rows"], "cksmh_review_identities": report["review_identities"],
+            "detail_contract": MOC_DETAIL_CONTRACT, "detail_gets": 0,
+            "candidate_commit_allowed": False, "formal_publish_allowed": False,
+            "accepted_fields": 0, "published": 0, "artifacts": index}
+        need(result == expected_result and set(os.listdir(fd)) == set(index) | {"result.json"}, "RESULT")
+        return {"decision": "MOC_TERMINAL_INTEGRITY_REVIEW_ONLY", "grant_sha256": grant_sha256,
+                "result_sha256": expected_result_sha256, "source_rows": report["source_rows"],
+                "cksmh_review_identities": report["review_identities"],
+                "native_authentication": "UNVERIFIED", "native_get_allowed": False,
+                "candidate_commit_allowed": False, "formal_publish_allowed": False}
+    except (OSError, TypeError, KeyError, UnicodeError, ValueError) as exc:
+        if isinstance(exc, ValueError) and str(exc).startswith("MOC_TERMINAL_"):
+            raise
+        raise ValueError("MOC_TERMINAL_INVALID_HOLD") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def collect_cksmh_local_admission(checkout, root, *, expected_head,
@@ -3178,6 +3339,8 @@ def main(argv=None):
     inputs.add_argument("--moc-list-native-once", type=Path,
                         help="Separate Owner-pinned MOC LIST-only capture")
     parser.add_argument("--moc-native-root", type=Path)
+    inputs.add_argument("--moc-terminal-root", type=Path,
+                        help="Offline complete MOC terminal receipt verification; no GET/CAS")
     inputs.add_argument("--moc-list-detail-review", type=Path,
                         help="Offline pinned LIST/DETAIL review, no GET or CAS")
     parser.add_argument("--moc-detail", type=Path)
@@ -3218,6 +3381,21 @@ def main(argv=None):
     parser.add_argument("--expected-sha",
                         help="Current Candidate SHA for CAS; omit only for first creation")
     args = parser.parse_args(argv)
+    if args.moc_terminal_root is not None:
+        if (not args.terminal_grant_sha or not args.terminal_result_sha or args.batch_limit != 20
+                or any(v is not None for v in (
+                    args.moc_native_root, args.fixture_root, args.candidate_root, args.expected_sha,
+                    args.native_output_root, args.transcript_output_root, args.tpac_inventory_sha,
+                    args.open_data_sha, args.open_data_observed_at, args.admission_checkout,
+                    args.admission_head, args.admission_source_blob, args.admission_test_blob,
+                    args.admission_run_id, args.admission_executor_id, args.moc_detail,
+                    args.moc_list_sha, args.moc_detail_sha, args.moc_list_observed_at,
+                    args.moc_detail_observed_at, args.moc_uid))):
+            parser.error("MOC terminal requires exact pins; native and CAS options forbidden")
+        report = verify_moc_list_terminal_receipt(args.moc_terminal_root,
+            args.terminal_grant_sha, args.terminal_result_sha)
+        print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+        return 0
     if args.moc_list_native_once is not None:
         if args.moc_native_root is None or any(v is not None for v in (
                 args.fixture_root, args.candidate_root, args.expected_sha, args.native_output_root,
