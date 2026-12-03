@@ -1775,11 +1775,13 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
                         adapter.run_moc_list_native_once(grant, root)
                     conn.assert_not_called()
                     self.assertFalse(list(root.iterdir()))
+                # Bind the outer timestamp after class creation: the method name
+                # now shadows the enclosing name during class-body evaluation.
                 class Clock(datetime):
-                    current = now
                     @classmethod
                     def now(cls, tz=None):
                         return cls.current.astimezone(tz) if tz else cls.current.replace(tzinfo=None)
+                Clock.current = now
                 def advance(seconds):
                     Clock.current += timedelta(seconds=seconds)
                 with patch.object(adapter, "datetime", Clock), \
