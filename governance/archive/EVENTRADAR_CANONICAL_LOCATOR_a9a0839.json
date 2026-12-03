@@ -1,0 +1,4806 @@
+{
+  "kind": "EVENTRADAR_CONTEXT_ARCHIVE_LOCATOR_V1",
+  "role": "navigation only; not status, authority, authorization, or closure; historical headings locate exact original, not current facts",
+  "archive_commit": "a9a0839c7cb10aa97a4555ca587473de831174d2",
+  "project_instructions": {
+    "version": "V1.3",
+    "commit": "f51032ef0e5b3916cffe698da19be34bfff6a463",
+    "path": "governance/archive/EVENTRADAR_PROJECT_INSTRUCTIONS_V1_3.md",
+    "blob": "be1dd28555b3a7eec8dee885716fbb89544d51f9",
+    "representation": "visible text transcription, not original settings export bytes",
+    "sections": [
+      {
+        "title": "## 一、角色、產品目標與交付原則",
+        "start": 5,
+        "end": 12
+      },
+      {
+        "title": "## 二、權威、Repository 與唯一治理基線",
+        "start": 13,
+        "end": 21
+      },
+      {
+        "title": "## 三、Fresh Read 與精簡啟動",
+        "start": 22,
+        "end": 36
+      },
+      {
+        "title": "## 四、自主優先級、Gate 與工程狀態機",
+        "start": 37,
+        "end": 57
+      },
+      {
+        "title": "## 五、持久化施工斷點與跨回合恢復",
+        "start": 58,
+        "end": 69
+      },
+      {
+        "title": "## 六、固定產品運作架構",
+        "start": 70,
+        "end": 89
+      },
+      {
+        "title": "## 七、來源准入、欄位契約與品質衡量",
+        "start": 90,
+        "end": 99
+      },
+      {
+        "title": "## 八、GitHub 安全、治理同步與驗收",
+        "start": 100,
+        "end": 109
+      },
+      {
+        "title": "## 九、唯一 Writer、停滯升級與 Agent 自我改善",
+        "start": 110,
+        "end": 117
+      },
+      {
+        "title": "## 十、Agent 能力分階段驗收及量化標準",
+        "start": 118,
+        "end": 132
+      },
+      {
+        "title": "## 十一、回報、交接與 Owner 最小介入",
+        "start": 133,
+        "end": 142
+      }
+    ]
+  },
+  "effective_override": {
+    "owner_work_order": "https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7379583774",
+    "latest_source_policy": "2026-12-01 independent future new-scope robots404 review, not retroactive; no new GET; old grants consumed",
+    "writer_prompt_archive": {
+      "path": "governance/archive/EVENTRADAR_WRITER_EFFECTIVE_PROMPT_20261203.md",
+      "blob": "53b31bcf895643e02796493fa17d463b31f36cfe",
+      "readback": "EXACT_TEXT_MATCH",
+      "setting_updated_at": "2026-12-03T13:17:26.928653+00:00"
+    }
+  },
+  "documents": [
+    {
+      "path": "docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md",
+      "commit": "a9a0839c7cb10aa97a4555ca587473de831174d2",
+      "blob": "a8887cdd1580da92bbb45d09b99cdef1969acc67",
+      "chars": 1715209,
+      "utf8_bytes": 1835312,
+      "lines": 5360,
+      "sections": [
+        {
+          "title": "# 活動暨售票雷達｜正式治理 Roadmap、PR、Issue 稽核",
+          "start": 1,
+          "end": 2
+        },
+        {
+          "title": "### 2026-11-20 08:22｜TPAC C20 同 ID LIST 語意變更重新排入 DETAIL：隔離工程 PASS",
+          "start": 3,
+          "end": 12
+        },
+        {
+          "title": "### 2026-11-19｜TPAC C20 活動重現後重新排入 DETAIL（工程 Gate PASS，來源 GET HOLD）",
+          "start": 13,
+          "end": 21
+        },
+        {
+          "title": "## 2026-10-29 23:55 — P30-VENUE-02A TMC source-first Gate / A-line exact-anchor diagnosis",
+          "start": 22,
+          "end": 33
+        },
+        {
+          "title": "## 2026-10-29 21:59 Asia/Taipei — SOURCE-FIRST two-line official observation (REVIEW, not release)",
+          "start": 34,
+          "end": 44
+        },
+        {
+          "title": "## 2026-10-29 20:55 Asia/Taipei — Dual-line isolated offline quality Gate (no publication)",
+          "start": 45,
+          "end": 54
+        },
+        {
+          "title": "## 2026-10-29 19:55 Asia/Taipei — Two-stream exact-head CI and official source diagnostic (no publication)",
+          "start": 55,
+          "end": 64
+        },
+        {
+          "title": "## 2026-10-29 18:57 Asia/Taipei — Dual-line isolated engineering result following Owner geography/dedup",
+          "start": 65,
+          "end": 72
+        },
+        {
+          "title": "## 2026-10-29 18:53 Asia/Taipei — Owner B-line geographic priority and canonical-source dedup (governance-only, no publication)",
+          "start": 73,
+          "end": 85
+        },
+        {
+          "title": "## 2026-10-29 17:56 Asia/Taipei — Dual Writer verified engineering Gate (A L9-AH / B VENUE-01B)",
+          "start": 86,
+          "end": 748
+        },
+        {
+          "title": "## SRC-P29 完成／SRC-P30 最新決策：2026-10-25 增量狀態",
+          "start": 749,
+          "end": 762
+        },
+        {
+          "title": "### 最新授權範圍與證據語義",
+          "start": 763,
+          "end": 770
+        },
+        {
+          "title": "### SRC-P30 多階層後續 Gate Roadmap（新工作優先序）",
+          "start": 771,
+          "end": 816
+        },
+        {
+          "title": "### 分段驗收判定（可量測，但沒有捏造達成率）",
+          "start": 817,
+          "end": 843
+        },
+        {
+          "title": "### SRC-P29 實作與驗收邊界",
+          "start": 844,
+          "end": 863
+        },
+        {
+          "title": "## 最新治理判定（P25 Merge 後，P26 增量候選）",
+          "start": 864,
+          "end": 878
+        },
+        {
+          "title": "### 後續 Roadmap（不重啟已完成 Gate）",
+          "start": 879,
+          "end": 896
+        },
+        {
+          "title": "## 歷史封存：SRC-P24 文件治理 Draft PR 編製時點（原文逐位元組保留）",
+          "start": 897,
+          "end": 898
+        },
+        {
+          "title": "# 活動暨售票雷達｜正式治理 Roadmap、PR、Issue 稽核（SRC-P24 候選）",
+          "start": 899,
+          "end": 903
+        },
+        {
+          "title": "## P24 現行唯一讀取入口與權威矩陣（發布前凍結）",
+          "start": 904,
+          "end": 920
+        },
+        {
+          "title": "### Roadmap 優先序（多層）",
+          "start": 921,
+          "end": 945
+        },
+        {
+          "title": "### PR／Issue Close 決策（2026-10-24）",
+          "start": 946,
+          "end": 952
+        },
+        {
+          "title": "### 本文件的證據、更新流程與漂移封鎖",
+          "start": 953,
+          "end": 961
+        },
+        {
+          "title": "## 歷史治理紀錄（Append-only，按原始編製時點保留）",
+          "start": 962,
+          "end": 963
+        },
+        {
+          "title": "# EventRadar Taiwan — ROADMAP / PR / ISSUE CLOSURE AUDIT",
+          "start": 964,
+          "end": 971
+        },
+        {
+          "title": "## 0. 權威與證據層級",
+          "start": 972,
+          "end": 988
+        },
+        {
+          "title": "## 1. 主 Roadmap 多層樹（防重啟）",
+          "start": 989,
+          "end": 1048
+        },
+        {
+          "title": "## 2. G5I 實機證據固定數據",
+          "start": 1049,
+          "end": 1068
+        },
+        {
+          "title": "## 3. Pull Requests — 全量與 Close 決策",
+          "start": 1069,
+          "end": 1081
+        },
+        {
+          "title": "## 4. 六條最新 CI：同一 PR HEAD 的確認",
+          "start": 1082,
+          "end": 1096
+        },
+        {
+          "title": "## 5. Open Issues 全量與疑似可 Close 專案項目",
+          "start": 1097,
+          "end": 1105
+        },
+        {
+          "title": "### Roadmap Backlog（文件工作項，**不是** GitHub Issue 編號）",
+          "start": 1106,
+          "end": 1118
+        },
+        {
+          "title": "## 6. 最重要的 Release 風險與防重工 Crosswalk",
+          "start": 1119,
+          "end": 1130
+        },
+        {
+          "title": "### 反向 Gate 一律 Fail-Closed",
+          "start": 1131,
+          "end": 1138
+        },
+        {
+          "title": "## 7. 本次 Close Decision / Next Task",
+          "start": 1139,
+          "end": 1146
+        },
+        {
+          "title": "## 8. 官方連結與更新協定",
+          "start": 1147,
+          "end": 1153
+        },
+        {
+          "title": "## 9. 2026-10-24 R3C Android 實測增量（OFFLINE PASS / GOLDEN HOLD）",
+          "start": 1154,
+          "end": 1160
+        },
+        {
+          "title": "## 10. 2026-10-24 R3C Evidence Audit 正式實測回條（最新優先）",
+          "start": 1161,
+          "end": 1175
+        },
+        {
+          "title": "## 11. 2026-10-24 R3C-O1 獨立官方原始內容取證 Gate（本地候選，未 GitHub 發布）",
+          "start": 1176,
+          "end": 1184
+        },
+        {
+          "title": "## 12. 2026-10-24 R3C-O1 V1.0.0 Android Preflight HOLD → V1.0.1 修復候選",
+          "start": 1185,
+          "end": 1192
+        },
+        {
+          "title": "## 2026-10-24 Android R3C-O1 V1.0.1 capture completion — new append-only evidence",
+          "start": 1193,
+          "end": 1196
+        },
+        {
+          "title": "## 2026-10-24 R3C-O2 Android 實機結案暨 O3 待審 Gate（追加條目，優先於先前候選描述）",
+          "start": 1197,
+          "end": 1205
+        },
+        {
+          "title": "## 2026-10-24 R3C-O3 Android 實機 PASS → O4 Source Semantic Gate 本地候選",
+          "start": 1206,
+          "end": 1218
+        },
+        {
+          "title": "## 2026-10-24 R3C-O4 Android PASS → O5 身分缺口診斷候選（最新優先）",
+          "start": 1219,
+          "end": 1227
+        },
+        {
+          "title": "## 2026-10-24 R3C-O5 Android 實機回報與 R3C-O6 轉人工審查",
+          "start": 1228,
+          "end": 1238
+        },
+        {
+          "title": "## 2026-10-24 R3C-O6 V1.0.1 Preflight Hotfix — publication HOLD",
+          "start": 1239,
+          "end": 1249
+        },
+        {
+          "title": "## 2026-10-24 R3C-O6 Android PASS 與手機人工查核增量（最新；LOCAL CANDIDATE / NOT PUBLISHED）",
+          "start": 1250,
+          "end": 1259
+        },
+        {
+          "title": "### G5J / G5K 決策補充（規格提案；NOT IMPLEMENTED）",
+          "start": 1260,
+          "end": 1267
+        },
+        {
+          "title": "## 2026-10-24 SRC-P1 活動平台資料擷取改善（候選、尚未 Android 驗證及 GitHub 發布）",
+          "start": 1268,
+          "end": 1278
+        },
+        {
+          "title": "## 2026-10-24 SRC-P1 / SRC-P2 取得能力品質波次",
+          "start": 1279,
+          "end": 1287
+        },
+        {
+          "title": "## 2026-10-24 SRC-P2 Android 實機 PASS 與 SRC-P3 續作（候選文件，未上傳 GitHub）",
+          "start": 1288,
+          "end": 1297
+        },
+        {
+          "title": "## 2026-10-24 SRC-P3 Android PASS → SRC-P4 詳頁取得功能修復（候選／未發布）",
+          "start": 1298,
+          "end": 1311
+        },
+        {
+          "title": "## 2026-10-24 SRC-P4 Android PASS → SRC-P5 BeClass mobile one-GET diagnosis (unpublished candidate)",
+          "start": 1312,
+          "end": 1319
+        },
+        {
+          "title": "## 2026-10-24 SRC-P5 Android PASS and SRC-P6 development (local candidate; NOT GITHUB PUBLISHED)",
+          "start": 1320,
+          "end": 1328
+        },
+        {
+          "title": "## 2026-10-24 SRC-P6 Android PASS → SRC-P7 BeClass RID functional remediation (local, NOT GitHub published)",
+          "start": 1329,
+          "end": 1336
+        },
+        {
+          "title": "### 2026-10-24 SRC-P7 Android evidence + SRC-P8 gate",
+          "start": 1337,
+          "end": 1342
+        },
+        {
+          "title": "### 2026-10-24 SRC-P8 V1.0.1 定點修復候選（Android 待驗）",
+          "start": 1343,
+          "end": 1348
+        },
+        {
+          "title": "## SRC-P8 V1.0.2 — Two-target plan serialization repair (2026-10-24; local candidate only)",
+          "start": 1349,
+          "end": 1356
+        },
+        {
+          "title": "### 2026-10-24 SRC-P8 V102 Android PASS / SRC-P9 offline field-role candidate",
+          "start": 1357,
+          "end": 1361
+        },
+        {
+          "title": "## 2026-10-24 SRC-P9 Android PASS → SRC-P10 source-only integration candidate (LOCAL, UNPUBLISHED)",
+          "start": 1362,
+          "end": 1369
+        },
+        {
+          "title": "## 2026-10-24 SRC-P10 Android 實機 PASS / SRC-P11 UAT 候選（本地增量；未上傳 GitHub）",
+          "start": 1370,
+          "end": 1377
+        },
+        {
+          "title": "## 2026-10-24 SRC-P11 Android PASS + 真人 BeClass 官網畫面 UAT：候選欄位與多選項展示策略（本地增量）",
+          "start": 1378,
+          "end": 1386
+        },
+        {
+          "title": "## 2026-10-24 SRC-P12 UI／來源日期角色實作候選（待 Android 實機驗收）",
+          "start": 1387,
+          "end": 1397
+        },
+        {
+          "title": "## 2026-10-24 — SRC-P12 Android PASS / SRC-P13 candidate (local, not GitHub published)",
+          "start": 1398,
+          "end": 1404
+        },
+        {
+          "title": "## 2026-10-24 SRC-P13 → P14 addendum (本地候選，尚未發布 GitHub)",
+          "start": 1405,
+          "end": 1414
+        },
+        {
+          "title": "## 2026-10-24 SRC-P14 實機列表驗收與 SRC-P15 卡片摘要候選（本地治理增量，未發布）",
+          "start": 1415,
+          "end": 1422
+        },
+        {
+          "title": "## 2026-10-24 SRC-P15 Android 九案詳情 PASS → SRC-P16 三檔整合 PR 審查候選（本地未發布）",
+          "start": 1423,
+          "end": 1432
+        },
+        {
+          "title": "## 2026-10-24 — SRC-P16 實機 PASS 與 SRC-P17 分流審查候選（尚未 GitHub 發布）",
+          "start": 1433,
+          "end": 1443
+        },
+        {
+          "title": "## SRC-P18 main-based source-only additive PR preparation (2026-10-24; local candidate, NOT GITHUB-PUBLISHED)",
+          "start": 1444,
+          "end": 1451
+        },
+        {
+          "title": "### SRC-P18 V1.0.1 — fresh evidence parent bootstrap correction (2026-10-24)",
+          "start": 1452,
+          "end": 1459
+        },
+        {
+          "title": "## 2026-10-24 SRC-P18 V101 Android PASS / SRC-P19 同步審查",
+          "start": 1460,
+          "end": 1468
+        },
+        {
+          "title": "## 2026-10-24 SRC-P20 授權與 GitHub 403 最新增量（本地候選）",
+          "start": 1469,
+          "end": 1481
+        },
+        {
+          "title": "## SRC-P20/P21 正式進度增補（2026-10-24）",
+          "start": 1482,
+          "end": 1495
+        },
+        {
+          "title": "## 2026-10-24 SRC-P21 Android PASS / SRC-P22 isolated-branch CI correction (LOCAL CANDIDATE ONLY)",
+          "start": 1496,
+          "end": 1503
+        },
+        {
+          "title": "## SRC-P23 CI 治理分支發佈授權與實際狀態（2026-10-24）",
+          "start": 1504,
+          "end": 1511
+        },
+        {
+          "title": "## 2026-10-29 23:00 — P30-L9-AM / VENUE-01F dual SOURCE_QUALITY Gate (isolated Draft only)",
+          "start": 1512,
+          "end": 1521
+        },
+        {
+          "title": "## 2026-10-30 01:12 Asia/Taipei — L9-AN / VENUE-02B exact-head source diagnosis",
+          "start": 1522,
+          "end": 1531
+        },
+        {
+          "title": "## 2026-10-30 01:20 Asia/Taipei — A L9-AO / B VENUE-02C root-cause repair and live evidence",
+          "start": 1532,
+          "end": 1539
+        },
+        {
+          "title": "## 2026-10-30 02:00 — A/B source-first next Gates L9-AP / VENUE-02D (isolated Draft, release HOLD)",
+          "start": 1540,
+          "end": 1548
+        },
+        {
+          "title": "### 2026-10-30 02:02 — independent CI + artifact readback closure for L9-AP / VENUE-02D",
+          "start": 1549,
+          "end": 1554
+        },
+        {
+          "title": "### 2026-10-30 02:03 — VENUE-02D hidden-ancestor safety hardening (final HEAD)",
+          "start": 1555,
+          "end": 1561
+        },
+        {
+          "title": "## 2026-10-30 02:55 Asia/Taipei — A L9-AQ / B VENUE-02E source-first rotation (Draft, CI verification pending)",
+          "start": 1562,
+          "end": 1570
+        },
+        {
+          "title": "### 2026-10-30 03:01 — L9-AQ / VENUE-02E exact-head CI and independent Artifact closure",
+          "start": 1571,
+          "end": 1576
+        },
+        {
+          "title": "### 2026-10-30 03:03 — TPAC date-range conflict root-cause correction / final HEAD",
+          "start": 1577,
+          "end": 1583
+        },
+        {
+          "title": "### 2026-10-30 03:53 Asia/Taipei — Source-quality evidence rotation, A FamiTicket #07 / B Taipei Dome P0",
+          "start": 1584,
+          "end": 1591
+        },
+        {
+          "title": "### 2026-10-30 05:00 Asia/Taipei — A L9-AR / B VENUE-02F isolated engineering closure; official-source role boundaries",
+          "start": 1592,
+          "end": 1601
+        },
+        {
+          "title": "### 2026-10-30 05:55 Asia/Taipei — L9-AS and VENUE-02G exact-head source-first closure",
+          "start": 1602,
+          "end": 1611
+        },
+        {
+          "title": "### 2026-10-30 06:55 Asia/Taipei — L9-AT / VENUE-02H source-first exact-head closure",
+          "start": 1612,
+          "end": 1620
+        },
+        {
+          "title": "### 2026-10-30 07:55 Asia/Taipei — A L9-AU / B VENUE-02I source-first exact-head engineering and independent artifact audit",
+          "start": 1621,
+          "end": 1631
+        },
+        {
+          "title": "### 2026-10-30 08:54 Asia/Taipei — A L9-AV ERA #08 / B VENUE-02J Zepp New Taipei exact-head source-quality review",
+          "start": 1632,
+          "end": 1641
+        },
+        {
+          "title": "### 2026-10-30 10:04 Asia/Taipei — dual-line source-first L9-AW / VENUE-02K closure (no publication)",
+          "start": 1642,
+          "end": 1651
+        },
+        {
+          "title": "### 2026-10-30 10:58 Asia/Taipei — A P30-L9-AX / B P30-VENUE-02L source-first dual-line closure",
+          "start": 1652,
+          "end": 1661
+        },
+        {
+          "title": "### 2026-10-30 12:01 Asia/Taipei — A P30-L9-AY / B P30-VENUE-02M source-first dual-line Gate (NO PUBLICATION)",
+          "start": 1662,
+          "end": 1671
+        },
+        {
+          "title": "### 2026-10-30 12:53 Asia/Taipei — A P30-L9-AZ / B P30-VENUE-02N exact-head source-quality Gate (NO PUBLISH)",
+          "start": 1672,
+          "end": 1681
+        },
+        {
+          "title": "### 2026-10-30 13:54 Asia/Taipei — A P30-L9-BA / B P30-VENUE-02O live source-quality engineering (NO PUBLISH)",
+          "start": 1682,
+          "end": 1691
+        },
+        {
+          "title": "### 2026-10-30 14:53 Asia/Taipei — A P30-L9-BB / B P30-VENUE-02P source-derived Gate (NO PUBLISH)",
+          "start": 1692,
+          "end": 1701
+        },
+        {
+          "title": "### 2026-10-30 15:55 Asia/Taipei — A P30-L9-BC / B P30-VENUE-02Q independent source-quality Gate (NO PUBLISH)",
+          "start": 1702,
+          "end": 1711
+        },
+        {
+          "title": "### 2026-10-30 16:53 Asia/Taipei — A L9-BD / B VENUE-02R isolated source-first engineering (CI PENDING)",
+          "start": 1712,
+          "end": 1719
+        },
+        {
+          "title": "### 2026-10-30 17:55 Asia/Taipei — dual source-first Gate: A L9-BE / B VENUE-02S (NO PUBLISH)",
+          "start": 1720,
+          "end": 1730
+        },
+        {
+          "title": "### 2026-10-30 18:59 Asia/Taipei — A P30-L9-BF / B P30-VENUE-02T source-first Gate, independent exact-head CI (NO PUBLISH)",
+          "start": 1731,
+          "end": 1739
+        },
+        {
+          "title": "### 2026-10-30 20:02 Asia/Taipei — A P30-L9-BG / B P30-VENUE-02U source-first exact-head evidence (NO PUBLISH)",
+          "start": 1740,
+          "end": 1748
+        },
+        {
+          "title": "### 2026-10-30 21:02 Asia/Taipei — A L9-BH / B VENUE-02V source-first exact-head closure",
+          "start": 1749,
+          "end": 1757
+        },
+        {
+          "title": "### 2026-10-30 21:53 Asia/Taipei — A P30-L9-BI / B P30-VENUE-02W source-first exact-head verification (NO PUBLISH)",
+          "start": 1758,
+          "end": 1766
+        },
+        {
+          "title": "### 2026-10-30 22:57 Asia/Taipei — A P30-L9-BJ / B P30-VENUE-02X exact-head source-quality (NO PUBLISH)",
+          "start": 1767,
+          "end": 1775
+        },
+        {
+          "title": "### 2026-10-30 23:00 Asia/Taipei — VENUE-02X exact-head weekday validation correction (supersedes prior B HEAD/CI)",
+          "start": 1776,
+          "end": 1781
+        },
+        {
+          "title": "### 2026-10-30 23:59 Asia/Taipei — A L9-BK / B VENUE-02Y source-first exact-head evidence (NO PUBLISH)",
+          "start": 1782,
+          "end": 1792
+        },
+        {
+          "title": "### 2026-10-31 00:59 Asia/Taipei — A P30-L9-BL / B P30-VENUE-02Z — exact-head source-first evidence (NO PUBLISH)",
+          "start": 1793,
+          "end": 1802
+        },
+        {
+          "title": "### 2026-10-31 01:55 Asia/Taipei — A L9-BM / B VENUE-02AA source-observed root-cause delta (NO PUBLISH)",
+          "start": 1803,
+          "end": 1809
+        },
+        {
+          "title": "### 2026-10-31 — A P30-L9-BN / B VENUE-02AB source-observed field-role engineering (NO PUBLISH)",
+          "start": 1810,
+          "end": 1819
+        },
+        {
+          "title": "### 2026-10-31 — L9-BN / VENUE-02AB final exact-head CI and independent Artifact readback",
+          "start": 1820,
+          "end": 1826
+        },
+        {
+          "title": "### 2026-10-31 03:55 Asia/Taipei — A P30-L9-BO / B VENUE-02AC first-party cross-record evidence (NO PUBLISH)",
+          "start": 1827,
+          "end": 1833
+        },
+        {
+          "title": "### 2026-10-31 04:55 Asia/Taipei — A L9-BP / B VENUE-02AD first-party source receipts (NO PUBLISH)",
+          "start": 1834,
+          "end": 1843
+        },
+        {
+          "title": "### 2026-10-31 06:00 Asia/Taipei — A P30-L9-BQ / B VENUE-02AE exact-head source-root-cause Gate (NO PUBLISH)",
+          "start": 1844,
+          "end": 1853
+        },
+        {
+          "title": "### 2026-10-31 06:50 Asia/Taipei — A L9-BR / B VENUE-02AF offline root-cause Gate",
+          "start": 1854,
+          "end": 1862
+        },
+        {
+          "title": "### 2026-10-31 06:50 — L9-BR / VENUE-02AF final exact-head CI and independent Artifact verification",
+          "start": 1863,
+          "end": 1869
+        },
+        {
+          "title": "### 2026-10-31 08:03 Asia/Taipei — A L9-BS / B VENUE-02AG independent source-quality cross-source / cross-SID Gate (NO PUBLISH)",
+          "start": 1870,
+          "end": 1879
+        },
+        {
+          "title": "### 2026-10-31 09:58 Asia/Taipei — source-first A L9-BT / B VENUE-02AH, two distinct date/room role blockers (NO PUBLISH)",
+          "start": 1880,
+          "end": 1886
+        },
+        {
+          "title": "### 2026-10-31 09:58 — final exact-head CI readback supersedes B PENDING",
+          "start": 1887,
+          "end": 1892
+        },
+        {
+          "title": "### 2026-10-31 10:02 Asia/Taipei — independent ZIP CRC/SHA/HEAD verification completed",
+          "start": 1893,
+          "end": 1899
+        },
+        {
+          "title": "### 2026-10-31 10:59 Asia/Taipei — dual-line SOURCE-FIRST rotation A L9-BU / B VENUE-02AI (NO PUBLISH)",
+          "start": 1900,
+          "end": 1910
+        },
+        {
+          "title": "### 2026-10-31 11:55 — P30-L9-BV / VENUE-02AJ source-bound field quality (NO PUBLISH)",
+          "start": 1911,
+          "end": 1920
+        },
+        {
+          "title": "### 2026-10-31 11:56 — independent artifact ZIP CRC/SHA/HEAD readback supersedes UNVERIFIED",
+          "start": 1921,
+          "end": 1927
+        },
+        {
+          "title": "### 2026-10-31 12:55 Asia/Taipei — A L9-BW / B VENUE-02AK source-first dual-line Gate (NO PUBLISH)",
+          "start": 1928,
+          "end": 1938
+        },
+        {
+          "title": "### 2026-10-31 12:57 — L9-BW / VENUE-02AK exact-head CI and independent Artifact final readback",
+          "start": 1939,
+          "end": 1945
+        },
+        {
+          "title": "### 2026-10-31 13:55 Asia/Taipei — source-first dual-line L9-BX / VENUE-02AL (NO PUBLISH)",
+          "start": 1946,
+          "end": 1956
+        },
+        {
+          "title": "### 2026-10-31 13:57 — exact-head CI and independent artifact readback (supersedes PENDING)",
+          "start": 1957,
+          "end": 1962
+        },
+        {
+          "title": "### 2026-10-31 14:53 Asia/Taipei — dual-line source-first venue-to-ticket identity Gate (NO PUBLISH)",
+          "start": 1963,
+          "end": 1974
+        },
+        {
+          "title": "### 2026-10-31 14:54 — exact-head CI + immutable artifact independent verification (supersedes PENDING)",
+          "start": 1975,
+          "end": 1981
+        },
+        {
+          "title": "### 2026-10-31 15:56 Asia/Taipei — A L9-BZ / B VENUE-02AN, source-first independent row rotation (NO PUBLISH)",
+          "start": 1982,
+          "end": 1992
+        },
+        {
+          "title": "### 2026-10-31 15:58 — L9-BZ / VENUE-02AN exact-head CI + immutable Artifact independent readback",
+          "start": 1993,
+          "end": 1999
+        },
+        {
+          "title": "### 2026-10-31 17:00 Asia/Taipei — A L9-CA / B VENUE-02AO source-role quality Gate (DRAFT, NO PUBLISH)",
+          "start": 2000,
+          "end": 2010
+        },
+        {
+          "title": "### 2026-10-31 17:02 — exact-head CI / immutable Artifact independent readback (supersedes PENDING)",
+          "start": 2011,
+          "end": 2016
+        },
+        {
+          "title": "### 2026-10-31 17:52 Asia/Taipei — A P30-L9-CB TWTC #16 / B VENUE-02AP Cloud Gate source-first rotation (DRAFT ONLY)",
+          "start": 2017,
+          "end": 2026
+        },
+        {
+          "title": "### 2026-10-31 17:53 — exact-head CI and independent artifact verification (A L9-CB; B safety HOLD)",
+          "start": 2027,
+          "end": 2033
+        },
+        {
+          "title": "### 2026-10-31 19:02 Asia/Taipei — A P30-L9-CC UDN #06 / B VENUE-02AP Cloud Gate, source-first exact-head CI (DRAFT ONLY)",
+          "start": 2034,
+          "end": 2044
+        },
+        {
+          "title": "### 2026-10-31 19:05 — L9-CC / VENUE-02AP malformed-query fail-closed correction, supersedes prior exact HEAD/CI/Artifact references",
+          "start": 2045,
+          "end": 2052
+        },
+        {
+          "title": "### 2026-10-31 19:51 Asia/Taipei — A/B first-party access-boundary root-cause audit (SOURCE REVIEW; NO PUBLISH)",
+          "start": 2053,
+          "end": 2060
+        },
+        {
+          "title": "### 2026-10-31 21:xx Asia/Taipei — A L9-CD / B VENUE-02AQ independent source rotation, exact-head CI and artifact CRC (NO PUBLISH)",
+          "start": 2061,
+          "end": 2070
+        },
+        {
+          "title": "### 2026-10-31 22:00 Asia/Taipei — A L9-CE / B VENUE-02AR new first-party evidence, exact-head CI and independent artifact readback (NO PUBLISH)",
+          "start": 2071,
+          "end": 2081
+        },
+        {
+          "title": "### 2026-10-31 22:54 Asia/Taipei — A L9-CF / B VENUE-02AS festival first-party direct-link identity evidence (NO PUBLISH)",
+          "start": 2082,
+          "end": 2091
+        },
+        {
+          "title": "### 2026-10-31 23:55 Asia/Taipei — A L9-CG / B VENUE-02AT independent official details, isolated exact-head engineering (NO PUBLISH)",
+          "start": 2092,
+          "end": 2100
+        },
+        {
+          "title": "#### 2026-10-31 23:56 — Independent exact-head CI and artifact closure for A #174 / B #175",
+          "start": 2101,
+          "end": 2107
+        },
+        {
+          "title": "### 2026-11-01 00:55 Asia/Taipei — Dual-line P30-L9-CH / VENUE-02AU source-role evidence, exact-head CI and independent artifact closure (NO PUBLISH)",
+          "start": 2108,
+          "end": 2119
+        },
+        {
+          "title": "### 2026-11-01 01:55 Asia/Taipei — A P30-L9-CI / B P30-VENUE-02AV official cross-source ID and calendar-conflict evidence (NO PUBLISH)",
+          "start": 2120,
+          "end": 2131
+        },
+        {
+          "title": "#### 2026-11-01 02:05 Asia/Taipei — exact-head CI / independent artifact closure, A #178 and B #179",
+          "start": 2132,
+          "end": 2138
+        },
+        {
+          "title": "#### 2026-11-01 02:07 Asia/Taipei — A #178 source-title exactness correction and final exact-head revalidation (supersedes earlier #178 HEAD)",
+          "start": 2139,
+          "end": 2146
+        },
+        {
+          "title": "### 2026-11-01 02:55 Asia/Taipei — A P30-L9-CJ / B P30-VENUE-02AW source-role quality increments (NO PUBLISH)",
+          "start": 2147,
+          "end": 2158
+        },
+        {
+          "title": "#### 2026-11-01 02:57 Asia/Taipei — exact-head CI and independent ZIP artifact closure for #180 / #181",
+          "start": 2159,
+          "end": 2166
+        },
+        {
+          "title": "### 2026-11-01 03:55 Asia/Taipei — dual-source evidence A P30-L9-CK / B P30-VENUE-02AX (NO PUBLISH)",
+          "start": 2167,
+          "end": 2178
+        },
+        {
+          "title": "#### 2026-11-01 03:57 Asia/Taipei — exact-head CI / independent artifact closure for #182 and #183",
+          "start": 2179,
+          "end": 2185
+        },
+        {
+          "title": "### 2026-11-01 04:55 Asia/Taipei — dual-line source-role quality A P30-L9-CL / B P30-VENUE-02AY (NO PUBLISH)",
+          "start": 2186,
+          "end": 2196
+        },
+        {
+          "title": "#### 2026-11-01 04:58 Asia/Taipei — B #185 source-document chronology correction, independent final exact-head CI (supersedes earlier B HEAD)",
+          "start": 2197,
+          "end": 2204
+        },
+        {
+          "title": "### 2026-11-01 05:55 Asia/Taipei — dual-line P30-L9-CM / P30-VENUE-02AZ source-bound quality and exact-head closure (NO PUBLISH)",
+          "start": 2205,
+          "end": 2215
+        },
+        {
+          "title": "### 2026-11-01 06:55–07:00 Asia/Taipei — A P30-L9-CN / B P30-VENUE-02BA source-first dual Gate (NO PUBLISH)",
+          "start": 2216,
+          "end": 2226
+        },
+        {
+          "title": "### 2026-11-01 08:01 Asia/Taipei — A P30-L9-CO / B P30-VENUE-02BB exact-head source-first dual Gate (NO PUBLISH)",
+          "start": 2227,
+          "end": 2237
+        },
+        {
+          "title": "#### 2026-11-01 08:05 Asia/Taipei — A #190 partner-channel source-scope correction and final exact-head acceptance (supersedes earlier #190 HEAD)",
+          "start": 2238,
+          "end": 2242
+        },
+        {
+          "title": "### 2026-11-01 08:35 Asia/Taipei — P30-PWA-STATUS PR #192 Owner-authorized status-only main Merge / Pages deployment",
+          "start": 2243,
+          "end": 2253
+        },
+        {
+          "title": "### 2026-11-01 08:55 Asia/Taipei — dual-line P30-L9-CP / P30-VENUE-02BC new first-party source evidence (NO PUBLISH)",
+          "start": 2254,
+          "end": 2262
+        },
+        {
+          "title": "#### 2026-11-01 — Independent exact-head artifact ZIP closure for A #193 and B #194",
+          "start": 2263,
+          "end": 2269
+        },
+        {
+          "title": "### 2026-11-01 — A P30-L9-CQ / B P30-VENUE-02BD independent source-bound dual-line closure (NO PUBLISH)",
+          "start": 2270,
+          "end": 2279
+        },
+        {
+          "title": "### 2026-11-01 11:00 Asia/Taipei — A P30-L9-CR / B P30-VENUE-02BE source-bound dual-line Gate (NO PUBLISH)",
+          "start": 2280,
+          "end": 2291
+        },
+        {
+          "title": "### 2026-11-01 12:00 Asia/Taipei — A P30-L9-CS / B P30-VENUE-02BF new source-bound engineering closure (NO PUBLISH)",
+          "start": 2292,
+          "end": 2303
+        },
+        {
+          "title": "### 2026-11-01 12:50 Asia/Taipei — A P30-L9-CT / B P30-VENUE-02BG source-bound dual-line closure (NO PUBLISH)",
+          "start": 2304,
+          "end": 2315
+        },
+        {
+          "title": "## 2026-11-01 13:55 Asia/Taipei — A P30-L9-CU source observation / B P30-VENUE-02BH exact-head engineering (NO PUBLISH)",
+          "start": 2316,
+          "end": 2327
+        },
+        {
+          "title": "## 2026-11-01 15:01 Asia/Taipei — A P30-L9-CU / B P30-VENUE-02BI exact-head dual-line source-first progress (NO PUBLISH)",
+          "start": 2328,
+          "end": 2337
+        },
+        {
+          "title": "### 2026-11-01 15:04 Asia/Taipei — A same-cycle SOURCE_QUALITY supplemental evidence and anti-repeat clarification",
+          "start": 2338,
+          "end": 2344
+        },
+        {
+          "title": "## 2026-11-01 16:00 Asia/Taipei — A P30-L9-CV / B P30-VENUE-02BJ dual-line source-first Gate (NO PUBLISH)",
+          "start": 2345,
+          "end": 2354
+        },
+        {
+          "title": "### 2026-11-01 17:00 Asia/Taipei — A P30-L9-CW / B P30-VENUE-02BK independent source-bound dual-line Gate (NO PUBLISH)",
+          "start": 2355,
+          "end": 2368
+        },
+        {
+          "title": "### 2026-11-01 same-round supplemental source audit: UDN #06 and Fuzhong15 — REVIEW ONLY",
+          "start": 2369,
+          "end": 2376
+        },
+        {
+          "title": "### 2026-11-01 18:00 Asia/Taipei — P30-L7/L8 isolated candidate pipeline + existing PWA local review PR #210",
+          "start": 2377,
+          "end": 2388
+        },
+        {
+          "title": "### 2026-11-01 18:53 Asia/Taipei — Stage A L7 audit-only exact-row intake; A/B source lanes preserved",
+          "start": 2389,
+          "end": 2400
+        },
+        {
+          "title": "#### 2026-11-01 18:54 Asia/Taipei — independent exact-head CI readback for Stage A",
+          "start": 2401,
+          "end": 2406
+        },
+        {
+          "title": "### 2026-11-01 19:53 Asia/Taipei — Stage A L7 source-bound detail URL guard, dual-line source HOLD preserved",
+          "start": 2407,
+          "end": 2416
+        },
+        {
+          "title": "#### 2026-11-01 19:54 Asia/Taipei — #210 new exact-head CI independent readback",
+          "start": 2417,
+          "end": 2421
+        },
+        {
+          "title": "### 2026-11-01 21:00 Asia/Taipei — Stage A candidate metadata hardening; A/B evidence quarantine and source rotation trigger",
+          "start": 2422,
+          "end": 2432
+        },
+        {
+          "title": "### 2026-11-01 21:55 Asia/Taipei — P30-L7 field-provenance fail-closed; A/B fresh official source evidence",
+          "start": 2433,
+          "end": 2441
+        },
+        {
+          "title": "#### 2026-11-01 21:57 Asia/Taipei — #210 exact-head follow-up and malformed-role hardening",
+          "start": 2442,
+          "end": 2446
+        },
+        {
+          "title": "#### 2026-11-01 21:58 Asia/Taipei — final exact-head independent CI readback",
+          "start": 2447,
+          "end": 2450
+        },
+        {
+          "title": "### 2026-11-01 22:26 Asia/Taipei — Owner-approved PR #210 UI-only candidate import Merge and Pages deployment",
+          "start": 2451,
+          "end": 2460
+        },
+        {
+          "title": "### 2026-11-01 22:54 Asia/Taipei — A/B source role → L8 local REVIEW UI field-trust boundary",
+          "start": 2461,
+          "end": 2470
+        },
+        {
+          "title": "### 2026-11-01 23:52 Asia/Taipei — A/B live source evidence and L8 provenance guard",
+          "start": 2471,
+          "end": 2479
+        },
+        {
+          "title": "### 2026-11-02 00:51 Asia/Taipei — L8 source-owner isolation guard (A/B provenance regression)",
+          "start": 2480,
+          "end": 2491
+        },
+        {
+          "title": "### 2026-11-02 01:51 Asia/Taipei — L7 exact receipt-owner parity; A/B field trust boundary",
+          "start": 2492,
+          "end": 2502
+        },
+        {
+          "title": "### 2026-11-02 03:00 Asia/Taipei — A L9-CY / B VENUE-02BM — source-first A/B independent CI, formal release HOLD",
+          "start": 2503,
+          "end": 2510
+        },
+        {
+          "title": "### 2026-11-02 03:56 Asia/Taipei — A L9-CZ / B VENUE-02BN — first-party source evidence and exact-head CI (NO PUBLISH)",
+          "start": 2511,
+          "end": 2519
+        },
+        {
+          "title": "### 2026-11-02 04:53 Asia/Taipei — Dual-lane source-role safety increment (NO PUBLISH)",
+          "start": 2520,
+          "end": 2528
+        },
+        {
+          "title": "### 2026-11-02 05:53 Asia/Taipei — A/B malformed URL authority fail-closed and P0 source-discovery check (NO PUBLISH)",
+          "start": 2529,
+          "end": 2538
+        },
+        {
+          "title": "### 2026-11-02 07:00 Asia/Taipei — A/B official LIST→DETAIL source evidence and isolated exact-head CI (NO PUBLISH)",
+          "start": 2539,
+          "end": 2550
+        },
+        {
+          "title": "### 2026-11-02 07:53 Asia/Taipei — A L9-DB / B VENUE-02BP ITF independent two-source identity boundary (NO PUBLISH)",
+          "start": 2551,
+          "end": 2560
+        },
+        {
+          "title": "### 2026-11-02 08:58 Asia/Taipei — A/B numeric-zero evidence guard + ITF organizer third-source roles (NO PUBLISH)",
+          "start": 2561,
+          "end": 2569
+        },
+        {
+          "title": "### 2026-11-02 09:55 Asia/Taipei — A/B typed-claim refusal and independent organizer timestamp (NO PUBLISH)",
+          "start": 2570,
+          "end": 2578
+        },
+        {
+          "title": "### 2026-11-02 10:59 Asia/Taipei — A/B source-first rotation L9-DC / VENUE-02BQ (REVIEW only)",
+          "start": 2579,
+          "end": 2592
+        },
+        {
+          "title": "### 2026-11-02 — P30-L7-REAL18-QC: Owner 18-row JSON recovered and real-data candidate QC (local evidence, NO PUBLISH)",
+          "start": 2593,
+          "end": 2603
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-VISUAL-EVIDENCE-PREVIEW: Owner Android screenshot readback and isolated UI comparison (LOCAL ONLY)",
+          "start": 2604,
+          "end": 2615
+        },
+        {
+          "title": "### 2026-11-02 11:54 Asia/Taipei — P30-L9-DD / VENUE-02BR source-first date-role conflict Gate (NO PUBLISH)",
+          "start": 2616,
+          "end": 2624
+        },
+        {
+          "title": "#### 2026-11-02 11:56 Asia/Taipei — independent exact-head CI readback for L9-DD / VENUE-02BR",
+          "start": 2625,
+          "end": 2632
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-SUMMARY-MODAL-IMAGE: Owner Android UI contract and stacked Engineering Draft (NO PUBLISH)",
+          "start": 2633,
+          "end": 2645
+        },
+        {
+          "title": "### 2026-11-02 12:23+08 — Owner Android L8 UAT PASS → P30-L8-FORMAL-CARD-INTEGRATION (NO PUBLISH)",
+          "start": 2646,
+          "end": 2657
+        },
+        {
+          "title": "### 2026-11-02 12:59 Asia/Taipei — A/B source-role corroboration and exact-head CI (NO PUBLISH)",
+          "start": 2658,
+          "end": 2669
+        },
+        {
+          "title": "### 2026-11-02 13:12 Asia/Taipei — P30-L8-FORMAL-SUMMARY Owner Android PASS and isolated formal card Gate",
+          "start": 2670,
+          "end": 2680
+        },
+        {
+          "title": "### 2026-11-02 13:55 Asia/Taipei — A/B independent new source-identity rotation L9-DE / VENUE-02BS (REVIEW, NO PUBLISH)",
+          "start": 2681,
+          "end": 2692
+        },
+        {
+          "title": "### 2026-11-02 15:00 Asia/Taipei — A/B exact KHAM session-selection row-role corroboration (REVIEW ONLY)",
+          "start": 2693,
+          "end": 2704
+        },
+        {
+          "title": "### 2026-11-02 16:05 Asia/Taipei — source rotation A L9-DF / B VENUE-02BT (REVIEW ONLY, NO PUBLISH)",
+          "start": 2705,
+          "end": 2716
+        },
+        {
+          "title": "### 2026-11-02 17:17 Asia/Taipei — A L9-DG / B VENUE-02BU official source evidence, exact-head PASS, release HOLD",
+          "start": 2717,
+          "end": 2726
+        },
+        {
+          "title": "### 2026-11-02 17:54 Asia/Taipei — incremental exact-head A L9-DG / B VENUE-02BU source authority fixes (NO PUBLISH)",
+          "start": 2727,
+          "end": 2737
+        },
+        {
+          "title": "### 2026-11-02 18:50 Asia/Taipei — A L9-DH OPENTIX rotation / B VENUE-02BU public session-reader boundary (NO PUBLISH)",
+          "start": 2738,
+          "end": 2748
+        },
+        {
+          "title": "### 2026-11-02 19:55 Asia/Taipei — Owner anti-stagnation audit, A/B field-acceptance blocker, and L8 PR overlap reconciliation (NO PUBLISH)",
+          "start": 2749,
+          "end": 2759
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-OWNER-AUTHORIZED-UI-MERGE: integrated source-safe L7/L8 to main (NO EVENT PUBLISH)",
+          "start": 2760,
+          "end": 2770
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-PRODUCTION-ANDROID-UAT-5OF5: formal Pages UI USER_ATTESTED_PASS and next source-acceptance Gate",
+          "start": 2771,
+          "end": 2783
+        },
+        {
+          "title": "### P30-L7-FIELD-GOLDEN-READINESS — A/B independent source-readback contract (2026-11-02 20:55+08)",
+          "start": 2784,
+          "end": 2793
+        },
+        {
+          "title": "#### P30-L7-FIELD-GOLDEN-READINESS exact-value hardening / final exact-head (2026-11-02)",
+          "start": 2794,
+          "end": 2800
+        },
+        {
+          "title": "### P30-L7-IMAGE-URL-RECEIPT-ROUND-20261102T2201 — A/B 官方同活動圖片連結來源核對（2026-11-02 22:01 Asia/Taipei）",
+          "start": 2801,
+          "end": 2814
+        },
+        {
+          "title": "### P30-L7-REVIEW-PIPELINE-BRIDGE-20261102T2335 — independent L7 REVIEW bridge + B-line rotation (2026-11-02 23:35 Asia/Taipei)",
+          "start": 2815,
+          "end": 2824
+        },
+        {
+          "title": "#### P30-L7-REVIEW-PIPELINE-BRIDGE-FINAL-EXACT-HEAD (2026-11-02 23:40 Asia/Taipei)",
+          "start": 2825,
+          "end": 2829
+        },
+        {
+          "title": "### P30-L7-KHAM-TMC-SOURCE-EDGE-AND-PARITY-GUARD (2026-11-03 00:00 Asia/Taipei)",
+          "start": 2830,
+          "end": 2840
+        },
+        {
+          "title": "### P30-L7-KHAM-TMC-ROLE-CONTRACT-20261103T0052 — A/B bounded indexed official receipt and exact-head engineering (2026-11-03 00:52 Asia/Taipei)",
+          "start": 2841,
+          "end": 2852
+        },
+        {
+          "title": "### P30-L7-KHAM-TMC-IMAGE-ROLE-GATE-20261103T0155 — official indexed image link / seating-map exclusion (2026-11-03 01:55 Asia/Taipei)",
+          "start": 2853,
+          "end": 2862
+        },
+        {
+          "title": "#### P30-L7-KHAM-TMC-IMAGE-ROLE-CI-FINAL-READBACK (2026-11-03 01:57 Asia/Taipei)",
+          "start": 2863,
+          "end": 2868
+        },
+        {
+          "title": "### P30-L7-PRICE-IMAGE-ROTATION-20261103T0300 — A/B independent indexed role evidence and safe source rotation (2026-11-03 03:00 Asia/Taipei)",
+          "start": 2869,
+          "end": 2880
+        },
+        {
+          "title": "### P30-L7-TICKET-BRIDGE-20261103T0354 — A tixCraft sale-role / B TMC↔Klook exact event parity (2026-11-03 03:54 Asia/Taipei)",
+          "start": 2881,
+          "end": 2893
+        },
+        {
+          "title": "### P30-L7-TIMELINE-PACKAGE-BOUNDARY-20261103T0458 — A/B independent source roles, no Golden promotion (2026-11-03 04:58 Asia/Taipei)",
+          "start": 2894,
+          "end": 2906
+        },
+        {
+          "title": "### P30-L7-A-B-SOURCE-ROTATION-20261103T0555 — independent indexed source-quality field review (2026-11-03 05:55 Asia/Taipei)",
+          "start": 2907,
+          "end": 2916
+        },
+        {
+          "title": "### P30-L7-A-B-OPTION-ROUTE-403-20261103T0700 — bounded indexed-reader source audit (2026-11-03 07:00 Asia/Taipei)",
+          "start": 2917,
+          "end": 2929
+        },
+        {
+          "title": "### P30-L7-DOME-CALENDAR-TICKET-20261103T0755 — independent A/B field-source review (2026-11-03 07:55 Asia/Taipei)",
+          "start": 2930,
+          "end": 2940
+        },
+        {
+          "title": "### P30-20261103-HOURLY-WRITER-ANTI-STAGNATION-AUDIT — 2026-11-03 08:13–08:17 Asia/Taipei (monitoring evidence and schedule adjustment, NO PUBLISH)",
+          "start": 2941,
+          "end": 2952
+        },
+        {
+          "title": "### P30-L7-NON-SESSION-SOURCE-READINESS-20261103T0855 — A/B official indexed evidence and native DNS blocker (2026-11-03 08:53–08:56 Asia/Taipei)",
+          "start": 2953,
+          "end": 2965
+        },
+        {
+          "title": "### P30-L7-NATIVE-ACQUISITION-UNBLOCK-20261103T0955 — native official GET first breakthrough (2026-11-03 09:58 Asia/Taipei)",
+          "start": 2966,
+          "end": 2978
+        },
+        {
+          "title": "### P30-L7-NATIVE-SEMANTIC-FIELD-20261103T1055 — A/B native field-role evidence, exact-head isolated only (2026-11-03 10:54 Asia/Taipei)",
+          "start": 2979,
+          "end": 2990
+        },
+        {
+          "title": "### P30-L7-NATIVE-DOM-IDENTITY-20261103T1155 — A/B source-local identity evidence (NO PUBLISH)",
+          "start": 2991,
+          "end": 3003
+        },
+        {
+          "title": "### P30-L7-SAME-SESSION-FIELD-MATRIX-20261103T1255 — A/B native evidence, independent artifact, NO PUBLISH",
+          "start": 3004,
+          "end": 3017
+        },
+        {
+          "title": "### P30-L7-NATIVE-FIELD-VALUE-RECEIPTS-20261103T1355 — A/B independent audit unlock (NO PUBLISH)",
+          "start": 3018,
+          "end": 3032
+        },
+        {
+          "title": "### P30-L7-INDEPENDENT-OFFICIAL-FIELD-CROSSCHECK — 2026-11-03 15:00 Asia/Taipei (NO PUBLISH)",
+          "start": 3033,
+          "end": 3052
+        },
+        {
+          "title": "### P30-L7-FIRST-USABLE-NON-SESSION-SUBSET — 2026-11-03 15:55 Asia/Taipei (isolated review artifact; NO PUBLISH)",
+          "start": 3053,
+          "end": 3065
+        },
+        {
+          "title": "### P30-L7-FIRST-FIVE-FIELDS-INDEPENDENT-READER-REFRESH — 2026-11-03 16:54 Asia/Taipei (NO PUBLISH)",
+          "start": 3066,
+          "end": 3075
+        },
+        {
+          "title": "### P30-L7-FIVE-FIELD-AUTHORITY-STOPRULE-20261103T1752 — 2026-11-03 17:52 Asia/Taipei (independent reader; NO PUBLISH)",
+          "start": 3076,
+          "end": 3086
+        },
+        {
+          "title": "### P30-STATUS-ONLY-SAFE-REMEDIATION — 2026-11-03 18:55 Asia/Taipei (isolated Draft #53; NO MERGE)",
+          "start": 3087,
+          "end": 3096
+        },
+        {
+          "title": "### P30-STATUS-ONLY-OWNER-AUTHORIZED-MERGE-20261103 — Status-only #53 authorized merge / Pages and source readback (2026-11-03, no event release)",
+          "start": 3097,
+          "end": 3107
+        },
+        {
+          "title": "### P30-L7-STATUS-BASELINE-RECONCILIATION-20261103 — 2026-11-03（Asia/Taipei；Docs Draft only）",
+          "start": 3108,
+          "end": 3119
+        },
+        {
+          "title": "## P30-OWNER-ARCHITECTURE-FIXED-ADAPTER-AUTOMATED-QUALITY-PIPELINE — Owner 同意的最終運作模式與工程落地 Roadmap（2026-11-03 Asia/Taipei）",
+          "start": 3120,
+          "end": 3123
+        },
+        {
+          "title": "### A. 目標業務流程與邊界",
+          "start": 3124,
+          "end": 3133
+        },
+        {
+          "title": "### B. 與現有 Gate 的串接順序（不重做已 PASS）",
+          "start": 3134,
+          "end": 3144
+        },
+        {
+          "title": "### C. 禁止無限 REVIEW-only Gate 的 stop-rule",
+          "start": 3145,
+          "end": 3154
+        },
+        {
+          "title": "### P30-L7-FIXED-DETAIL-PARSER-FIRST-IMPLEMENTATION — 2026-11-04 00:03 Asia/Taipei (Draft only; NO PUBLISH)",
+          "start": 3155,
+          "end": 3164
+        },
+        {
+          "title": "### P30-L7-LIST-DETAIL-SAFE-CANDIDATE-INTEGRATION — 2026-11-04 00:56 Asia/Taipei (Draft only; NO PUBLISH)",
+          "start": 3165,
+          "end": 3173
+        },
+        {
+          "title": "### P30-L7-NATIVE-SAME-RUN-FIVE-FIELD-COLLECTOR — 2026-11-04 (NO PUBLISH)",
+          "start": 3174,
+          "end": 3183
+        },
+        {
+          "title": "### P30-L7 bilingual same-ID source conflict and independent authority matrix — 2026-11-04 02:52 Asia/Taipei (reader evidence; NO PUBLISH)",
+          "start": 3184,
+          "end": 3194
+        },
+        {
+          "title": "### P30-L7 bilingual conflict executable + one-shot native A/B source matrix — 2026-11-04 03:55 Asia/Taipei (NO PUBLISH)",
+          "start": 3195,
+          "end": 3207
+        },
+        {
+          "title": "### P30-L7-INDEPENDENT-NATIVE-ARTIFACT-AUTHORITY-AUDIT — 2026-11-04 05:00 Asia/Taipei (NO PUBLISH)",
+          "start": 3208,
+          "end": 3218
+        },
+        {
+          "title": "### P30-L7 independent downloaded-native-artifact ZIP verification — 2026-11-04 05:55 Asia/Taipei (NO PUBLISH)",
+          "start": 3219,
+          "end": 3230
+        },
+        {
+          "title": "### P30-L7 A/B third-source field-authority gate — 2026-11-04 06:55 Asia/Taipei (NO PUBLISH)",
+          "start": 3231,
+          "end": 3245
+        },
+        {
+          "title": "### P30-L7 organizer-contact collision guard — 2026-11-04 07:55 Asia/Taipei (NO PUBLISH)",
+          "start": 3246,
+          "end": 3257
+        },
+        {
+          "title": "### 2026-11-04 08:55 Asia/Taipei — P30-L7 native bilingual/venue source-quality unblock (existing #236; NO PUBLISH)",
+          "start": 3258,
+          "end": 3269
+        },
+        {
+          "title": "### P30-L7 09:55 executor same-day/venue collision — 2026-11-04 Asia/Taipei (NO PUBLISH)",
+          "start": 3270,
+          "end": 3281
+        },
+        {
+          "title": "### P30-L7 A/B source-identity delta — 2026-11-04 10:55 Asia/Taipei (Governance Draft #8 ONLY)",
+          "start": 3282,
+          "end": 3294
+        },
+        {
+          "title": "### P30-L7 native A identity improvement / B DOM HOLD — 2026-11-04 12:05 Asia/Taipei",
+          "start": 3295,
+          "end": 3304
+        },
+        {
+          "title": "### P30-L7-FIXED-SOURCE-ADAPTER-REVIEW-LKG-20261104T1254 — Source LIST→same-ID DETAIL→FIELD→REVIEW candidate (NO PUBLISH)",
+          "start": 3305,
+          "end": 3315
+        },
+        {
+          "title": "### P30-L7 13:55 durable isolated REVIEW LKG — 2026-11-04 Asia/Taipei (NO PUBLISH)",
+          "start": 3316,
+          "end": 3327
+        },
+        {
+          "title": "### P30-L7 14:55 native TWTC composite-container — 2026-11-04 Asia/Taipei (Governance Draft #8 only)",
+          "start": 3328,
+          "end": 3337
+        },
+        {
+          "title": "### P30-L7 15:59 native responsive re-adjudication and sealed acquisition provenance — 2026-11-04 Asia/Taipei (Draft #8 only)",
+          "start": 3338,
+          "end": 3347
+        },
+        {
+          "title": "### P30-L7 16:55 TWTC title-cell parser root-cause repair — 2026-11-04 Asia/Taipei (Draft #8 only; NO PUBLISH)",
+          "start": 3348,
+          "end": 3357
+        },
+        {
+          "title": "### P30-L7 17:55 native A end-to-end REVIEW and B structural DOM root cause — 2026-11-04 (Governance Draft #8 only)",
+          "start": 3358,
+          "end": 3368
+        },
+        {
+          "title": "### P30-L7 18:55–19:05 TWTC native parser root-cause repair — 2026-11-04 (Governance Draft #8 only)",
+          "start": 3369,
+          "end": 3381
+        },
+        {
+          "title": "### P30-L7 19:55 B canonical rotation to CKSMH #17 — 2026-11-04 (NO PUBLISH)",
+          "start": 3382,
+          "end": 3392
+        },
+        {
+          "title": "### P30-L7 20:55 A authority-contract + B Huashan #13 canonical source rotation — 2026-11-04 (Draft #8 only)",
+          "start": 3393,
+          "end": 3407
+        },
+        {
+          "title": "### P30-L7 21:55 Huashan event-local field-role authority — 2026-11-04 (NO PUBLISH)",
+          "start": 3408,
+          "end": 3426
+        },
+        {
+          "title": "### P30-L7 22:55 A TMC source-owned H1 authority + B Huashan embedded-ID hypothesis — 2026-11-04 (NO PUBLISH)",
+          "start": 3427,
+          "end": 3438
+        },
+        {
+          "title": "### P30-L7 23:55 Songshan canonical #14 UUID source rotation — 2026-11-04 / 2026-11-05 00:04 Asia/Taipei (NO PUBLISH)",
+          "start": 3439,
+          "end": 3449
+        },
+        {
+          "title": "### P30-L7 00:55 Songshan heading-role hypothesis adjudication — 2026-11-05 (NO PUBLISH)",
+          "start": 3450,
+          "end": 3460
+        },
+        {
+          "title": "### P30-L7 2026-11-05 01:55 — fixed A/B non-publishing field authority gate; B canonical #17 fallback",
+          "start": 3461,
+          "end": 3472
+        },
+        {
+          "title": "### P30-L7 2026-11-05 02:55 — CKSMH event-local session native root cause; A/B source-receipt binding (NO PUBLISH)",
+          "start": 3473,
+          "end": 3484
+        },
+        {
+          "title": "### P30-L7 03:55 CKSMH server-visible DOM boundary — 2026-11-05 (NO PUBLISH)",
+          "start": 3485,
+          "end": 3496
+        },
+        {
+          "title": "### P30-L7 04:55 A TMC / B Huashan #13 sealed field-gate integration — 2026-11-05 (NO PUBLISH)",
+          "start": 3497,
+          "end": 3508
+        },
+        {
+          "title": "### P30-L7 2026-11-05 05:55 — A/B fixed non-publishing source pipeline increment (Governance Draft #8 only)",
+          "start": 3509,
+          "end": 3518
+        },
+        {
+          "title": "### P30-L7 2026-11-05 07:55 — A fixed TMC authority schema parity and B Huashan HOLD",
+          "start": 3519,
+          "end": 3531
+        },
+        {
+          "title": "### P30-L7 2026-11-05 08:53 read-only independent authority audit (NO PUBLISH)",
+          "start": 3532,
+          "end": 3541
+        },
+        {
+          "title": "### P30-L7 2026-11-05 09:55 — A fixed TMC pipeline / B Huashan HOME date authority conflict (NO PUBLISH)",
+          "start": 3542,
+          "end": 3552
+        },
+        {
+          "title": "### P30-L7 2026-11-05 11:01 Asia/Taipei — A fixed pipeline retained; B Huashan exact DETAIL-date binding (Draft #8 governance-only)",
+          "start": 3553,
+          "end": 3564
+        },
+        {
+          "title": "### P30-L7 2026-11-05 11:54 Asia/Taipei — B canonical #14 second exact UUID reusable adapter; A authority HOLD",
+          "start": 3565,
+          "end": 3576
+        },
+        {
+          "title": "## 2026-11-05 15:55 Asia/Taipei — A/B source-quality rescue, native B first-failure, and provenance repair (NO PUBLICATION)",
+          "start": 3577,
+          "end": 3588
+        },
+        {
+          "title": "### P30-L7 2026-11-05 16:53 Asia/Taipei — A independent TPAC→OPENTIX direct-edge native size root cause (NO PUBLISH)",
+          "start": 3589,
+          "end": 3599
+        },
+        {
+          "title": "### P30-L7 2026-11-05 17:56 Asia/Taipei — A TPAC full-stream cap repair / B Songshan native receipt replay (NO PUBLISH)",
+          "start": 3600,
+          "end": 3611
+        },
+        {
+          "title": "### P30-L7 2026-11-05 19:00 — TPAC native complete-body and B no-repeat decision (NO PUBLISH)",
+          "start": 3612,
+          "end": 3628
+        },
+        {
+          "title": "### P30-L7 2026-11-05 23:05 Asia/Taipei — B Zepp New Taipei source rotation / exact-head engineering; native one-shot not consumed (NO PUBLISH)",
+          "start": 3629,
+          "end": 3638
+        },
+        {
+          "title": "### 2026-11-05 23:57 — B Zepp reusable same-rid structural gate; A conflict remains HOLD (NO PUBLISH)",
+          "start": 3639,
+          "end": 3649
+        },
+        {
+          "title": "### 2026-11-06 01:00 — Zepp schedule LIST authority root cause; A indexed ticket rotation (NO PUBLISH)",
+          "start": 3650,
+          "end": 3657
+        },
+        {
+          "title": "### 2026-11-06 02:00 — P30 B Zepp first native 2/2 SAME-RID REVIEW; A OPENTIX indexed rotation (NO PUBLISH)",
+          "start": 3658,
+          "end": 3672
+        },
+        {
+          "title": "### 2026-11-06 02:55 Asia/Taipei — distinct OPENTIX native DETAIL + Zepp prior artifact independent readback",
+          "start": 3673,
+          "end": 3683
+        },
+        {
+          "title": "### 2026-11-06 03:55 Asia/Taipei — Zepp receipt-only identity LKG + A ticket root-cause (NO PUBLISH)",
+          "start": 3684,
+          "end": 3691
+        },
+        {
+          "title": "### 2026-11-06 04:55 Asia/Taipei — A ACCUPASS new native LIST first failure; B NTPC venue source rotation (NO PUBLISH)",
+          "start": 3692,
+          "end": 3700
+        },
+        {
+          "title": "### 2026-11-06 04:58 Asia/Taipei — independent original CI artifact ZIP audit correction",
+          "start": 3701,
+          "end": 3707
+        },
+        {
+          "title": "### 2026-11-06 06:04 Asia/Taipei — A FamiTicket #07 / B NTPC Art Center source rotation; exact-head CI PASS, formal HOLD",
+          "start": 3708,
+          "end": 3719
+        },
+        {
+          "title": "### 2026-11-06 07:05 Asia/Taipei — P30 A robots policy authority correction / B Cloud Gate first native LIST (NO PUBLISH)",
+          "start": 3720,
+          "end": 3734
+        },
+        {
+          "title": "### 2026-11-06 08:05 Asia/Taipei — A tixCraft robots 403; B Zepp 167511 native same-ID and sealed receipt-only LKG",
+          "start": 3735,
+          "end": 3746
+        },
+        {
+          "title": "## 2026-11-06 08:54 Asia/Taipei — P30 A/B event-local provenance repair (nonpublication)",
+          "start": 3747,
+          "end": 3758
+        },
+        {
+          "title": "### 2026-11-06 10:02 Asia/Taipei — A ACCUPASS robots authority fix; B Zepp indexed exact link (NO PUBLISH)",
+          "start": 3759,
+          "end": 3769
+        },
+        {
+          "title": "### 2026-11-06 10:56 Asia/Taipei — A #09 source rotation / B Zepp event-vs-sale role integration (NO PUBLISH)",
+          "start": 3770,
+          "end": 3777
+        },
+        {
+          "title": "### 2026-11-06 11:56 Asia/Taipei — A TixFun #09 native robots redirect HOLD; B Zepp same-rid official indexed recheck (NO PUBLISH)",
+          "start": 3778,
+          "end": 3787
+        },
+        {
+          "title": "### 2026-11-06 12:54 Asia/Taipei — A KKTIX official indexed rotation / B Cloud Gate event-local guard (NO PUBLISH)",
+          "start": 3788,
+          "end": 3797
+        },
+        {
+          "title": "### 2026-11-06 13:55 Asia/Taipei — A KKTIX #01 / B Fuzhong15 P0 New Taipei distinct source-native Gate (NO PUBLISH)",
+          "start": 3798,
+          "end": 3806
+        },
+        {
+          "title": "### 2026-11-06 14:55 Asia/Taipei — Fuzhong15 source-row root-cause integration and A UDN rotation (NO PUBLISH)",
+          "start": 3807,
+          "end": 3818
+        },
+        {
+          "title": "### 2026-11-06 15:55 Asia/Taipei — A UDN #06 / B Yingge new native rotation (NO PUBLISH)",
+          "start": 3819,
+          "end": 3826
+        },
+        {
+          "title": "### 2026-11-06 16:55 Asia/Taipei — A ACCUPASS #02 distinct native LIST, B Yingge independent forensic root cause (NO PUBLISH)",
+          "start": 3827,
+          "end": 3834
+        },
+        {
+          "title": "### 2026-11-06 17:55 Asia/Taipei — A #03 Tixcraft indexed rotation / B Zepp 160668 new official native same-rid Gate (NO PUBLISH)",
+          "start": 3835,
+          "end": 3842
+        },
+        {
+          "title": "### 2026-11-06 18:52 Asia/Taipei — A Tixcraft #03 native robots refusal / B Zepp event-local root cause (NO PUBLISH)",
+          "start": 3843,
+          "end": 3849
+        },
+        {
+          "title": "### 2026-11-06 20:00 Asia/Taipei — A KIMU #01 / B New Taipei Art Museum legal native rotation, first-policy failures (NO PUBLISH)",
+          "start": 3850,
+          "end": 3860
+        },
+        {
+          "title": "### 2026-11-06 21:01 Asia/Taipei — Zepp 160668 sealed receipt LKG code + Owner #238 release readback (NO PUBLISH)",
+          "start": 3861,
+          "end": 3867
+        },
+        {
+          "title": "### 2026-11-06 21:04 Asia/Taipei — real pinned Zepp 160668 isolated durable handoff CLOSED (supersedes prior pending)",
+          "start": 3868,
+          "end": 3874
+        },
+        {
+          "title": "### 2026-11-06 21:56 — A/B sealed field conflict authority integration (NO PUBLISH)",
+          "start": 3875,
+          "end": 3883
+        },
+        {
+          "title": "### 2026-11-06 22:00 — sealed Zepp durable LKG determinism root-cause fix (NO PUBLISH)",
+          "start": 3884,
+          "end": 3891
+        },
+        {
+          "title": "### 2026-11-06 23:50 Asia/Taipei — Owner Android source-group visual attestation / exact-head A-B review (NO PUBLISH)",
+          "start": 3892,
+          "end": 3900
+        },
+        {
+          "title": "### 2026-11-06 23:55 Asia/Taipei — cross-source identity ownership contract repaired (isolated, NO PUBLISH)",
+          "start": 3901,
+          "end": 3910
+        },
+        {
+          "title": "### 2026-11-07 01:59 Asia/Taipei｜KKTIX one-shot CI 真實阻塞（隔離工程，非發布）",
+          "start": 3911,
+          "end": 3917
+        },
+        {
+          "title": "### 2026-11-07 02:59 Asia/Taipei｜B Zepp→KKTIX 三種售票事件身分拆分，既有 PR #236 原生 Gate（隔離未發布）",
+          "start": 3918,
+          "end": 3925
+        },
+        {
+          "title": "### 2026-11-07 03:04 Asia/Taipei｜PR #236 exact-head CI／真實 policy 阻塞讀回",
+          "start": 3926,
+          "end": 3931
+        },
+        {
+          "title": "### 2026-11-07 04:00 Asia/Taipei｜A/B robots applicable authority 根因修補（NO NEW GET / NO PUBLISH）",
+          "start": 3932,
+          "end": 3939
+        },
+        {
+          "title": "### 2026-11-07 04:53 Asia/Taipei｜既有 PR #236 B KKTIX robots policy 契約修補（NO NEW NATIVE GET / NO PUBLISH）",
+          "start": 3940,
+          "end": 3946
+        },
+        {
+          "title": "### 2026-11-07 04:54 Asia/Taipei｜上述 B robots 修補 exact-head CI 完成獨立讀回",
+          "start": 3947,
+          "end": 3950
+        },
+        {
+          "title": "### 2026-11-07 05:55 Asia/Taipei｜A/B 獨立官方公開讀取與同活動欄位根因（非 native Gate）",
+          "start": 3951,
+          "end": 3958
+        },
+        {
+          "title": "### 2026-11-07 06:00 Asia/Taipei｜A/B scope-owner 修補 exact-head CI 完成／失敗根因封存",
+          "start": 3959,
+          "end": 3966
+        },
+        {
+          "title": "### 2026-11-07 06:53 Asia/Taipei｜Fresh Read + Android UAT scope reconciliation (NO PUBLISH)",
+          "start": 3967,
+          "end": 3972
+        },
+        {
+          "title": "### 2026-11-07 06:56 Asia/Taipei｜B KKTIX DAY1 native robots root cause + A independent authority HOLD (NO PUBLISH)",
+          "start": 3973,
+          "end": 3980
+        },
+        {
+          "title": "### 2026-11-07 07:55 Asia/Taipei｜A/B 來源品質根因修補：NTPC event-local VENUE scope（NO PUBLISH）",
+          "start": 3981,
+          "end": 3991
+        },
+        {
+          "title": "### 2026-11-07 08:53｜NTPC inert DOM 與 MAIN 聚合誤借場地修補（Source-only / NO PUBLISH）",
+          "start": 3992,
+          "end": 4000
+        },
+        {
+          "title": "### 2026-11-07 10:00 Asia/Taipei｜A/B reusable source→same-ID→REVIEW bridge（隔離，非 native GET／非發布）",
+          "start": 4001,
+          "end": 4011
+        },
+        {
+          "title": "### 2026-11-07 10:03 Asia/Taipei｜PR #236 Artifact self-contained evidence repair／獨立讀回",
+          "start": 4012,
+          "end": 4018
+        },
+        {
+          "title": "### 2026-11-07 10:53 Asia/Taipei｜唯一 Writer：A KIMU／B NTCAM bounded policy Gate + reusable REVIEW LKG CAS hardening",
+          "start": 4019,
+          "end": 4030
+        },
+        {
+          "title": "### 2026-11-07 11:54 Asia/Taipei｜唯一 Writer：A/B executable offline REVIEW manifest pipeline（無新 native event FIELD）",
+          "start": 4031,
+          "end": 4041
+        },
+        {
+          "title": "### 2026-11-07 13:01 Asia/Taipei｜唯一 Writer：A/B 獨立持久化 REVIEW LKG（實質整合，非 native FIELD）",
+          "start": 4042,
+          "end": 4052
+        },
+        {
+          "title": "## P30 source-quality / durable REVIEW consistency checkpoint",
+          "start": 4053,
+          "end": 4054
+        },
+        {
+          "title": "### 2026-11-07 14:02 Asia/Taipei｜唯一 Writer：REVIEW LKG 跨程序 CAS 實際競寫修補（非 native FIELD）",
+          "start": 4055,
+          "end": 4065
+        },
+        {
+          "title": "## 2026-11-07 14:55 Asia/Taipei — A/B durable REVIEW authority and role-regression fail-closed Gate (NO PUBLISH)",
+          "start": 4066,
+          "end": 4075
+        },
+        {
+          "title": "## 2026-11-07 15:55 Asia/Taipei — A/B existing-adapter source-owned REVIEW pipeline integration (NO NATIVE GET / NO PUBLISH)",
+          "start": 4076,
+          "end": 4086
+        },
+        {
+          "title": "## 2026-11-07 16:53 Asia/Taipei — Shared A/B parser inert-DOM authority repair (SOURCE QUALITY STILL HOLD; NO PUBLISH)",
+          "start": 4087,
+          "end": 4096
+        },
+        {
+          "title": "## 2026-11-07 17:55 Asia/Taipei — A/B exact-ID adapter-to-REVIEW CAS integration; native source quality HOLD",
+          "start": 4097,
+          "end": 4105
+        },
+        {
+          "title": "## 2026-11-07 18:55 Asia/Taipei — B TPAC /event/2072 exact-ID REVIEW bridge; public-index date conflict HOLD",
+          "start": 4106,
+          "end": 4115
+        },
+        {
+          "title": "## 2026-11-07 20:00 Asia/Taipei — A/B fixed source-owned exact-ID REVIEW workflow (NO NATIVE GET / NO PUBLISH)",
+          "start": 4116,
+          "end": 4126
+        },
+        {
+          "title": "## 2026-11-07 20:57 Asia/Taipei — B TPAC official native LIST root cause; no repeat probe (NO PUBLISH)",
+          "start": 4127,
+          "end": 4136
+        },
+        {
+          "title": "## 2026-11-07 21:55 Asia/Taipei — A/B fixed REVIEW source-provenance boundary hardening (NO PUBLISH)",
+          "start": 4137,
+          "end": 4147
+        },
+        {
+          "title": "## 2026-11-07 23:02 Asia/Taipei — A native OPENTIX same-ID success / B TICC robots 404 source rotation (NO PUBLISH)",
+          "start": 4148,
+          "end": 4156
+        },
+        {
+          "title": "## 2026-11-08 00:01 — OPENTIX source-owned fixed A/B bridge integration (isolated no-native/no-publish)",
+          "start": 4157,
+          "end": 4165
+        },
+        {
+          "title": "### 2026-11-08 00:04 — Independent ZIP artifact audit (supplements preceding pending-CRC note)",
+          "start": 4166,
+          "end": 4169
+        },
+        {
+          "title": "### 2026-11-08 00:05 — Final exact-head regression preservation + independent artifact audit",
+          "start": 4170,
+          "end": 4176
+        },
+        {
+          "title": "### 2026-11-08 00:55 — A OPENTIX event-local venue provenance integration / B P0 independent authority rotation (NO PUBLISH)",
+          "start": 4177,
+          "end": 4186
+        },
+        {
+          "title": "### 2026-11-08 01:55 — A OPENTIX native field-authority mismatch / B NTCH P0 one-shot source rotation (NO PUBLISH)",
+          "start": 4187,
+          "end": 4195
+        },
+        {
+          "title": "### 2026-11-08 02:55 Asia/Taipei — A/B source-quality stop-rule, NTCH transport root-cause instrumentation (NO GET / NO PUBLISH)",
+          "start": 4196,
+          "end": 4205
+        },
+        {
+          "title": "### 2026-11-08 03:55 Asia/Taipei — A/B consumed native-probe register integrated into exact-head CI (NO GET / NO PUBLISH)",
+          "start": 4206,
+          "end": 4215
+        },
+        {
+          "title": "### 2026-11-08 04:53 Asia/Taipei — REVIEW LKG native-attestation integrity defect closed in isolated Engineering Draft (NO GET / NO PUBLISH)",
+          "start": 4216,
+          "end": 4224
+        },
+        {
+          "title": "#### Independent exact-head QA closure for 04:53 REVIEW LKG native-claim guard",
+          "start": 4225,
+          "end": 4229
+        },
+        {
+          "title": "### 2026-11-08 06:01 Asia/Taipei — A/B isolated REVIEW preview-field authority integrity closure (NO GET / NO PUBLISH)",
+          "start": 4230,
+          "end": 4240
+        },
+        {
+          "title": "#### 06:04 independent artifact integrity closure (supersedes preceding ZIP-UNVERIFIED line)",
+          "start": 4241,
+          "end": 4244
+        },
+        {
+          "title": "## 2026-11-08 06:55 Asia/Taipei — A/B fixed same-ID REVIEW LKG transition preflight shared (non-native, NO PUBLISH)",
+          "start": 4245,
+          "end": 4257
+        },
+        {
+          "title": "## 2026-11-08 08:01 Asia/Taipei — P30-L7 A/B immutable pair receipt, isolated engineering only",
+          "start": 4258,
+          "end": 4268
+        },
+        {
+          "title": "## 2026-11-08 09:01 Asia/Taipei — A/B immutable REVIEW pair independent read-only verifier (no new native source)",
+          "start": 4269,
+          "end": 4279
+        },
+        {
+          "title": "## 2026-11-08 09:55 Asia/Taipei — P30 A genuine prior native OPENTIX receipt -> durable receipt-only LKG; B source-root rotation",
+          "start": 4280,
+          "end": 4288
+        },
+        {
+          "title": "## 2026-11-08 10:55 Asia/Taipei — P30 B Cloud Gate exact-1680 fixed A/B REVIEW handoff (source-native still HOLD)",
+          "start": 4289,
+          "end": 4298
+        },
+        {
+          "title": "## 2026-11-08 11:55 Asia/Taipei — Source-first A OPENTIX independent organizer authority / B TaiNEX P0 genuine native LIST→same-ID DETAIL",
+          "start": 4299,
+          "end": 4307
+        },
+        {
+          "title": "## 2026-11-08 12:55 Asia/Taipei — A OPENTIX + B TaiNEX fixed dual-source REVIEW LKG integration (no native re-GET)",
+          "start": 4308,
+          "end": 4315
+        },
+        {
+          "title": "## 2026-11-08 13:55 Asia/Taipei — P30-B-CLOUDGATE-CROSSPATH-1680-20261108-1355 (source edge / parser root cause, NO PUBLISH)",
+          "start": 4316,
+          "end": 4329
+        },
+        {
+          "title": "### 2026-11-08 14:55 Asia/Taipei — Cloud Gate exact-detail robots point-of-use safety repair [NO GET / NO PUBLISH]",
+          "start": 4330,
+          "end": 4341
+        },
+        {
+          "title": "### 2026-11-08 15:55 Asia/Taipei — A/B rotated-source executable REVIEW integration [NO GET / NO PUBLISH]",
+          "start": 4342,
+          "end": 4352
+        },
+        {
+          "title": "### 2026-11-08 16:55 Asia/Taipei — distinct B Zepp native source transport, event-scope HOLD; A OPENTIX rotation",
+          "start": 4353,
+          "end": 4363
+        },
+        {
+          "title": "### 2026-11-08 17:55 Asia/Taipei — source-scope root-cause instrumentation and first-party postponement conflict (NO PUBLISH)",
+          "start": 4364,
+          "end": 4374
+        },
+        {
+          "title": "### 2026-11-08 18:55 Asia/Taipei — B Cloud Gate first-party rendered direct ID and corrected postponement; A OPENTIX authority HOLD (NO PUBLISH)",
+          "start": 4375,
+          "end": 4383
+        },
+        {
+          "title": "### 2026-11-08 19:55 Asia/Taipei — A OPENTIX #05 same-ID independent detail authority; B Cloud Gate visible-link root fix (NO NATIVE GET / NO PUBLISH)",
+          "start": 4384,
+          "end": 4394
+        },
+        {
+          "title": "### 2026-11-08 20:55 Asia/Taipei — A/B sealed receipt wall-clock freshness root fix + B Taipei Dome rotation decision (NO NATIVE GET / NO PUBLISH)",
+          "start": 4395,
+          "end": 4404
+        },
+        {
+          "title": "## 2026-11-08 21:55 Asia/Taipei — Owner-authorized single-shot formal release and UI source-group readback (PR #240/#241/#242; NEW FORMAL BASELINE)",
+          "start": 4405,
+          "end": 4417
+        },
+        {
+          "title": "### 2026-11-08 22:49 Asia/Taipei — TPAC_EVENT_NATIVE_1301_2072_AUDIT_20261108 / OWNER ANDROID UAT / TPAC SINGLE_SOURCE",
+          "start": 4418,
+          "end": 4431
+        },
+        {
+          "title": "### 2026-11-08 23:55 Asia/Taipei — TPAC-R3-ARCHIVED-EVENT-CAS-LKG-20261108 / OWNER REGION UAT / PRICE ROLE SAFETY",
+          "start": 4432,
+          "end": 4445
+        },
+        {
+          "title": "### 2026-11-09 00:55 Asia/Taipei — TPAC-R4 ticket Body provenance bypass root fix (NO NEW GET)",
+          "start": 4446,
+          "end": 4455
+        },
+        {
+          "title": "### 2026-11-09 01:55 Asia/Taipei — TPAC-R3 reusable /event CLI archived-native→CAS LKG",
+          "start": 4456,
+          "end": 4466
+        },
+        {
+          "title": "### 2026-11-09 02:55 Asia/Taipei — TPAC-R3 durable isolated version/diff/CAS rollback; false venue inference blocked",
+          "start": 4467,
+          "end": 4497
+        },
+        {
+          "title": "### 2026-11-09 06:55 Asia/Taipei — TPAC-R4 cross-host atomic GitHub claim preflight (NO NATIVE GET / NO PUBLISH)",
+          "start": 4498,
+          "end": 4507
+        },
+        {
+          "title": "### 2026-11-09 07:58 Asia/Taipei — TPAC-R4 production-CLI retention authority fail-closed closure (source/test only)",
+          "start": 4508,
+          "end": 4517
+        },
+        {
+          "title": "### 2026-11-09 08:51 Asia/Taipei — R4 exact-head original artifact independent integrity audit",
+          "start": 4518,
+          "end": 4526
+        },
+        {
+          "title": "### 2026-11-09 09:56 Asia/Taipei — TPAC-R4 consumed legacy one-shot native GET bypass closed (source + workflow + independent artifact)",
+          "start": 4527,
+          "end": 4535
+        },
+        {
+          "title": "### 2026-11-09 10:59 Asia/Taipei — TPAC consumed direct Python GET entrypoint retired",
+          "start": 4536,
+          "end": 4545
+        },
+        {
+          "title": "### 2026-11-09 12:00 Asia/Taipei — TPAC isolated LKG rollback authority hardening",
+          "start": 4546,
+          "end": 4554
+        },
+        {
+          "title": "### 2026-11-09 13:00 Asia/Taipei — TPAC cross-source session instant validation",
+          "start": 4555,
+          "end": 4564
+        },
+        {
+          "title": "### 2026-11-09 13:02 Asia/Taipei — TPAC evidence JSON semantic-integrity correction",
+          "start": 4565,
+          "end": 4573
+        },
+        {
+          "title": "## 2026-11-09 13:54 Asia/Taipei — TPAC-R4 consumed-source callback injection closure (NO GET / NO PUBLISH)",
+          "start": 4574,
+          "end": 4583
+        },
+        {
+          "title": "## 2026-11-09 14:56 Asia/Taipei — TPAC-R4 clock/pause injection sealed, exact-head 67/67 PASS (NO SOURCE GET)",
+          "start": 4584,
+          "end": 4592
+        },
+        {
+          "title": "## 2026-11-09 16:00 Asia/Taipei — TPAC-R4 GitHub claim opener trust boundary (NO GET / NO PUBLISH)",
+          "start": 4593,
+          "end": 4601
+        },
+        {
+          "title": "## 2026-11-09 17:32 Asia/Taipei — TPAC-R4 cross-host immutable claim authority: independent repository-policy audit (READ-ONLY)",
+          "start": 4602,
+          "end": 4609
+        },
+        {
+          "title": "## 2026-11-09 17:24 Asia/Taipei — Owner TPAC-R4 isolated official source acquisition policy approved; immutable claim remains HOLD",
+          "start": 4610,
+          "end": 4616
+        },
+        {
+          "title": "## 2026-11-09 18:00 Asia/Taipei — TPAC-R4 exact-head CI failure diagnosed and safe regression corrected (NO GET)",
+          "start": 4617,
+          "end": 4623
+        },
+        {
+          "title": "## 2026-11-09 18:56 Asia/Taipei — TPAC-R4 corrected exact-head CI SUCCESS; Claim authority still HOLD (NO GET)",
+          "start": 4624,
+          "end": 4630
+        },
+        {
+          "title": "## 2026-11-10 08:57 Asia/Taipei — Owner 24h Publisher target and real formal-feed staging safety PR #246 (NO PUBLISH)",
+          "start": 4631,
+          "end": 4638
+        },
+        {
+          "title": "## 2026-11-10 08:59 Asia/Taipei — Daily Publisher staging #246 general-price proof hardening and final exact-head CI",
+          "start": 4639,
+          "end": 4645
+        },
+        {
+          "title": "## 2026-11-10 10:00 Asia/Taipei — Daily Publisher namespace-safe TPAC Core exact-head PASS (NO PUBLISH)",
+          "start": 4646,
+          "end": 4652
+        },
+        {
+          "title": "## 2026-11-10 11:01 Asia/Taipei — Cross-source OPENTIX REVIEW bridge into isolated 24h Publisher Core (NO PUBLISH)",
+          "start": 4653,
+          "end": 4661
+        },
+        {
+          "title": "## 2026-11-10 11:55 Asia/Taipei — TPAC sealed native archive to daily Publisher REVIEW bridge (NO GET / NO PUBLISH)",
+          "start": 4662,
+          "end": 4669
+        },
+        {
+          "title": "## 2026-11-10 12:55 Asia/Taipei — Daily Publisher versioned diff and exact rollback preflight (NO GET / NO PUBLISH)",
+          "start": 4670,
+          "end": 4678
+        },
+        {
+          "title": "## 2026-11-10 13:57 Asia/Taipei — Owner on-demand freshness policy + two-source REVIEW/LKG Core integrated (NO GET / NO PUBLISH)",
+          "start": 4679,
+          "end": 4687
+        },
+        {
+          "title": "## 2026-11-10 14:54 Asia/Taipei — #247 source-role evidence retention and prior LKG binding",
+          "start": 4688,
+          "end": 4695
+        },
+        {
+          "title": "### 2026-11-10 15:55–16:02 Asia/Taipei｜P30 非 TPAC TaiNEX 真實原生歷史收據接入共用 REVIEW/LKG（僅隔離）",
+          "start": 4696,
+          "end": 4706
+        },
+        {
+          "title": "## 2026-11-10 16:56 Asia/Taipei — Cross-source persisted REVIEW/LKG restart (NO GET / NO PUBLISH)",
+          "start": 4707,
+          "end": 4715
+        },
+        {
+          "title": "## 2026-11-10 — PUB-OD-01 Owner on-demand strategy and isolated preflight (Issue #248)",
+          "start": 4716,
+          "end": 4725
+        },
+        {
+          "title": "## 2026-11-10 17:55 Asia/Taipei — PUB-OD-02 read-only PWA freshness isolated Draft #249",
+          "start": 4726,
+          "end": 4734
+        },
+        {
+          "title": "## 2026-11-10 19:02 +08 — P30-SOURCE-HISTORICAL-REPLAY-CLOCK | #247 exact-head Source/Core evidence",
+          "start": 4735,
+          "end": 4741
+        },
+        {
+          "title": "## 2026-11-10 20:01 Asia/Taipei — P30 cross-source replay-clock binding (isolated Source/Core Gate)",
+          "start": 4742,
+          "end": 4749
+        },
+        {
+          "title": "## 2026-11-10 22:01 Asia/Taipei — OWNER_APPROVED_PUB_OD_TRANSITION_20261110_2201 / Issue #248",
+          "start": 4750,
+          "end": 4758
+        },
+        {
+          "title": "## 2026-11-10 22:44+08 — PUB-OD-03 manual isolated validation contract (Owner A/B route)",
+          "start": 4759,
+          "end": 4766
+        },
+        {
+          "title": "## 2026-11-10 23:57 Asia/Taipei — Source raw LIST/DETAIL byte-retention code Gate (#247, isolated only)",
+          "start": 4767,
+          "end": 4774
+        },
+        {
+          "title": "### 2026-11-11 02:56+08 | PUB-OD-02-BFCACHE-20261111 | Draft-only real UI lifecycle correction",
+          "start": 4775,
+          "end": 4781
+        },
+        {
+          "title": "## 2026-11-11 07:36+08 — Owner execution policy: SOURCE FIRST; whole-source Publisher on SOURCE_READY only",
+          "start": 4782,
+          "end": 4790
+        },
+        {
+          "title": "## 2026-11-11 — P30-TPAC-ARCHIVED-VENUE-ROLE real source field REVIEW (no new GET / no SOURCE_READY)",
+          "start": 4791,
+          "end": 4797
+        },
+        {
+          "title": "## 2026-11-11 19:55 Asia/Taipei — P30 Source protected-ref Claim real partial verification",
+          "start": 4798,
+          "end": 4809
+        },
+        {
+          "title": "## 2026-11-11 20:57 Asia/Taipei — Source Claim ruleset scope fail-closed repair (NO NEW SOURCE_READY)",
+          "start": 4810,
+          "end": 4821
+        },
+        {
+          "title": "## 2026-11-11 22:02 Asia/Taipei — TaiNEX P0 native collector implementation, fail-closed (NO OFFICIAL GET)",
+          "start": 4822,
+          "end": 4830
+        },
+        {
+          "title": "## 2026-11-12 — TAINEX-R1 Owner conditionally approves first isolated official acquisition (policy PASS, actual GET HOLD)",
+          "start": 4831,
+          "end": 4838
+        },
+        {
+          "title": "## 2026-11-12 15:01 Asia/Taipei — Real Claim no-consumption HOLD repair (Source Draft #247)",
+          "start": 4839,
+          "end": 4845
+        },
+        {
+          "title": "## 2026-11-12 17:02 Asia/Taipei — TaiNEX robots Crawl-delay fail-closed safety repair",
+          "start": 4846,
+          "end": 4851
+        },
+        {
+          "title": "## 2026-11-12 20:49 +08 — CLAIM-DELETE-DENIAL real Ruleset rejection, authenticated CLI evidence",
+          "start": 4852,
+          "end": 4860
+        },
+        {
+          "title": "### 2026-11-12 22:02 Asia/Taipei — TaiNEX local actual process-exit restart-audit increment (NOT Claim release)",
+          "start": 4861,
+          "end": 4867
+        },
+        {
+          "title": "### 2026-11-12 22:55 Asia/Taipei — Source #247 Claim REST credential-scope defect repaired (NOT live Claim PASS)",
+          "start": 4868,
+          "end": 4874
+        },
+        {
+          "title": "### 2026-11-13 02:55 Asia/Taipei — Source #247 direct REST Claim side-effect bypass repaired (NO real Claim release)",
+          "start": 4875,
+          "end": 4883
+        },
+        {
+          "title": "### 2026-11-13 03:55 Asia/Taipei — TaiNEX direct production GET transport release-bypass repaired (NO official GET)",
+          "start": 4884,
+          "end": 4891
+        },
+        {
+          "title": "### 2026-11-13 04:55 Asia/Taipei — TaiNEX robots Request-rate enforcement (Source #247; official GET remains blocked)",
+          "start": 4892,
+          "end": 4898
+        },
+        {
+          "title": "## 2026-11-13 — Owner Source Gate / Issue / 累積分支新工作模式（已實際建立 23 Issues）",
+          "start": 4899,
+          "end": 4928
+        },
+        {
+          "title": "### 每個 Source 共同的五步循環與 PASS 條件",
+          "start": 4929,
+          "end": 4941
+        },
+        {
+          "title": "## 2026-11-19 23:55（Asia/Taipei）｜TPAC-C20-ARCHIVE-RAW-REPLAY-COVERAGE｜已驗證隔離工程 Gate",
+          "start": 4942,
+          "end": 4954
+        },
+        {
+          "title": "## 2026-11-20｜TPAC-R4-HOST-WIDE-COOLDOWN-RESERVATION-20261120｜Owner Single-Executor / Source Cooldown 方案與 TPAC 實際修補（工程 PASS／正式來源 HOLD）",
+          "start": 4955,
+          "end": 4963
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-C20-SINGLE-ACTOR-SQLITE-LEDGER-20261121｜隔離單執行者持久化 Host Ledger PASS（正式 Provider/GET HOLD）",
+          "start": 4964,
+          "end": 4972
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-P30-TERMUX-NATIVE-6OF6-PARSER-RECEIPT-20261121｜Termux native 6/6 PASS + Attempt-bound Parser Receipt CI PASS",
+          "start": 4973,
+          "end": 4980
+        },
+        {
+          "title": "### TPAC-P0-ARCHIVED-3-ID-LIST-DETAIL-IDENTITY-CLOSURE-20261121｜TPAC 官方封存 LIST→同 ID DETAIL 身分契約固定落地",
+          "start": 4981,
+          "end": 4989
+        },
+        {
+          "title": "### TPAC-P0-C20-20261121-1559-EXACT-CI-FIX｜TPAC 正式 CI 第一真因修復（非正式擷取/發布）",
+          "start": 4990,
+          "end": 4999
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-P0-20261121-1816-REAL-ARCHIVED-DATE-ROLE-PARSER｜實際封存 DETAIL 日期語意解析到 REVIEW（非正式 FIELD）",
+          "start": 5000,
+          "end": 5008
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-20261121-2105-ARCHIVE-FIELD-AUTHORITY-CAS-VALIDATION｜封存 FIELD 來源證據／新鮮度嚴格驗證與磁碟 CAS 讀回（工程 PASS）",
+          "start": 5009,
+          "end": 5018
+        },
+        {
+          "title": "## TPAC-20261122-0848-ARCHIVED-FIELD-RESTORE-CLI — 真實歷史 FIELD 單活動復原／固定 CLI（隔離 PASS）",
+          "start": 5019,
+          "end": 5028
+        },
+        {
+          "title": "## TPAC-20261122-1111-ARCHIVED-DETAIL-IO-ISOLATION — 個別 DETAIL I/O 非破壞隔離（隔離 CI PASS）",
+          "start": 5029,
+          "end": 5037
+        },
+        {
+          "title": "## TPAC-20261122-2030-CROSS-PROCESS-CAS-CRASH-REPLAY — 真實官方封存資料的跨程序崩潰／CAS 故障恢復 Gate PASS",
+          "start": 5038,
+          "end": 5044
+        },
+        {
+          "title": "## TPAC-20261122-2342-ARCHIVED-FIELD-LEDGER — 封存 LIST→DETAIL→FIELD 標準化證據輸出 Core（隔離 CI PASS）",
+          "start": 5045,
+          "end": 5051
+        },
+        {
+          "title": "## TPAC-20261123-0821-NORMAL-CLI-DETAIL-IO-ISOLATION — 一般固定 REVIEW CLI 個別 DETAIL I/O 隔離（Exact-head CI PASS）",
+          "start": 5052,
+          "end": 5060
+        },
+        {
+          "title": "### TPAC-20261123-0856-DUAL-CATALOG-ONE-CAS — offline two-catalog product capability (CI-verified, no native GET)",
+          "start": 5061,
+          "end": 5066
+        },
+        {
+          "title": "## TPAC-20261123-1211-DUAL-CATALOG-LIST-FAULT-ISOLATION — 雙 Catalog 單一 LIST I/O 故障隔離，健康來源可繼續更新（離線 CI PASS）",
+          "start": 5067,
+          "end": 5074
+        },
+        {
+          "title": "## TPAC-20261123-1933-CANDIDATE-FIELD-PROVENANCE — 可追溯的 REVIEW/HOLD Candidate LKG 欄位證據（隔離工程 PASS）",
+          "start": 5075,
+          "end": 5082
+        },
+        {
+          "title": "## TPAC-20261123-2246-CROSS-SOURCE-OFFLINE-ADAPTERS — KKTIX／ACCUPASS 固定來源 Parser 第一階段（隔離 CI PASS）",
+          "start": 5083,
+          "end": 5089
+        },
+        {
+          "title": "### 2026-11-23 22:55 Asia/Taipei｜KKTIX＋ACCUPASS 離線 LIST→DETAIL→FIELD 共用 Candidate/LKG Core CAS／Rollback（隔離 Gate）",
+          "start": 5090,
+          "end": 5097
+        },
+        {
+          "title": "## TPAC-20261123-2308-CROSS-SOURCE-LISTED-DETAIL-HOLD-CAS — KKTIX／ACCUPASS 共用 Core 的已列名活動 DETAIL 暫缺非破壞保存（隔離 CI PASS）",
+          "start": 5098,
+          "end": 5105
+        },
+        {
+          "title": "## P30-20261124-0949-ANTI-REWORK-RECONCILIATION — Roadmap / Issue / Source reconciliation (治理稽核，非新工程 Gate)",
+          "start": 5106,
+          "end": 5113
+        },
+        {
+          "title": "## P30-20261124-1104-ACCUPASS-URL-RECEIPT-CANDIDATE-INTEGRATION｜SRC-P02 #252｜ACCUPASS 已驗證 URL 格式與 Candidate Core 整合（隔離工程 CI PASS，真實來源 E2E HOLD）",
+          "start": 5114,
+          "end": 5123
+        },
+        {
+          "title": "## P30-20261124-2004-INDEPENDENT-SOURCE-CANDIDATE-CLI｜SRC-P02 #252／共用 Core 單來源獨立 CLI→Candidate CAS（隔離工程 CI PASS，真實來源 E2E HOLD）",
+          "start": 5124,
+          "end": 5132
+        },
+        {
+          "title": "## P30-20261124-ACCUPASS-SEALED-PARTITION-UNION｜SRC-P02 #252｜ACCUPASS 分區清單聯集與非破壞 Candidate（隔離工程 CI PASS；真實來源 HOLD）",
+          "start": 5133,
+          "end": 5141
+        },
+        {
+          "title": "## P30-20261125-0809-ACCUPASS-PERSISTENT-PARTITION-BACKLOG｜SRC-P02 #252｜跨輪分區 Inventory / DETAIL Backlog 原子持久化（隔離工程 CI PASS）",
+          "start": 5142,
+          "end": 5150
+        },
+        {
+          "title": "### P30-20261125-1209-ACCUPASS-FAIR-PARTITION-ATTEMPTS｜PASS_ISOLATED_PARTITION_FAIR_RETRY_CI（2026-11-25 12:09 Asia/Taipei）",
+          "start": 5151,
+          "end": 5158
+        },
+        {
+          "title": "### P30-20261125-2116-ACCUPASS-SEALED-ARCHIVE-BATCH｜2026-11-25 21:16 Asia/Taipei｜隔離工程 PASS／官方 E2E HOLD",
+          "start": 5159,
+          "end": 5166
+        },
+        {
+          "title": "## 2026-11-25 23:08｜P30-20261125-2308-TPAC-REAL-ARCHIVE-SHARED-CANDIDATE｜PASS_REAL_ARCHIVED_TPAC_SHARED_CANDIDATE_CAS",
+          "start": 5167,
+          "end": 5175
+        },
+        {
+          "title": "## 2026-11-25 23:30 Asia/Taipei｜P30-TWTC-REUSABLE-20261125-fedcf845｜Owner 核准 P0 三場館優先／TWTC 共用 Adapter 工程 PASS",
+          "start": 5176,
+          "end": 5183
+        },
+        {
+          "title": "## 2026-11-26 12:18+08｜P30-CKSMH-SHARED-20261126-94c5d40e｜PASS_CKSMH_SHARED_OFFLINE_SEMANTIC_CAS",
+          "start": 5184,
+          "end": 5193
+        },
+        {
+          "title": "## 2026-11-26 20:03 Asia/Taipei — P0 共用 Candidate → 既有 Publisher 跨 PR 唯讀品質預檢 PASS（人工工程，NO PUBLICATION）",
+          "start": 5194,
+          "end": 5201
+        },
+        {
+          "title": "### 2026-11-26 21:50+08｜P0-VENUE-BACKLOG｜PASS_ENGINEERING_ONLY（SRC-P16 #266／SRC-P17 #267）",
+          "start": 5202,
+          "end": 5209
+        },
+        {
+          "title": "## 2026-11-27 08:11 Asia/Taipei｜P0-TPAC-ARCHIVE-VENUE-PRICE-CAS｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5210,
+          "end": 5217
+        },
+        {
+          "title": "## 2026-11-27 20:16 Asia/Taipei｜P0-CANDIDATE-PWA-REVIEW-PROJECTION / P0-PRICE-UI-SCOPE｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5218,
+          "end": 5223
+        },
+        {
+          "title": "## 2026-11-28 13:59 Asia/Taipei｜P0-TPAC-COMPLETE-SHOWTIMES｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5224,
+          "end": 5230
+        },
+        {
+          "title": "## 2026-11-28 18:06 Asia/Taipei｜P0-TPAC-EXHIBITION-OPEN-HOURS｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5231,
+          "end": 5237
+        },
+        {
+          "title": "## 2026-11-29 09:10 Asia/Taipei｜P0-TPAC-CONTENT-CATEGORY-INTRO-HERO｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5238,
+          "end": 5243
+        },
+        {
+          "title": "## 2026-11-29 16:51 Asia/Taipei｜P0-VENUE-NATIVE-RECEIPT-BRIDGE｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5244,
+          "end": 5250
+        },
+        {
+          "title": "## 2026-11-29 22:12 Asia/Taipei｜P0-VENUE-CAPTURE-PRODUCER｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5251,
+          "end": 5257
+        },
+        {
+          "title": "## 2026-11-30 08:30 Asia/Taipei｜P0-VENUE-TRANSCRIPT-CLI-E2E｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 5258,
+          "end": 5263
+        },
+        {
+          "title": "## 2026-11-30 20:05 Asia/Taipei｜P0-VENUE-NATIVE-ONCE-EXECUTOR｜PASS_ENGINEERING_MOCK_HTTPS_ONLY",
+          "start": 5264,
+          "end": 5270
+        },
+        {
+          "title": "## 2026-11-30 21:06 Asia/Taipei｜P0-TWTC-TERMUX-ADMISSION / PROTECTED ONCE GRANT｜LOCAL_ADMISSION_PASS / ENGINEERING_PASS / NATIVE_E2E_PENDING",
+          "start": 5271,
+          "end": 5277
+        },
+        {
+          "title": "## 2026-11-30 21:13 Asia/Taipei｜P0-TWTC-NATIVE-ONCE｜USER_ATTESTED_HTTP_RESPONSE / REMOTE_CLAIM_READBACK_PASS / ROBOTS_404_HOLD",
+          "start": 5278,
+          "end": 5286
+        },
+        {
+          "title": "### 2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）",
+          "start": 5287,
+          "end": 5292
+        },
+        {
+          "title": "### 2026-12-01 12:25+08｜SRC-P17 P0 場館終端證據獨立離線驗證（OWNER_DIRECT）",
+          "start": 5293,
+          "end": 5299
+        },
+        {
+          "title": "### 2026-12-01 19:59+08｜SRC-P17 P0 CKSMH 獨立本機准入入口（OWNER_DIRECT，非排程成果）",
+          "start": 5300,
+          "end": 5306
+        },
+        {
+          "title": "### 2026-12-01 22:21+08｜SRC-P17 CKSMH Android local admission USER_ATTESTED_PASS",
+          "start": 5307,
+          "end": 5312
+        },
+        {
+          "title": "### 2026-12-01 22:34+08｜SRC-P17 Owner-authorized CKSMH native one-shot grant sealed (OWNER_DIRECT)",
+          "start": 5313,
+          "end": 5320
+        },
+        {
+          "title": "### 2026-12-01 22:58+08｜SRC-P17 CKSMH native one-shot reconciliation (OWNER_DIRECT)",
+          "start": 5321,
+          "end": 5327
+        },
+        {
+          "title": "### 2026-12-01｜Owner-approved all-platform source strategy / SRC-P17 P0 alternative source foundation (OWNER_DIRECT)",
+          "start": 5328,
+          "end": 5335
+        },
+        {
+          "title": "### 2026-12-02 19:10+08｜SRC-P17 MOC same-UID LIST/DETAIL integration (OWNER_DIRECT)",
+          "start": 5336,
+          "end": 5343
+        },
+        {
+          "title": "### 2026-12-02｜SRC-P17 independently pinned MOC LIST native executor (OWNER_DIRECT)",
+          "start": 5344,
+          "end": 5352
+        },
+        {
+          "title": "### 2026-12-03 Asia/Taipei — SRC-P17 MOC conservative robots preflight (P0, OWNER_DIRECT)",
+          "start": 5353,
+          "end": 5360
+        }
+      ]
+    },
+    {
+      "path": "docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md",
+      "commit": "a9a0839c7cb10aa97a4555ca587473de831174d2",
+      "blob": "ab487c3a476a4b93b71e6dd71fe42900510bb89a",
+      "chars": 1407265,
+      "utf8_bytes": 1510595,
+      "lines": 10145,
+      "sections": [
+        {
+          "title": "# 活動暨售票雷達｜UI／API／資料儲存／CI 功能架構樹",
+          "start": 1,
+          "end": 2
+        },
+        {
+          "title": "### 2026-11-20｜TPAC LIST 單一活動內容指紋與 DETAIL 待辦恢復（C20）",
+          "start": 3,
+          "end": 23
+        },
+        {
+          "title": "### 2026-11-19｜TPAC 雙 Catalog Capture Inventory 重現恢復契約",
+          "start": 24,
+          "end": 32
+        },
+        {
+          "title": "## 2026-10-29 23:55 — Dual-line source topology addendum (P30-L9-AN / VENUE-02A)",
+          "start": 33,
+          "end": 70
+        },
+        {
+          "title": "## 2026-10-29 21:59 — SOURCE-FIRST A/B partial official evidence (no new engineering CI)",
+          "start": 71,
+          "end": 100
+        },
+        {
+          "title": "## 2026-10-29 20:55 — A/B isolated offline topology and venue identity boundary (Draft only)",
+          "start": 101,
+          "end": 129
+        },
+        {
+          "title": "## 2026-10-29 19:55 — Dual-stream A L9-AJ / B VENUE-01C native CI architecture (Draft PR only)",
+          "start": 130,
+          "end": 164
+        },
+        {
+          "title": "## 2026-10-29 18:57 — Dual-line exact-scope engineering architecture and CI boundary",
+          "start": 165,
+          "end": 193
+        },
+        {
+          "title": "## 2026-10-29 18:53 — Owner-approved P0 Taipei/New Taipei venue queue and source identity graph (Draft PR #8 only)",
+          "start": 194,
+          "end": 233
+        },
+        {
+          "title": "## 2026-10-29 17:56 — P30 dual-workstream architecture update (Draft only)",
+          "start": 234,
+          "end": 1312
+        },
+        {
+          "title": "## SRC-P30 即時來源品質導向 UI／API／資料架構",
+          "start": 1313,
+          "end": 1360
+        },
+        {
+          "title": "### 新資料契約與 PWA 介面角色（規格，非已發布）",
+          "start": 1361,
+          "end": 1388
+        },
+        {
+          "title": "### SRC-P29 實作與驗收邊界",
+          "start": 1389,
+          "end": 1407
+        },
+        {
+          "title": "## 現行 UI／API／資料架構（SRC-P25 基準）",
+          "start": 1408,
+          "end": 1441
+        },
+        {
+          "title": "## 歷史封存：SRC-P24 UI／API／資料架構（原文逐位元組保留）",
+          "start": 1442,
+          "end": 1443
+        },
+        {
+          "title": "# 活動暨售票雷達｜UI／API／資料儲存／CI 功能架構樹（SRC-P24 候選）",
+          "start": 1444,
+          "end": 1447
+        },
+        {
+          "title": "## 最新功能架構（來源、狀態、Gate、下一步）",
+          "start": 1448,
+          "end": 1497
+        },
+        {
+          "title": "### 狀態定義與資料安全",
+          "start": 1498,
+          "end": 1513
+        },
+        {
+          "title": "## 歷史功能架構紀錄（按原始時點保留；待驗文字不得蓋過最新章節）",
+          "start": 1514,
+          "end": 1515
+        },
+        {
+          "title": "# EventRadar Taiwan — UI / API / DATA / FEATURE ARCHITECTURE TREE",
+          "start": 1516,
+          "end": 1522
+        },
+        {
+          "title": "## 0. 證據語義（禁止越級宣稱）",
+          "start": 1523,
+          "end": 1528
+        },
+        {
+          "title": "## 1. 操作介面/UI/UX 多層樹（真正測試站 source）",
+          "start": 1529,
+          "end": 1581
+        },
+        {
+          "title": "## 2. 內外部 API／HTTP 介面樹",
+          "start": 1582,
+          "end": 1626
+        },
+        {
+          "title": "## 3. Python 服務/解析/儲存呼叫鏈與既有檔案權威",
+          "start": 1627,
+          "end": 1666
+        },
+        {
+          "title": "### 4 平台 R3A/R3B 日期訊號處理（官方資料 ≠ Golden）",
+          "start": 1667,
+          "end": 1682
+        },
+        {
+          "title": "## 4. 資料保存／傳遞架構（沒有自有 SQL DB 的證據）",
+          "start": 1683,
+          "end": 1728
+        },
+        {
+          "title": "### JSON Record Schema — 真正 Snapshot Exporter 檔案定義",
+          "start": 1729,
+          "end": 1746
+        },
+        {
+          "title": "## 5. UI ↔ 程式 ↔ 資料 ↔ 來源 Gate 矩陣",
+          "start": 1747,
+          "end": 1769
+        },
+        {
+          "title": "## 6. 防遺漏：目前真正缺口及優先序",
+          "start": 1770,
+          "end": 1771
+        },
+        {
+          "title": "### P0：阻擋資料可信度與正式發布",
+          "start": 1772,
+          "end": 1779
+        },
+        {
+          "title": "### P1：可在不阻擋 R3C 的條件下規劃",
+          "start": 1780,
+          "end": 1786
+        },
+        {
+          "title": "### P2：治理與效能",
+          "start": 1787,
+          "end": 1792
+        },
+        {
+          "title": "## 7. 精確變更前 Checklist 與安全邊界",
+          "start": 1793,
+          "end": 1803
+        },
+        {
+          "title": "## 8. 檔案及 URL 來源",
+          "start": 1804,
+          "end": 1817
+        },
+        {
+          "title": "## 9. 2026-10-24 R3C 增量與實作邊界",
+          "start": 1818,
+          "end": 1829
+        },
+        {
+          "title": "## 11. 2026-10-24 R3C Android Offline / Evidence Lineage 實測（最新優先）",
+          "start": 1830,
+          "end": 1853
+        },
+        {
+          "title": "## 2026-10-24 R3C-O1 官方原始來源 Evidence 延伸樹（未部署、未 GitHub 發布）",
+          "start": 1854,
+          "end": 1877
+        },
+        {
+          "title": "## 2026-10-24 R3C-O1 V1.0.1 取證 URL Recovery 修復（候選，未 Android 驗收）",
+          "start": 1878,
+          "end": 1894
+        },
+        {
+          "title": "## G5I-R3C-O1 / O2 supplemental architecture (2026-10-24 evidence append)",
+          "start": 1895,
+          "end": 1911
+        },
+        {
+          "title": "## 2026-10-24 G5I-R3C-O2 Android PASS → O3 Pre-Signoff Gap Matrix",
+          "start": 1912,
+          "end": 1933
+        },
+        {
+          "title": "## 2026-10-24 補充：R3C-O3 Android PASS 與 O4 資料／介面層",
+          "start": 1934,
+          "end": 1965
+        },
+        {
+          "title": "## 2026-10-24 R3C-O4 Android PASS → O5 身分缺口診斷候選（最新優先）",
+          "start": 1966,
+          "end": 1974
+        },
+        {
+          "title": "## 2026-10-24 R3C-O5 Android 實機回報與 R3C-O6 轉人工審查",
+          "start": 1975,
+          "end": 1985
+        },
+        {
+          "title": "## 2026-10-24 R3C-O6 V1.0.1 Preflight Hotfix — publication HOLD",
+          "start": 1986,
+          "end": 1996
+        },
+        {
+          "title": "## 2026-10-24 R3C-O6 Android PASS 與手機人工查核增量（最新；LOCAL CANDIDATE / NOT PUBLISHED）",
+          "start": 1997,
+          "end": 2006
+        },
+        {
+          "title": "### UI / API / Data Tree 補充（規格提案；現況非已部署）",
+          "start": 2007,
+          "end": 2033
+        },
+        {
+          "title": "## 2026-10-24 SRC-P1 SOURCE / API / DATA 增量（候選）",
+          "start": 2034,
+          "end": 2044
+        },
+        {
+          "title": "## 2026-10-24 來源擷取 A/B 增量架構（候選，尚未發布 GitHub）",
+          "start": 2045,
+          "end": 2064
+        },
+        {
+          "title": "## 2026-10-24 SRC-P2 Android 實機 PASS 與 SRC-P3 續作（候選文件，未上傳 GitHub）",
+          "start": 2065,
+          "end": 2074
+        },
+        {
+          "title": "## 2026-10-24 SRC-P4 資訊取得品質候選增量（未上 GitHub）",
+          "start": 2075,
+          "end": 2102
+        },
+        {
+          "title": "## 2026-10-24 SRC-P4 Android PASS → SRC-P5 BeClass mobile one-GET diagnosis (unpublished candidate)",
+          "start": 2103,
+          "end": 2110
+        },
+        {
+          "title": "## 2026-10-24 SRC-P5/P6 platform acquisition delta (local candidate; NOT GITHUB PUBLISHED)",
+          "start": 2111,
+          "end": 2137
+        },
+        {
+          "title": "## 2026-10-24 SRC-P6 Android PASS → SRC-P7 BeClass RID functional remediation (local, NOT GitHub published)",
+          "start": 2138,
+          "end": 2145
+        },
+        {
+          "title": "### 2026-10-24 SRC-P7 verified / SRC-P8 detail roles (candidate)",
+          "start": 2146,
+          "end": 2151
+        },
+        {
+          "title": "### 2026-10-24 SRC-P8 V1.0.1 定點修復候選（Android 待驗）",
+          "start": 2152,
+          "end": 2157
+        },
+        {
+          "title": "## SRC-P8 V1.0.2 — Two-target plan serialization repair (2026-10-24; local candidate only)",
+          "start": 2158,
+          "end": 2165
+        },
+        {
+          "title": "### 2026-10-24 SRC-P8 V102 official two-detail evidence -> SRC-P9 field-role candidate",
+          "start": 2166,
+          "end": 2170
+        },
+        {
+          "title": "## 2026-10-24 SRC-P9 Android evidence and SRC-P10 integration mapping (local governance candidate, NOT remote)",
+          "start": 2171,
+          "end": 2194
+        },
+        {
+          "title": "## 2026-10-24 SRC-P10/P11 已驗證功能與待驗 UAT（本地增量；非遠端發布）",
+          "start": 2195,
+          "end": 2219
+        },
+        {
+          "title": "## 2026-10-24 SRC-P11 實機 UAT 佐證與多選項來源展示架構（候選，非 GitHub 已發布）",
+          "start": 2220,
+          "end": 2246
+        },
+        {
+          "title": "## 2026-10-24 SRC-P12 實作候選架構（尚未部署）",
+          "start": 2247,
+          "end": 2275
+        },
+        {
+          "title": "## 2026-10-24 — SRC-P12 Android PASS / SRC-P13 candidate (local, not GitHub published)",
+          "start": 2276,
+          "end": 2282
+        },
+        {
+          "title": "## 2026-10-24 SRC-P14 UI isolated UAT addendum (本地候選／遠端治理未發布)",
+          "start": 2283,
+          "end": 2307
+        },
+        {
+          "title": "## 2026-10-24 SRC-P14 實機列表驗收與 SRC-P15 卡片摘要候選（本地治理增量，未發布）",
+          "start": 2308,
+          "end": 2315
+        },
+        {
+          "title": "## SRC-P15 UI 九案人工 UAT PASS 與 SRC-P16 候選來源樹（2026-10-24，本地候選）",
+          "start": 2316,
+          "end": 2337
+        },
+        {
+          "title": "## 2026-10-24 — SRC-P17 來源／UI／Cloud 風險分流（治理候選）",
+          "start": 2338,
+          "end": 2367
+        },
+        {
+          "title": "## SRC-P18 main-based source-only candidate (local governance update, 2026-10-24)",
+          "start": 2368,
+          "end": 2372
+        },
+        {
+          "title": "### SRC-P18 V1.0.1 — fresh evidence parent bootstrap correction (2026-10-24)",
+          "start": 2373,
+          "end": 2380
+        },
+        {
+          "title": "## 2026-10-24 SRC-P18 V101 / P19 實作與發布分界",
+          "start": 2381,
+          "end": 2388
+        },
+        {
+          "title": "## 2026-10-24 SRC-P20 授權與 GitHub 403 最新增量（本地候選）",
+          "start": 2389,
+          "end": 2401
+        },
+        {
+          "title": "## SRC-P20/P21 正式進度增補（2026-10-24）",
+          "start": 2402,
+          "end": 2415
+        },
+        {
+          "title": "## 2026-10-24 SRC-P21 Android PASS / SRC-P22 isolated-branch CI correction (LOCAL CANDIDATE ONLY)",
+          "start": 2416,
+          "end": 2423
+        },
+        {
+          "title": "## SRC-P23 隔離 CI 發布架構（2026-10-24 候選，遠端未證實）",
+          "start": 2424,
+          "end": 2445
+        },
+        {
+          "title": "## 2026-10-29 23:00 — P30-L9-AM / VENUE-01F source-first topology architecture",
+          "start": 2446,
+          "end": 2479
+        },
+        {
+          "title": "## 2026-10-30 01:12 — A/B source diagnosis architecture (PR #86 / #85)",
+          "start": 2480,
+          "end": 2520
+        },
+        {
+          "title": "## 2026-10-30 01:20 — L9-AO / VENUE-02C verified engineering and source identity graph",
+          "start": 2521,
+          "end": 2558
+        },
+        {
+          "title": "## 2026-10-30 02:00 — isolated A/B source-first Gate architecture (PR #89 / #90)",
+          "start": 2559,
+          "end": 2594
+        },
+        {
+          "title": "### 2026-10-30 02:02 — exact-head evidence closure (no release promotion)",
+          "start": 2595,
+          "end": 2612
+        },
+        {
+          "title": "### 2026-10-30 02:03 — VENUE-02D final-head safety correction",
+          "start": 2613,
+          "end": 2618
+        },
+        {
+          "title": "## 2026-10-30 02:55 — A FamiTicket #07 / B TPAC P0 Taipei source-first branch architecture",
+          "start": 2619,
+          "end": 2647
+        },
+        {
+          "title": "### 2026-10-30 03:01 — final exact-head CI / artifact provenance for source-first rotation",
+          "start": 2648,
+          "end": 2665
+        },
+        {
+          "title": "### 2026-10-30 03:03 — VENUE-02E final-head TPAC date-role conflict correction",
+          "start": 2666,
+          "end": 2685
+        },
+        {
+          "title": "### 2026-10-30 03:53 Asia/Taipei — Source-quality evidence rotation, A FamiTicket #07 / B Taipei Dome P0",
+          "start": 2686,
+          "end": 2693
+        },
+        {
+          "title": "## 2026-10-30 05:00 — Dual-line role boundary architecture, A L9-AR / B VENUE-02F",
+          "start": 2694,
+          "end": 2735
+        },
+        {
+          "title": "### 2026-10-30 05:55 Asia/Taipei — L9-AS and VENUE-02G exact-head source-first closure",
+          "start": 2736,
+          "end": 2778
+        },
+        {
+          "title": "### 2026-10-30 06:55 Asia/Taipei — L9-AT / VENUE-02H identity and locality architecture",
+          "start": 2779,
+          "end": 2814
+        },
+        {
+          "title": "### 2026-10-30 07:55 Asia/Taipei — A L9-AU / B VENUE-02I source-first exact-head engineering and independent artifact audit",
+          "start": 2815,
+          "end": 2825
+        },
+        {
+          "title": "### 2026-10-30 08:54 Asia/Taipei — L9-AV / VENUE-02J dual-source architecture and release isolation",
+          "start": 2826,
+          "end": 2860
+        },
+        {
+          "title": "### 2026-10-30 10:04 Asia/Taipei — A L9-AW / B VENUE-02K source-bound architecture addendum",
+          "start": 2861,
+          "end": 2888
+        },
+        {
+          "title": "### 2026-10-30 10:58 Asia/Taipei — A L9-AX / B VENUE-02L source topology and announcement identity architecture",
+          "start": 2889,
+          "end": 2924
+        },
+        {
+          "title": "### 2026-10-30 12:01 Asia/Taipei — A L9-AY / B VENUE-02M source-bound architecture (NO PUBLISH)",
+          "start": 2925,
+          "end": 2953
+        },
+        {
+          "title": "### 2026-10-30 12:53 Asia/Taipei — A/B isolated source-evidence architecture, no release",
+          "start": 2954,
+          "end": 2984
+        },
+        {
+          "title": "### 2026-10-30 13:54 Asia/Taipei — A/B isolated source-evidence architecture, no release",
+          "start": 2985,
+          "end": 3016
+        },
+        {
+          "title": "### 2026-10-30 14:53 Asia/Taipei — A/B official source failure taxonomy and venue detail edge",
+          "start": 3017,
+          "end": 3047
+        },
+        {
+          "title": "### 2026-10-30 15:55 Asia/Taipei — A P30-L9-BC / B P30-VENUE-02Q independent source-quality Gate (NO PUBLISH)",
+          "start": 3048,
+          "end": 3057
+        },
+        {
+          "title": "### 2026-10-30 16:53 Asia/Taipei — A L9-BD / B VENUE-02R isolated source-first engineering (CI PENDING)",
+          "start": 3058,
+          "end": 3065
+        },
+        {
+          "title": "### 2026-10-30 17:55 Asia/Taipei — A/B source-first diagnostic architecture (Draft-only)",
+          "start": 3066,
+          "end": 3101
+        },
+        {
+          "title": "### 2026-10-30 18:59 Asia/Taipei — A P30-L9-BF / B P30-VENUE-02T source-first Gate, independent exact-head CI (NO PUBLISH)",
+          "start": 3102,
+          "end": 3110
+        },
+        {
+          "title": "### 2026-10-30 20:02 Asia/Taipei — A L9-BG / B VENUE-02U exact-head architecture and source-role evidence",
+          "start": 3111,
+          "end": 3143
+        },
+        {
+          "title": "### 2026-10-30 21:02 Asia/Taipei — A L9-BH / B VENUE-02V exact-head source-quality architecture",
+          "start": 3144,
+          "end": 3179
+        },
+        {
+          "title": "### 2026-10-30 21:53 Asia/Taipei — A P30-L9-BI / B VENUE-02W source-role architecture (NO PUBLISH)",
+          "start": 3180,
+          "end": 3205
+        },
+        {
+          "title": "### 2026-10-30 22:57 Asia/Taipei — A L9-BJ / B VENUE-02X read-only source-quality architecture",
+          "start": 3206,
+          "end": 3249
+        },
+        {
+          "title": "### 2026-10-30 23:00 Asia/Taipei — VENUE-02X final exact-head correction / source GET discipline",
+          "start": 3250,
+          "end": 3272
+        },
+        {
+          "title": "### 2026-10-30 23:59 Asia/Taipei — A L9-BK / B VENUE-02Y source-first exact-head evidence (NO PUBLISH)",
+          "start": 3273,
+          "end": 3306
+        },
+        {
+          "title": "### 2026-10-31 00:59 Asia/Taipei — A P30-L9-BL / B P30-VENUE-02Z — dual workstream architecture/evidence boundary (NO PUBLISH)",
+          "start": 3307,
+          "end": 3337
+        },
+        {
+          "title": "### 2026-10-31 01:55 Asia/Taipei — A L9-BM / B VENUE-02AA source-observed root-cause delta (NO PUBLISH)",
+          "start": 3338,
+          "end": 3344
+        },
+        {
+          "title": "### 2026-10-31 — A L9-BN / B VENUE-02AB source-bound architecture (NO PUBLISH)",
+          "start": 3345,
+          "end": 3386
+        },
+        {
+          "title": "### 2026-10-31 — L9-BN / VENUE-02AB final exact-head artifact integrity (supersedes pending)",
+          "start": 3387,
+          "end": 3407
+        },
+        {
+          "title": "### 2026-10-31 03:55 Asia/Taipei — Dual-line source-bound identity architecture (NO PUBLISH)",
+          "start": 3408,
+          "end": 3443
+        },
+        {
+          "title": "### 2026-10-31 04:55 Asia/Taipei — source-first A L9-BP / B VENUE-02AD architecture (NO PUBLISH)",
+          "start": 3444,
+          "end": 3451
+        },
+        {
+          "title": "### 2026-10-31 06:00 Asia/Taipei — A P30-L9-BQ / B VENUE-02AE exact-head source-root-cause Gate (NO PUBLISH)",
+          "start": 3452,
+          "end": 3461
+        },
+        {
+          "title": "### 2026-10-31 06:50 Asia/Taipei — L9-BR / VENUE-02AF source-derived identity architecture",
+          "start": 3462,
+          "end": 3492
+        },
+        {
+          "title": "### 2026-10-31 06:50 — L9-BR / VENUE-02AF final exact-head CI and independent Artifact verification",
+          "start": 3493,
+          "end": 3499
+        },
+        {
+          "title": "### 2026-10-31 08:03 Asia/Taipei — A L9-BS / B VENUE-02AG source-linked candidate evidence / fail-closed field architecture",
+          "start": 3500,
+          "end": 3532
+        },
+        {
+          "title": "### 2026-10-31 09:58 Asia/Taipei — P30-L9-BT / VENUE-02AH field provenance and refusal tree",
+          "start": 3533,
+          "end": 3571
+        },
+        {
+          "title": "### 2026-10-31 10:02 — dual-line immutable artifact verification readback",
+          "start": 3572,
+          "end": 3590
+        },
+        {
+          "title": "### 2026-10-31 10:59 Asia/Taipei — source-bound fail-closed rotation architecture (L9-BU / VENUE-02AI)",
+          "start": 3591,
+          "end": 3629
+        },
+        {
+          "title": "### 2026-10-31 11:55 — L9-BV / VENUE-02AJ provenance architecture (NO PUBLISH)",
+          "start": 3630,
+          "end": 3663
+        },
+        {
+          "title": "### 2026-10-31 11:56 — independent immutable evidence artifacts readback",
+          "start": 3664,
+          "end": 3680
+        },
+        {
+          "title": "### 2026-10-31 12:55 Asia/Taipei — A L9-BW / B VENUE-02AK source provenance, acceptance HOLD",
+          "start": 3681,
+          "end": 3718
+        },
+        {
+          "title": "### 2026-10-31 12:57 — immutable exact-head CI evidence verification (supersedes pending)",
+          "start": 3719,
+          "end": 3737
+        },
+        {
+          "title": "### 2026-10-31 13:55 Asia/Taipei — source-first dual-line L9-BX / VENUE-02AL (NO PUBLISH)",
+          "start": 3738,
+          "end": 3748
+        },
+        {
+          "title": "### 2026-10-31 13:57 — exact-head CI and independent artifact readback (supersedes PENDING)",
+          "start": 3749,
+          "end": 3754
+        },
+        {
+          "title": "### 2026-10-31 14:53 Asia/Taipei — dual-line source-first venue-to-ticket identity Gate (NO PUBLISH)",
+          "start": 3755,
+          "end": 3766
+        },
+        {
+          "title": "### 2026-10-31 14:54 — independently verified CI/artifact addendum (NO PUBLISH)",
+          "start": 3767,
+          "end": 3773
+        },
+        {
+          "title": "### 2026-10-31 15:56 — P30-L9-BZ / P30-VENUE-02AN source-role boundaries and rotation (Draft ONLY)",
+          "start": 3774,
+          "end": 3808
+        },
+        {
+          "title": "### 2026-10-31 15:58 — exact-head engineering verification for A/B source-bound HOLD",
+          "start": 3809,
+          "end": 3826
+        },
+        {
+          "title": "### 2026-10-31 17:00 Asia/Taipei — A L9-CA / B VENUE-02AO source-role quality Gate (DRAFT, NO PUBLISH)",
+          "start": 3827,
+          "end": 3837
+        },
+        {
+          "title": "### 2026-10-31 17:02 — exact-head CI / immutable Artifact independent readback (supersedes PENDING)",
+          "start": 3838,
+          "end": 3843
+        },
+        {
+          "title": "### 2026-10-31 17:52 — P30-L9-CB / P30-VENUE-02AP source-first architecture evidence (NO PUBLISH)",
+          "start": 3844,
+          "end": 3883
+        },
+        {
+          "title": "### 2026-10-31 17:53 — exact-head CI and independent artifact verification (A L9-CB; B safety HOLD)",
+          "start": 3884,
+          "end": 3890
+        },
+        {
+          "title": "### 2026-10-31 19:02 Asia/Taipei — A L9-CC / B VENUE-02AP architecture evidence, exact-head engineering (NO PUBLISH)",
+          "start": 3891,
+          "end": 3942
+        },
+        {
+          "title": "### 2026-10-31 19:05 — exact-head fail-closed correction, supersedes 19:02 initial SHA/CI",
+          "start": 3943,
+          "end": 3962
+        },
+        {
+          "title": "### 2026-10-31 19:51 Asia/Taipei — A/B first-party access-boundary root-cause audit (SOURCE REVIEW; NO PUBLISH)",
+          "start": 3963,
+          "end": 3970
+        },
+        {
+          "title": "### 2026-10-31 21:xx Asia/Taipei — A L9-CD / B VENUE-02AQ independent source rotation, exact-head CI and artifact CRC (NO PUBLISH)",
+          "start": 3971,
+          "end": 3980
+        },
+        {
+          "title": "### 2026-10-31 22:00 Asia/Taipei — A L9-CE / B VENUE-02AR new first-party evidence, exact-head CI and independent artifact readback (NO PUBLISH)",
+          "start": 3981,
+          "end": 3991
+        },
+        {
+          "title": "### 2026-10-31 22:54 Asia/Taipei — A L9-CF / B VENUE-02AS festival first-party direct-link identity evidence (NO PUBLISH)",
+          "start": 3992,
+          "end": 4001
+        },
+        {
+          "title": "### 2026-10-31 23:55 Asia/Taipei — A L9-CG / B VENUE-02AT source-local identity and role architecture (NO PUBLISH)",
+          "start": 4002,
+          "end": 4047
+        },
+        {
+          "title": "#### 2026-10-31 23:56 — Exact-head CI / independent ZIP manifest closure",
+          "start": 4048,
+          "end": 4054
+        },
+        {
+          "title": "### 2026-11-01 00:55 Asia/Taipei — Dual-line P30-L9-CH / VENUE-02AU source-role evidence, exact-head CI and independent artifact closure (NO PUBLISH)",
+          "start": 4055,
+          "end": 4065
+        },
+        {
+          "title": "### 2026-11-01 01:55 Asia/Taipei — A P30-L9-CI / B P30-VENUE-02AV official cross-source ID and calendar-conflict evidence (NO PUBLISH)",
+          "start": 4066,
+          "end": 4077
+        },
+        {
+          "title": "#### 2026-11-01 02:05 Asia/Taipei — exact-head CI / independent artifact closure, A #178 and B #179",
+          "start": 4078,
+          "end": 4084
+        },
+        {
+          "title": "#### 2026-11-01 02:07 Asia/Taipei — A #178 source-title exactness correction and final exact-head revalidation (supersedes earlier #178 HEAD)",
+          "start": 4085,
+          "end": 4092
+        },
+        {
+          "title": "### 2026-11-01 02:55 Asia/Taipei — A P30-L9-CJ / B P30-VENUE-02AW source-role quality increments (NO PUBLISH)",
+          "start": 4093,
+          "end": 4104
+        },
+        {
+          "title": "#### 2026-11-01 02:57 Asia/Taipei — exact-head CI and independent ZIP artifact closure for #180 / #181",
+          "start": 4105,
+          "end": 4112
+        },
+        {
+          "title": "### 2026-11-01 03:55 Asia/Taipei — P30-L9-CK / P30-VENUE-02AX dual-line source-role architecture (NO PUBLISH)",
+          "start": 4113,
+          "end": 4119
+        },
+        {
+          "title": "#### 2026-11-01 03:57 Asia/Taipei — exact-head CI / independent artifact closure for #182 and #183",
+          "start": 4120,
+          "end": 4125
+        },
+        {
+          "title": "### 2026-11-01 04:55 Asia/Taipei — dual-line source-role quality A P30-L9-CL / B P30-VENUE-02AY (NO PUBLISH)",
+          "start": 4126,
+          "end": 4135
+        },
+        {
+          "title": "#### 2026-11-01 04:58 Asia/Taipei — B #185 source-document chronology correction, independent final exact-head CI (supersedes earlier B HEAD)",
+          "start": 4136,
+          "end": 4143
+        },
+        {
+          "title": "### 2026-11-01 05:55 Asia/Taipei — dual-line P30-L9-CM / P30-VENUE-02AZ source-bound quality and exact-head closure (NO PUBLISH)",
+          "start": 4144,
+          "end": 4154
+        },
+        {
+          "title": "### 2026-11-01 — source-bound A P30-L9-CN / B P30-VENUE-02BA architecture addendum (NO PUBLISH)",
+          "start": 4155,
+          "end": 4163
+        },
+        {
+          "title": "### 2026-11-01 — A P30-L9-CO / B P30-VENUE-02BB source-bound architecture addendum (NO PUBLISH)",
+          "start": 4164,
+          "end": 4172
+        },
+        {
+          "title": "#### 2026-11-01 — A P30-L9-CO partner-channel provenance correction (final-head supersession)",
+          "start": 4173,
+          "end": 4177
+        },
+        {
+          "title": "### 2026-11-01 08:35 Asia/Taipei — P30-PWA-STATUS PR #192 Owner-authorized status-only main Merge / Pages deployment",
+          "start": 4178,
+          "end": 4200
+        },
+        {
+          "title": "### 2026-11-01 — A P30-L9-CP / B P30-VENUE-02BC source identity and field-role architecture (NO PUBLISH)",
+          "start": 4201,
+          "end": 4207
+        },
+        {
+          "title": "### 2026-11-01 — P30-L9-CQ / P30-VENUE-02BD source-bound evidence architecture (NO PUBLISH)",
+          "start": 4208,
+          "end": 4235
+        },
+        {
+          "title": "### 2026-11-01 11:00 Asia/Taipei — P30-L9-CR / P30-VENUE-02BE source-bound dual-line architecture (NO PUBLISH)",
+          "start": 4236,
+          "end": 4272
+        },
+        {
+          "title": "### 2026-11-01 12:00 Asia/Taipei — A P30-L9-CS / B P30-VENUE-02BF source-role architecture (NO PUBLISH)",
+          "start": 4273,
+          "end": 4300
+        },
+        {
+          "title": "### 2026-11-01 12:50 Asia/Taipei — P30-L9-CT / P30-VENUE-02BG source-bound architecture (NO PUBLISH)",
+          "start": 4301,
+          "end": 4328
+        },
+        {
+          "title": "### 2026-11-01 13:55 Asia/Taipei — A #03 tixCraft source role / B Zepp↔KKTIX multi-day bundle identity (NO PUBLISH)",
+          "start": 4329,
+          "end": 4368
+        },
+        {
+          "title": "### 2026-11-01 15:01 Asia/Taipei — P30-L9-CU / P30-VENUE-02BI exact-head architecture (NO PUBLISH)",
+          "start": 4369,
+          "end": 4407
+        },
+        {
+          "title": "### 2026-11-01 15:04 Asia/Taipei — A distinct #03 tixCraft admission↔VIP upgrade source observation (supplement to CU)",
+          "start": 4408,
+          "end": 4426
+        },
+        {
+          "title": "## 2026-11-01 16:00 Asia/Taipei — A P30-L9-CV / B P30-VENUE-02BJ dual-line source-first Gate (NO PUBLISH)",
+          "start": 4427,
+          "end": 4436
+        },
+        {
+          "title": "### 2026-11-01 17:00 Asia/Taipei — A P30-L9-CW / B P30-VENUE-02BK independent source-bound dual-line Gate (NO PUBLISH)",
+          "start": 4437,
+          "end": 4450
+        },
+        {
+          "title": "## Architecture and field-role provenance: 2026-11-01 same-round supplemental source audit: UDN #06 and Fuzhong15 — REVIEW ONLY",
+          "start": 4451,
+          "end": 4458
+        },
+        {
+          "title": "### 2026-11-01 18:00 Asia/Taipei — P30-L7/L8 isolated candidate pipeline + existing PWA local review PR #210",
+          "start": 4459,
+          "end": 4468
+        },
+        {
+          "title": "### 2026-11-01 18:53 Asia/Taipei — L7 18-row audit-only intake and A/B source evidence boundaries",
+          "start": 4469,
+          "end": 4514
+        },
+        {
+          "title": "#### 2026-11-01 18:54 Asia/Taipei — independent exact-head CI readback for Stage A",
+          "start": 4515,
+          "end": 4520
+        },
+        {
+          "title": "### 2026-11-01 19:53 Asia/Taipei — Stage A L7 source-bound detail URL guard, dual-line source HOLD preserved",
+          "start": 4521,
+          "end": 4530
+        },
+        {
+          "title": "#### 2026-11-01 19:54 Asia/Taipei — #210 new exact-head CI independent readback",
+          "start": 4531,
+          "end": 4535
+        },
+        {
+          "title": "### 2026-11-01 21:00 Asia/Taipei — Stage A candidate metadata hardening; A/B evidence quarantine and source rotation trigger",
+          "start": 4536,
+          "end": 4546
+        },
+        {
+          "title": "### 2026-11-01 21:55 Asia/Taipei — isolated L7 field receipt contract / dual-line live source boundary",
+          "start": 4547,
+          "end": 4590
+        },
+        {
+          "title": "#### 2026-11-01 21:57 Asia/Taipei — field receipt role type guard and CI lineage",
+          "start": 4591,
+          "end": 4595
+        },
+        {
+          "title": "#### 2026-11-01 21:58 Asia/Taipei — final L7 exact-head CI PASS",
+          "start": 4596,
+          "end": 4599
+        },
+        {
+          "title": "### 2026-11-01 22:26 Asia/Taipei — Owner-approved PR #210 UI-only candidate import Merge and Pages deployment",
+          "start": 4600,
+          "end": 4624
+        },
+        {
+          "title": "### 2026-11-01 22:54 Asia/Taipei — L8 candidate local-import field receipt architecture / A+B cross-line guard",
+          "start": 4625,
+          "end": 4669
+        },
+        {
+          "title": "### 2026-11-01 23:52 Asia/Taipei — A/B live source evidence and L8 provenance guard — field trust-boundary delta",
+          "start": 4670,
+          "end": 4697
+        },
+        {
+          "title": "### 2026-11-02 00:51 Asia/Taipei — L8 source-owner isolation guard (A/B provenance regression)",
+          "start": 4698,
+          "end": 4729
+        },
+        {
+          "title": "### 2026-11-02 01:51 Asia/Taipei — L7 Python/UI source-owner parity architecture (A+B)",
+          "start": 4730,
+          "end": 4774
+        },
+        {
+          "title": "### 2026-11-02 03:00 Asia/Taipei — A L9-CY / B VENUE-02BM — source/field role topology and evidence isolation",
+          "start": 4775,
+          "end": 4822
+        },
+        {
+          "title": "### 2026-11-02 03:56 Asia/Taipei — A L9-CZ / B VENUE-02BN source-role architecture",
+          "start": 4823,
+          "end": 4865
+        },
+        {
+          "title": "### 2026-11-02 04:53 Asia/Taipei — Dual-lane source-role safety increment (NO PUBLISH)",
+          "start": 4866,
+          "end": 4874
+        },
+        {
+          "title": "### 2026-11-02 05:53 Asia/Taipei — A/B URL parser fail-closed topology + source index limits",
+          "start": 4875,
+          "end": 4915
+        },
+        {
+          "title": "### 2026-11-02 07:00 Asia/Taipei — A/B source-bound evidence architecture delta (NO PUBLISH)",
+          "start": 4916,
+          "end": 4962
+        },
+        {
+          "title": "### 2026-11-02 07:53 Asia/Taipei — source-role topology A L9-DB / B VENUE-02BP",
+          "start": 4963,
+          "end": 4996
+        },
+        {
+          "title": "### 2026-11-02 08:58 Asia/Taipei — dual-line source-role architecture / numeric-zero trust boundary",
+          "start": 4997,
+          "end": 5048
+        },
+        {
+          "title": "### 2026-11-02 09:55 Asia/Taipei — A/B typed-claim refusal and independent organizer timestamp (NO PUBLISH)",
+          "start": 5049,
+          "end": 5058
+        },
+        {
+          "title": "### 2026-11-02 10:59 Asia/Taipei — A/B source-first architecture edges (NO PUBLISH)",
+          "start": 5059,
+          "end": 5104
+        },
+        {
+          "title": "### 2026-11-02 — P30-L7-REAL18-QC: recovered real 18-row dataset / candidate provenance architecture",
+          "start": 5105,
+          "end": 5144
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-VISUAL-EVIDENCE-PREVIEW: Owner Android screenshot readback and isolated UI comparison (LOCAL ONLY)",
+          "start": 5145,
+          "end": 5155
+        },
+        {
+          "title": "### 2026-11-02 11:54 Asia/Taipei — P30-L9-DD / VENUE-02BR source-first date-role conflict Gate (NO PUBLISH)",
+          "start": 5156,
+          "end": 5164
+        },
+        {
+          "title": "#### 2026-11-02 11:56 Asia/Taipei — independent exact-head CI readback for L9-DD / VENUE-02BR",
+          "start": 5165,
+          "end": 5172
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-SUMMARY-MODAL-IMAGE: Owner Android UI contract and stacked Engineering Draft (NO PUBLISH)",
+          "start": 5173,
+          "end": 5185
+        },
+        {
+          "title": "### 2026-11-02 12:23+08 — Owner Android L8 UAT PASS → P30-L8-FORMAL-CARD-INTEGRATION (NO PUBLISH)",
+          "start": 5186,
+          "end": 5197
+        },
+        {
+          "title": "### 2026-11-02 12:59 Asia/Taipei — A/B source-role corroboration and exact-head CI (NO PUBLISH)",
+          "start": 5198,
+          "end": 5209
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-FORMAL-SUMMARY Owner Android UAT / formal card safe-shell",
+          "start": 5210,
+          "end": 5217
+        },
+        {
+          "title": "### 2026-11-02 13:55 Asia/Taipei — A/B independent new source-identity rotation L9-DE / VENUE-02BS (REVIEW, NO PUBLISH)",
+          "start": 5218,
+          "end": 5229
+        },
+        {
+          "title": "### 2026-11-02 15:00 Asia/Taipei — A/B exact KHAM session-selection field-provenance architecture delta (NO PUBLISH)",
+          "start": 5230,
+          "end": 5256
+        },
+        {
+          "title": "### 2026-11-02 16:05 Asia/Taipei — A L9-DF / B VENUE-02BT source-role provenance and acceptance boundary (NO PUBLISH)",
+          "start": 5257,
+          "end": 5266
+        },
+        {
+          "title": "### 2026-11-02 17:17 Asia/Taipei — P30-L9-DG / P30-VENUE-02BU source identity and field provenance (REVIEW ONLY)",
+          "start": 5267,
+          "end": 5297
+        },
+        {
+          "title": "## 2026-11-02 17:54 — A/B source-date and checkout-access authority boundary (Draft only)",
+          "start": 5298,
+          "end": 5324
+        },
+        {
+          "title": "### 2026-11-02 18:50 Asia/Taipei — source-reader session boundary and A/B isolated engineering topology",
+          "start": 5325,
+          "end": 5351
+        },
+        {
+          "title": "### 2026-11-02 19:55 Asia/Taipei — Owner anti-stagnation audit, A/B field-acceptance blocker, and L8 PR overlap reconciliation (NO PUBLISH)",
+          "start": 5352,
+          "end": 5362
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-OWNER-AUTHORIZED-UI-MERGE: integrated source-safe L7/L8 to main (NO EVENT PUBLISH)",
+          "start": 5363,
+          "end": 5373
+        },
+        {
+          "title": "### 2026-11-02 — P30-L8-PRODUCTION-ANDROID-UAT-5OF5: formal Pages UI USER_ATTESTED_PASS and next source-acceptance Gate",
+          "start": 5374,
+          "end": 5386
+        },
+        {
+          "title": "### P30-L7-FIELD-GOLDEN-READINESS — A/B field-provenance acceptance architecture (2026-11-02 20:55+08)",
+          "start": 5387,
+          "end": 5408
+        },
+        {
+          "title": "#### P30-L7 readiness exact-value fail-closed validator hardening (2026-11-02)",
+          "start": 5409,
+          "end": 5415
+        },
+        {
+          "title": "### P30-L7-IMAGE-URL-RECEIPT-ROUND-20261102T2201 — source-owned image URL contract, no Golden promotion",
+          "start": 5416,
+          "end": 5446
+        },
+        {
+          "title": "### P30-L7-REVIEW-PIPELINE-BRIDGE-20261102T2335 — source-to-REVIEW QC integration architecture (2026-11-02 23:35 Asia/Taipei)",
+          "start": 5447,
+          "end": 5483
+        },
+        {
+          "title": "#### P30-L7-REVIEW-PIPELINE-BRIDGE-FINAL-EXACT-HEAD (2026-11-02 23:40 Asia/Taipei)",
+          "start": 5484,
+          "end": 5502
+        },
+        {
+          "title": "#### P30-L7-KHAM-TMC-SOURCE-EDGE-AND-PARITY-GUARD — incremental A/B evidence architecture (2026-11-03 00:00 Asia/Taipei)",
+          "start": 5503,
+          "end": 5521
+        },
+        {
+          "title": "### P30-L7-KHAM-TMC-ROLE-CONTRACT-20261103T0052 — bounded source-to-field architecture (2026-11-03 00:52 Asia/Taipei)",
+          "start": 5522,
+          "end": 5554
+        },
+        {
+          "title": "### P30-L7-KHAM-TMC-IMAGE-ROLE-GATE-20261103T0155 — official indexed image link / seating-map exclusion (2026-11-03 01:55 Asia/Taipei)",
+          "start": 5555,
+          "end": 5564
+        },
+        {
+          "title": "#### P30-L7-KHAM-TMC-IMAGE-ROLE-CI-FINAL-READBACK (2026-11-03 01:57 Asia/Taipei)",
+          "start": 5565,
+          "end": 5570
+        },
+        {
+          "title": "### P30-L7-PRICE-IMAGE-ROTATION-20261103T0300 — source-bound A/B role tree and no-publication boundary (2026-11-03 03:00 Asia/Taipei)",
+          "start": 5571,
+          "end": 5615
+        },
+        {
+          "title": "### P30-L7-TICKET-BRIDGE-20261103T0354 — A/B independent ticket role and identity architecture (2026-11-03 03:54 Asia/Taipei)",
+          "start": 5616,
+          "end": 5654
+        },
+        {
+          "title": "### P30-L7-TIMELINE-PACKAGE-BOUNDARY-20261103T0458 — source-role tree (2026-11-03 04:58 Asia/Taipei)",
+          "start": 5655,
+          "end": 5690
+        },
+        {
+          "title": "### P30-L7-A-B-SOURCE-ROTATION-20261103T0555 — source-bound field tree (2026-11-03 05:55 Asia/Taipei)",
+          "start": 5691,
+          "end": 5729
+        },
+        {
+          "title": "### P30-L7-A-B-OPTION-ROUTE-403-20261103T0700 — strict source/role architecture",
+          "start": 5730,
+          "end": 5766
+        },
+        {
+          "title": "### P30-L7-DOME-CALENDAR-TICKET-20261103T0755 — A/B independent official source/field architecture (2026-11-03 07:55 Asia/Taipei)",
+          "start": 5767,
+          "end": 5802
+        },
+        {
+          "title": "### P30-20261103-HOURLY-WRITER-ANTI-STAGNATION-AUDIT — 2026-11-03 08:13–08:17 Asia/Taipei (monitoring evidence and schedule adjustment, NO PUBLISH)",
+          "start": 5803,
+          "end": 5814
+        },
+        {
+          "title": "### P30-L7-NON-SESSION-SOURCE-READINESS-20261103T0855 — field-source architecture",
+          "start": 5815,
+          "end": 5826
+        },
+        {
+          "title": "### P30-L7-NATIVE-ACQUISITION-UNBLOCK-20261103T0955 — A/B source-to-field architecture",
+          "start": 5827,
+          "end": 5872
+        },
+        {
+          "title": "### P30-L7-NATIVE-SEMANTIC-20261103T1055 — native LIST/DETAIL source-role readback (NO PUBLISH)",
+          "start": 5873,
+          "end": 5906
+        },
+        {
+          "title": "### P30-L7-NATIVE-DOM-IDENTITY-20261103T1155 — source-local A/B architecture (NO PUBLISH)",
+          "start": 5907,
+          "end": 5926
+        },
+        {
+          "title": "### P30-L7-SAME-SESSION-FIELD-MATRIX-20261103T1255 — canonical source/field architecture (isolated)",
+          "start": 5927,
+          "end": 5968
+        },
+        {
+          "title": "### P30-L7-NATIVE-FIELD-VALUE-RECEIPTS-20261103T1355 — source-bound A/B architecture (isolated)",
+          "start": 5969,
+          "end": 6014
+        },
+        {
+          "title": "### P30-L7-INDEPENDENT-OFFICIAL-FIELD-CROSSCHECK — 2026-11-03 15:00 Asia/Taipei (isolated architecture, NO PUBLISH)",
+          "start": 6015,
+          "end": 6060
+        },
+        {
+          "title": "### P30-L7-FIRST-USABLE-NON-SESSION-SUBSET — 2026-11-03 15:55 (isolated)",
+          "start": 6061,
+          "end": 6104
+        },
+        {
+          "title": "### P30-L7-FIRST-FIVE-FIELDS-INDEPENDENT-READER-REFRESH — 2026-11-03 16:54 (architecture)",
+          "start": 6105,
+          "end": 6115
+        },
+        {
+          "title": "### P30-L7-FIVE-FIELD-AUTHORITY-STOPRULE-20261103T1752 — independent source authority and stop-rule (NO PUBLISH)",
+          "start": 6116,
+          "end": 6143
+        },
+        {
+          "title": "### P30-STATUS-ONLY-SAFE-REMEDIATION — 2026-11-03 18:55 Asia/Taipei (isolated Draft #53; NO MERGE)",
+          "start": 6144,
+          "end": 6153
+        },
+        {
+          "title": "### P30-STATUS-ONLY-OWNER-AUTHORIZED-MERGE-20261103 — Status-only #53 authorized merge / Pages and source readback (2026-11-03, no event release)",
+          "start": 6154,
+          "end": 6164
+        },
+        {
+          "title": "### P30-L7-STATUS-BASELINE-RECONCILIATION-20261103 — PR #236 與 Status-only 正式 main 安全對齊",
+          "start": 6165,
+          "end": 6189
+        },
+        {
+          "title": "## P30-OWNER-ARCHITECTURE-FIXED-ADAPTER-AUTOMATED-QUALITY-PIPELINE — 最終產品架構決議（Owner 已同意；未部署部分均標示 TARGET，2026-11-03）",
+          "start": 6190,
+          "end": 6219
+        },
+        {
+          "title": "### 工程現況對照（SOURCE OF TRUTH = latest GitHub）",
+          "start": 6220,
+          "end": 6229
+        },
+        {
+          "title": "### 固定 Adapter 與品質引擎的介面契約（TARGET）",
+          "start": 6230,
+          "end": 6238
+        },
+        {
+          "title": "### 下一步與治理不變量",
+          "start": 6239,
+          "end": 6245
+        },
+        {
+          "title": "### P30-L7-FIXED-DETAIL-PARSER-FIRST-IMPLEMENTATION — 2026-11-04 00:03 Asia/Taipei (source code in isolated Draft; no production write)",
+          "start": 6246,
+          "end": 6277
+        },
+        {
+          "title": "### P30-L7 LIST→DETAIL→SAFE CANDIDATE integration (2026-11-04 00:56 Asia/Taipei; isolated only)",
+          "start": 6278,
+          "end": 6287
+        },
+        {
+          "title": "### P30-L7-NATIVE-INTEGRATED-COLLECTOR-20261104 — authority and conflict architecture (NO PUBLISH)",
+          "start": 6288,
+          "end": 6314
+        },
+        {
+          "title": "### P30-L7 cross-language same-ID conflict boundary — 2026-11-04 02:52 Asia/Taipei (Draft #8 only; NO PUBLISH)",
+          "start": 6315,
+          "end": 6346
+        },
+        {
+          "title": "### P30-L7 bilingual conflict executable + one-shot native A/B source matrix — 2026-11-04 03:55 Asia/Taipei (NO PUBLISH)",
+          "start": 6347,
+          "end": 6361
+        },
+        {
+          "title": "### P30-L7 independent native artifact authority/freshness boundary — 2026-11-04 05:00 Asia/Taipei",
+          "start": 6362,
+          "end": 6389
+        },
+        {
+          "title": "### P30-L7 native artifact independent ZIP integrity and source authority boundary — 2026-11-04 05:55 Asia/Taipei",
+          "start": 6390,
+          "end": 6428
+        },
+        {
+          "title": "### P30-L7 executor-source corroboration architecture — 2026-11-04 06:55 Asia/Taipei (Draft #8 only)",
+          "start": 6429,
+          "end": 6472
+        },
+        {
+          "title": "### P30-L7 same-organizer collision guard — 2026-11-04 07:55 Asia/Taipei (Draft #8 only)",
+          "start": 6473,
+          "end": 6489
+        },
+        {
+          "title": "### P30-L7 native same-ID bilingual authority & A/B field-role evidence — 2026-11-04 08:55 Asia/Taipei",
+          "start": 6490,
+          "end": 6530
+        },
+        {
+          "title": "### P30-L7 09:55 executor collision architecture — 2026-11-04 Asia/Taipei",
+          "start": 6531,
+          "end": 6563
+        },
+        {
+          "title": "### P30-L7 A/B source-identity delta — 2026-11-04 10:55 Asia/Taipei (Governance Draft #8 ONLY)",
+          "start": 6564,
+          "end": 6576
+        },
+        {
+          "title": "### P30-L7 12:05 native source-local link authority — 2026-11-04 Asia/Taipei (Draft #8 ONLY)",
+          "start": 6577,
+          "end": 6607
+        },
+        {
+          "title": "### P30-L7-FIXED-SOURCE-ADAPTER-REVIEW-LKG-20261104T1254 — isolated reusable source-to-review architecture",
+          "start": 6608,
+          "end": 6639
+        },
+        {
+          "title": "### P30-L7 durable nonpublication Core — 2026-11-04 13:55 Asia/Taipei",
+          "start": 6640,
+          "end": 6673
+        },
+        {
+          "title": "### P30-L7 14:55 bounded native acquisition and composite-row repair — 2026-11-04 (Draft #8 only)",
+          "start": 6674,
+          "end": 6708
+        },
+        {
+          "title": "### P30-L7 15:59 bounded source receipts + TWTC real parser HOLD (Draft #8 only)",
+          "start": 6709,
+          "end": 6744
+        },
+        {
+          "title": "### P30-L7 16:55 exact-title cell-bound TWTC identity parser — 2026-11-04 (Governance Draft #8 ONLY)",
+          "start": 6745,
+          "end": 6778
+        },
+        {
+          "title": "### P30-L7 17:55 native A end-to-end REVIEW and B structural DOM root cause — 2026-11-04 (Governance Draft #8 only)",
+          "start": 6779,
+          "end": 6789
+        },
+        {
+          "title": "### P30-L7 18:55–19:05 fixed adapter TWTC source-scope refinement — 2026-11-04 (Draft #8 only)",
+          "start": 6790,
+          "end": 6819
+        },
+        {
+          "title": "### P30-L7 19:55 CKSMH #17 canonical B rotation source-adapter architecture — 2026-11-04",
+          "start": 6820,
+          "end": 6844
+        },
+        {
+          "title": "### P30-L7 20:55 A authority-contract + B Huashan #13 canonical source rotation — 2026-11-04 (Draft #8 only)",
+          "start": 6845,
+          "end": 6859
+        },
+        {
+          "title": "### P30-L7 21:55 Huashan event-local field-role authority — 2026-11-04 (NO PUBLISH)",
+          "start": 6860,
+          "end": 6876
+        },
+        {
+          "title": "### P30-L7 22:55 fixed non-publishing A/B source-authority and embedded-identity architecture — 2026-11-04",
+          "start": 6877,
+          "end": 6918
+        },
+        {
+          "title": "### P30-L7 23:55 Songshan #14 fixed source-adapter rotation — 2026-11-04 (Draft #8 only)",
+          "start": 6919,
+          "end": 6955
+        },
+        {
+          "title": "### P30-L7 2026-11-05 00:55 A/B non-publishing architecture delta (Engineering Draft #236)",
+          "start": 6956,
+          "end": 6981
+        },
+        {
+          "title": "### P30-L7 01:55 canonical A/B field authority contract — 2026-11-05 (Governance Draft #8)",
+          "start": 6982,
+          "end": 7007
+        },
+        {
+          "title": "### P30-L7 2026-11-05 02:55 — CKSMH event-local session parser and receipt parity (Engineering Draft #236)",
+          "start": 7008,
+          "end": 7017
+        },
+        {
+          "title": "### P30-L7 03:55 CKSMH server-visible DOM boundary — 2026-11-05 (Draft #8 only)",
+          "start": 7018,
+          "end": 7055
+        },
+        {
+          "title": "### P30-L7 04:55 Architecture Tree catch-up (previous governance write HOLD)",
+          "start": 7056,
+          "end": 7062
+        },
+        {
+          "title": "### P30-L7 2026-11-05 05:55 — A/B fixed non-publishing source pipeline increment (Governance Draft #8 only)",
+          "start": 7063,
+          "end": 7072
+        },
+        {
+          "title": "### P30-L7 07:55 A fixed TMC field-aware pipeline and B Huashan authority HOLD",
+          "start": 7073,
+          "end": 7097
+        },
+        {
+          "title": "### P30-L7 2026-11-05 08:53 read-only source authority / artifact audit",
+          "start": 7098,
+          "end": 7133
+        },
+        {
+          "title": "### P30-L7 09:55 A/B non-publishing source authority topology",
+          "start": 7134,
+          "end": 7157
+        },
+        {
+          "title": "### P30-L7 2026-11-05 11:01 Asia/Taipei — A fixed pipeline retained; B Huashan exact DETAIL-date binding (Draft #8 governance-only)",
+          "start": 7158,
+          "end": 7169
+        },
+        {
+          "title": "### P30-L7 2026-11-05 11:54 Asia/Taipei — B canonical #14 second exact UUID reusable adapter; A authority HOLD",
+          "start": 7170,
+          "end": 7181
+        },
+        {
+          "title": "## 2026-11-05 15:55 Asia/Taipei — A/B source-quality rescue, native B first-failure, and provenance repair (NO PUBLICATION)",
+          "start": 7182,
+          "end": 7193
+        },
+        {
+          "title": "### P30-L7 2026-11-05 16:53 Asia/Taipei — A independent TPAC→OPENTIX direct-edge native size root cause (NO PUBLISH)",
+          "start": 7194,
+          "end": 7204
+        },
+        {
+          "title": "### P30-L7 A/B reusable source receipt and size root-cause integration — 2026-11-05 17:56 (NO PUBLISH)",
+          "start": 7205,
+          "end": 7242
+        },
+        {
+          "title": "### P30-L7 2026-11-05 19:00 — native TPAC full-body bounded stream and dual-line provenance (NO PUBLISH)",
+          "start": 7243,
+          "end": 7278
+        },
+        {
+          "title": "### P30-L7 2026-11-05 23:05 — A/B fixed source architecture and B Zepp New Taipei rotation (NO PUBLISH)",
+          "start": 7279,
+          "end": 7325
+        },
+        {
+          "title": "### 2026-11-05 23:57 — B Zepp parser reuse and exact native-vs-indexed boundary",
+          "start": 7326,
+          "end": 7361
+        },
+        {
+          "title": "### 2026-11-06 01:00 — Zepp official SCHEDULE LIST correction (indexed-only; NO PUBLISH)",
+          "start": 7362,
+          "end": 7409
+        },
+        {
+          "title": "### 2026-11-06 02:00 Asia/Taipei — B Zepp native 2/2, A canonical rotation (NO PUBLISH)",
+          "start": 7410,
+          "end": 7420
+        },
+        {
+          "title": "### 2026-11-06 02:55 Asia/Taipei — distinct OPENTIX native DETAIL + Zepp prior artifact independent readback",
+          "start": 7421,
+          "end": 7431
+        },
+        {
+          "title": "### 2026-11-06 03:55 Asia/Taipei — isolated Zepp receipt authority and A source rotation (NO PUBLISH)",
+          "start": 7432,
+          "end": 7439
+        },
+        {
+          "title": "### 2026-11-06 04:55 Asia/Taipei — A ACCUPASS new native LIST first failure; B NTPC venue source rotation (NO PUBLISH)",
+          "start": 7440,
+          "end": 7448
+        },
+        {
+          "title": "### 2026-11-06 04:58 Asia/Taipei — independent original CI artifact ZIP audit correction",
+          "start": 7449,
+          "end": 7455
+        },
+        {
+          "title": "### 2026-11-06 06:04 Asia/Taipei — A FamiTicket #07 / B NTPC Art Center source rotation; exact-head CI PASS, formal HOLD",
+          "start": 7456,
+          "end": 7467
+        },
+        {
+          "title": "### 2026-11-06 07:05 Asia/Taipei — dual native source authority and fail-closed robots architecture",
+          "start": 7468,
+          "end": 7484
+        },
+        {
+          "title": "### 2026-11-06 08:05 Asia/Taipei — A tixCraft robots 403; B Zepp 167511 native same-ID and sealed receipt-only LKG",
+          "start": 7485,
+          "end": 7496
+        },
+        {
+          "title": "## 2026-11-06 08:54 Asia/Taipei — P30 A/B event-local provenance repair (nonpublication)",
+          "start": 7497,
+          "end": 7508
+        },
+        {
+          "title": "### 2026-11-06 10:02 Asia/Taipei — A ACCUPASS robots authority fix; B Zepp indexed exact link (NO PUBLISH)",
+          "start": 7509,
+          "end": 7519
+        },
+        {
+          "title": "### 2026-11-06 10:56 Asia/Taipei — A source rotation and B Zepp date-role architecture (NO PUBLISH)",
+          "start": 7520,
+          "end": 7529
+        },
+        {
+          "title": "### 2026-11-06 11:56 Asia/Taipei — TixFun #09 source adapter and Zepp New Taipei evidence boundaries (NO PUBLISH)",
+          "start": 7530,
+          "end": 7537
+        },
+        {
+          "title": "### 2026-11-06 12:54 Asia/Taipei — KKTIX organizer edge / Cloud Gate event-scope parser (NO PUBLISH)",
+          "start": 7538,
+          "end": 7546
+        },
+        {
+          "title": "### 2026-11-06 13:55 — Fixed A/B native source adapter architecture (isolated Draft #236; no publication)",
+          "start": 7547,
+          "end": 7554
+        },
+        {
+          "title": "### 2026-11-06 14:55 Asia/Taipei — Fuzhong15 source-row root-cause integration and A UDN rotation (NO PUBLISH)",
+          "start": 7555,
+          "end": 7566
+        },
+        {
+          "title": "### 2026-11-06 15:55 Asia/Taipei — A UDN #06 / B Yingge new native rotation (NO PUBLISH)",
+          "start": 7567,
+          "end": 7574
+        },
+        {
+          "title": "### 2026-11-06 16:55 Asia/Taipei — Fixed A ACCUPASS #02 native rotation + B Yingge forensic evidence architecture (NO PUBLISH)",
+          "start": 7575,
+          "end": 7581
+        },
+        {
+          "title": "### 2026-11-06 17:55 Asia/Taipei — Source Adapter A Tixcraft #03 / B Zepp New Taipei rid160668 (NO PUBLISH)",
+          "start": 7582,
+          "end": 7588
+        },
+        {
+          "title": "### 2026-11-06 18:52 Asia/Taipei — A Tixcraft #03 native robots fail-closed, B Zepp title-scope root cause (NO PUBLISH)",
+          "start": 7589,
+          "end": 7595
+        },
+        {
+          "title": "### 2026-11-06 20:00 Asia/Taipei — A/B distinct public source adapter topology + policy authority boundary (NO PUBLISH)",
+          "start": 7596,
+          "end": 7644
+        },
+        {
+          "title": "### 2026-11-06 21:01 Asia/Taipei — sealed Zepp 160668 receipt-only LKG architecture (NO PUBLISH)",
+          "start": 7645,
+          "end": 7654
+        },
+        {
+          "title": "### 2026-11-06 21:04 Asia/Taipei — real pinned Zepp 160668 receipt-only LKG CLOSED",
+          "start": 7655,
+          "end": 7661
+        },
+        {
+          "title": "### 2026-11-06 21:56 — A/B source-owned field conflict audit integration (NO PUBLISH)",
+          "start": 7662,
+          "end": 7701
+        },
+        {
+          "title": "### 2026-11-06 22:00 — deterministic Zepp sealed receipt CAS fix",
+          "start": 7702,
+          "end": 7727
+        },
+        {
+          "title": "### 2026-11-06 23:50 Asia/Taipei — Owner Android source-group visual attestation / exact-head A-B review (NO PUBLISH)",
+          "start": 7728,
+          "end": 7736
+        },
+        {
+          "title": "### 2026-11-06 23:55 Asia/Taipei — cross-source identity ownership contract repaired (isolated, NO PUBLISH)",
+          "start": 7737,
+          "end": 7746
+        },
+        {
+          "title": "### 2026-11-07 01:59 Asia/Taipei｜A/B 原生來源欄位安全邊界補充",
+          "start": 7747,
+          "end": 7752
+        },
+        {
+          "title": "### 2026-11-07 02:59 Asia/Taipei｜B Zepp→KKTIX 三種售票事件身分拆分，既有 PR #236 原生 Gate（隔離未發布）",
+          "start": 7753,
+          "end": 7760
+        },
+        {
+          "title": "### 2026-11-07 03:04 Asia/Taipei｜PR #236 exact-head CI／真實 policy 阻塞讀回",
+          "start": 7761,
+          "end": 7766
+        },
+        {
+          "title": "### 2026-11-07 04:00 Asia/Taipei｜A/B robots applicable authority 根因修補（NO NEW GET / NO PUBLISH）",
+          "start": 7767,
+          "end": 7772
+        },
+        {
+          "title": "### 2026-11-07 04:53 Asia/Taipei｜既有 PR #236 B KKTIX robots policy 契約修補（NO NEW NATIVE GET / NO PUBLISH）",
+          "start": 7773,
+          "end": 7779
+        },
+        {
+          "title": "### 2026-11-07 04:54 Asia/Taipei｜上述 B robots 修補 exact-head CI 完成獨立讀回",
+          "start": 7780,
+          "end": 7783
+        },
+        {
+          "title": "### 2026-11-07 05:55 Asia/Taipei｜A/B 獨立官方公開讀取與同活動欄位根因（非 native Gate）",
+          "start": 7784,
+          "end": 7791
+        },
+        {
+          "title": "### 2026-11-07 06:00 Asia/Taipei｜A/B scope-owner 修補 exact-head CI 完成／失敗根因封存",
+          "start": 7792,
+          "end": 7799
+        },
+        {
+          "title": "### 2026-11-07 06:53 Asia/Taipei｜Fresh Read + Android UAT scope reconciliation (NO PUBLISH)",
+          "start": 7800,
+          "end": 7805
+        },
+        {
+          "title": "### 2026-11-07 06:56 Asia/Taipei｜B KKTIX DAY1 native robots root cause + A independent authority HOLD (NO PUBLISH)",
+          "start": 7806,
+          "end": 7813
+        },
+        {
+          "title": "### 2026-11-07 07:55 Asia/Taipei｜A/B 來源品質根因修補：NTPC event-local VENUE scope（NO PUBLISH）",
+          "start": 7814,
+          "end": 7824
+        },
+        {
+          "title": "### 2026-11-07 08:53｜NTPC inert DOM 與 MAIN 聚合誤借場地修補（Source-only / NO PUBLISH）",
+          "start": 7825,
+          "end": 7833
+        },
+        {
+          "title": "### 2026-11-07 10:00 Asia/Taipei｜A/B reusable source→same-ID→REVIEW bridge（隔離，非 native GET／非發布）",
+          "start": 7834,
+          "end": 7844
+        },
+        {
+          "title": "### 2026-11-07 10:03 Asia/Taipei｜PR #236 Artifact self-contained evidence repair／獨立讀回",
+          "start": 7845,
+          "end": 7851
+        },
+        {
+          "title": "### 2026-11-07 10:53 Asia/Taipei｜唯一 Writer：A KIMU／B NTCAM bounded policy Gate + reusable REVIEW LKG CAS hardening",
+          "start": 7852,
+          "end": 7863
+        },
+        {
+          "title": "### 2026-11-07 11:54 Asia/Taipei｜唯一 Writer：A/B executable offline REVIEW manifest pipeline（無新 native event FIELD）",
+          "start": 7864,
+          "end": 7874
+        },
+        {
+          "title": "### 2026-11-07 13:01 Asia/Taipei｜A/B 來源→REVIEW LKG 架構：line-owned durable isolation",
+          "start": 7875,
+          "end": 7884
+        },
+        {
+          "title": "## P30 A/B adapter and durable LKG architecture checkpoint",
+          "start": 7885,
+          "end": 7886
+        },
+        {
+          "title": "### 2026-11-07 14:02 Asia/Taipei｜唯一 Writer：REVIEW LKG 跨程序 CAS 實際競寫修補（非 native FIELD）",
+          "start": 7887,
+          "end": 7897
+        },
+        {
+          "title": "## 2026-11-07 14:55 Asia/Taipei — A/B durable REVIEW authority and role-regression fail-closed Gate (NO PUBLISH)",
+          "start": 7898,
+          "end": 7907
+        },
+        {
+          "title": "## 2026-11-07 15:55 Asia/Taipei — A/B existing-adapter source-owned REVIEW pipeline integration (NO NATIVE GET / NO PUBLISH)",
+          "start": 7908,
+          "end": 7918
+        },
+        {
+          "title": "## 2026-11-07 16:53 Asia/Taipei — Shared A/B parser inert-DOM authority repair (SOURCE QUALITY STILL HOLD; NO PUBLISH)",
+          "start": 7919,
+          "end": 7928
+        },
+        {
+          "title": "## 2026-11-07 17:55 Asia/Taipei — A/B exact-ID adapter-to-REVIEW CAS integration; native source quality HOLD",
+          "start": 7929,
+          "end": 7937
+        },
+        {
+          "title": "## 2026-11-07 18:55 Asia/Taipei — B TPAC /event/2072 exact-ID REVIEW bridge; public-index date conflict HOLD",
+          "start": 7938,
+          "end": 7947
+        },
+        {
+          "title": "## 2026-11-07 20:00 Asia/Taipei — A/B fixed source-owned exact-ID REVIEW workflow (NO NATIVE GET / NO PUBLISH)",
+          "start": 7948,
+          "end": 7958
+        },
+        {
+          "title": "## 2026-11-07 20:57 Asia/Taipei — P30 B TPAC one-shot native acquisition and event-local identity architecture (isolated)",
+          "start": 7959,
+          "end": 7968
+        },
+        {
+          "title": "## 2026-11-07 21:55 Asia/Taipei — Isolated A/B REVIEW ingestion trust boundary and UTC provenance (NO PUBLISH)",
+          "start": 7969,
+          "end": 7979
+        },
+        {
+          "title": "## 2026-11-07 23:02 Asia/Taipei — Source-native A OPENTIX success, B TICC policy fail-closed architecture (NO PUBLISH)",
+          "start": 7980,
+          "end": 7987
+        },
+        {
+          "title": "## 2026-11-08 00:01 — OPENTIX source-owned fixed A/B bridge integration (isolated no-native/no-publish)",
+          "start": 7988,
+          "end": 7996
+        },
+        {
+          "title": "### 2026-11-08 00:04 — Independent ZIP artifact audit (supplements preceding pending-CRC note)",
+          "start": 7997,
+          "end": 8000
+        },
+        {
+          "title": "### 2026-11-08 00:05 — Final exact-head regression preservation + independent artifact audit",
+          "start": 8001,
+          "end": 8007
+        },
+        {
+          "title": "### 2026-11-08 00:55 — A OPENTIX event-local venue provenance integration / B P0 independent authority rotation (NO PUBLISH)",
+          "start": 8008,
+          "end": 8017
+        },
+        {
+          "title": "### 2026-11-08 01:55 — A OPENTIX native field-authority mismatch / B NTCH P0 one-shot source rotation (NO PUBLISH)",
+          "start": 8018,
+          "end": 8026
+        },
+        {
+          "title": "### 2026-11-08 02:55 Asia/Taipei — A/B source-quality stop-rule, NTCH transport root-cause instrumentation (NO GET / NO PUBLISH)",
+          "start": 8027,
+          "end": 8036
+        },
+        {
+          "title": "### 2026-11-08 03:55 Asia/Taipei — A/B consumed native-probe register integrated into exact-head CI (NO GET / NO PUBLISH)",
+          "start": 8037,
+          "end": 8046
+        },
+        {
+          "title": "### 2026-11-08 04:53 Asia/Taipei — REVIEW LKG native-attestation integrity defect closed in isolated Engineering Draft (NO GET / NO PUBLISH)",
+          "start": 8047,
+          "end": 8055
+        },
+        {
+          "title": "#### Independent exact-head QA closure for 04:53 REVIEW LKG native-claim guard",
+          "start": 8056,
+          "end": 8060
+        },
+        {
+          "title": "### 2026-11-08 06:01 Asia/Taipei — A/B source-owned REVIEW preview-field quarantine + authority topology",
+          "start": 8061,
+          "end": 8095
+        },
+        {
+          "title": "#### 06:04 artifact verification independent readback closure",
+          "start": 8096,
+          "end": 8099
+        },
+        {
+          "title": "### 2026-11-08 06:55 Asia/Taipei — Shared transition authority for fixed A+B source-owned REVIEW workflow",
+          "start": 8100,
+          "end": 8127
+        },
+        {
+          "title": "### 2026-11-08 08:01 Asia/Taipei — A+B historical pair seal, source-owned REVIEW only",
+          "start": 8128,
+          "end": 8137
+        },
+        {
+          "title": "### 2026-11-08 09:01 Asia/Taipei — Read-only independent A/B pair receipt verifier (engineering only)",
+          "start": 8138,
+          "end": 8159
+        },
+        {
+          "title": "### 2026-11-08 09:55 Asia/Taipei — Pinned native A receipt-only durable handoff, B identity hold",
+          "start": 8160,
+          "end": 8187
+        },
+        {
+          "title": "### 2026-11-08 10:55 Asia/Taipei — B Cloud Gate 1680 joins existing fixed A/B REVIEW-only pipeline",
+          "start": 8188,
+          "end": 8213
+        },
+        {
+          "title": "### 2026-11-08 11:55 Asia/Taipei — B TaiNEX real robots-gated native exact-ID source; A NTCH indexed organizer cross-authority",
+          "start": 8214,
+          "end": 8236
+        },
+        {
+          "title": "### 2026-11-08 12:55 Asia/Taipei — Fixed A OPENTIX + B TaiNEX 691 source-owned REVIEW bridge, checksum/CAS readback",
+          "start": 8237,
+          "end": 8256
+        },
+        {
+          "title": "## 2026-11-08 13:55 Asia/Taipei — P30-B-CLOUDGATE-CROSSPATH-1680-20261108-1355 (source edge / parser root cause, NO PUBLISH)",
+          "start": 8257,
+          "end": 8288
+        },
+        {
+          "title": "### 2026-11-08 14:55 Asia/Taipei — Cloud Gate exact-detail robots point-of-use safety repair [NO GET / NO PUBLISH]",
+          "start": 8289,
+          "end": 8300
+        },
+        {
+          "title": "### 2026-11-08 15:55 Asia/Taipei — source adapters to fixed A/B REVIEW CAS architecture [NO PUBLISH]",
+          "start": 8301,
+          "end": 8312
+        },
+        {
+          "title": "### 2026-11-08 16:55 Asia/Taipei — exact-ID source adapter, provenance and acceptance boundary",
+          "start": 8313,
+          "end": 8323
+        },
+        {
+          "title": "### 2026-11-08 17:55 Asia/Taipei — B event-scope provenance diagnostic, A/B authority boundary",
+          "start": 8324,
+          "end": 8331
+        },
+        {
+          "title": "### 2026-11-08 18:55 Asia/Taipei — rendered same-ID source edge and date-role evidence classification",
+          "start": 8332,
+          "end": 8338
+        },
+        {
+          "title": "### 2026-11-08 19:55 Asia/Taipei — Cloud Gate visible direct-link identity contract; OPENTIX #05 rendered authority boundary",
+          "start": 8339,
+          "end": 8347
+        },
+        {
+          "title": "### 2026-11-08 20:55 Asia/Taipei — pinned receipt wall-clock authority adapter + B P0 Taipei Dome discovery",
+          "start": 8348,
+          "end": 8355
+        },
+        {
+          "title": "## 2026-11-08 21:55 Asia/Taipei — Formal single-shot TPAC #2040 release / UI venue grouping / next reusable Adapter architecture",
+          "start": 8356,
+          "end": 8403
+        },
+        {
+          "title": "### 2026-11-08 22:49 Asia/Taipei — TPAC_EVENT_NATIVE_1301_2072_AUDIT_20261108 / OWNER ANDROID UAT / TPAC SINGLE_SOURCE",
+          "start": 8404,
+          "end": 8417
+        },
+        {
+          "title": "### 2026-11-08 23:55 Asia/Taipei — TPAC-R3-ARCHIVED-EVENT-CAS-LKG-20261108 / price & region provenance boundary",
+          "start": 8418,
+          "end": 8465
+        },
+        {
+          "title": "### 2026-11-09 00:55 — TPAC-R4 native-ticket provenance safety contract",
+          "start": 8466,
+          "end": 8505
+        },
+        {
+          "title": "### 2026-11-09 01:55 Asia/Taipei — TPAC-R3 reusable /event CLI archived-native→CAS LKG",
+          "start": 8506,
+          "end": 8542
+        },
+        {
+          "title": "### 2026-11-09 02:55 Asia/Taipei — TPAC-R3 isolated snapshot version history and event-owned location authority",
+          "start": 8543,
+          "end": 8617
+        },
+        {
+          "title": "### 2026-11-09 04:53 Asia/Taipei — TPAC-R4 bounded dynamic native capture adapter (source-only, not yet executed)",
+          "start": 8618,
+          "end": 8626
+        },
+        {
+          "title": "### 2026-11-09 05:55 Asia/Taipei — TPAC-R4 durable local claim topology (NO HTTP in CI)",
+          "start": 8627,
+          "end": 8648
+        },
+        {
+          "title": "### 2026-11-09 06:55 Asia/Taipei — TPAC-R4 cross-host atomic GitHub claim preflight — source claim topology and fail-closed authority",
+          "start": 8649,
+          "end": 8671
+        },
+        {
+          "title": "### 2026-11-09 07:58 Asia/Taipei — TPAC-R4 native capture pre-GET authority topology (fail closed)",
+          "start": 8672,
+          "end": 8701
+        },
+        {
+          "title": "### 2026-11-09 08:51 Asia/Taipei — R4 exact-head original artifact independent integrity audit",
+          "start": 8702,
+          "end": 8720
+        },
+        {
+          "title": "### 2026-11-09 09:56 Asia/Taipei — TPAC legacy native entrypoint isolation and exact-head readback",
+          "start": 8721,
+          "end": 8756
+        },
+        {
+          "title": "### 2026-11-09 10:59 Asia/Taipei — retired direct legacy native GET callable",
+          "start": 8757,
+          "end": 8793
+        },
+        {
+          "title": "### 2026-11-09 12:00 Asia/Taipei — TPAC isolated LKG rollback authority hardening",
+          "start": 8794,
+          "end": 8830
+        },
+        {
+          "title": "### 2026-11-09 13:00 Asia/Taipei — TPAC cross-source session instant validation",
+          "start": 8831,
+          "end": 8868
+        },
+        {
+          "title": "### 2026-11-09 13:02 Asia/Taipei — TPAC evidence JSON semantic-integrity correction",
+          "start": 8869,
+          "end": 8903
+        },
+        {
+          "title": "## 2026-11-09 13:54 Asia/Taipei — TPAC-R4 offline transport / native receipt separation",
+          "start": 8904,
+          "end": 8940
+        },
+        {
+          "title": "## 2026-11-09 14:56 Asia/Taipei — TPAC-R4 sealed time/delay injection boundary (NO GET)",
+          "start": 8941,
+          "end": 8969
+        },
+        {
+          "title": "## 2026-11-09 16:00 Asia/Taipei — TPAC-R4 GitHub claim opener trust boundary — sealed GitHub claim fixture and real-tag fail-closed",
+          "start": 8970,
+          "end": 8983
+        },
+        {
+          "title": "## 2026-11-09 17:32 Asia/Taipei — TPAC-R4 cross-host immutable claim authority: independent repository-policy audit (READ-ONLY)",
+          "start": 8984,
+          "end": 8991
+        },
+        {
+          "title": "## 2026-11-09 17:24 Asia/Taipei — TPAC-R4 Owner-approved bounded two-catalog source policy (engineering-only)",
+          "start": 8992,
+          "end": 9018
+        },
+        {
+          "title": "## 2026-11-09 18:00 Asia/Taipei — TPAC-R4 exact-head CI failure diagnosed and safe regression corrected (NO GET)",
+          "start": 9019,
+          "end": 9025
+        },
+        {
+          "title": "## 2026-11-09 18:56 Asia/Taipei — TPAC-R4 corrected exact-head CI SUCCESS; Claim authority still HOLD (NO GET)",
+          "start": 9026,
+          "end": 9032
+        },
+        {
+          "title": "## 2026-11-10 08:57 Asia/Taipei — Owner 24h Publisher target and real formal-feed staging safety PR #246 (NO PUBLISH)",
+          "start": 9033,
+          "end": 9040
+        },
+        {
+          "title": "## 2026-11-10 08:59 Asia/Taipei — Daily Publisher staging #246 general-price proof hardening and final exact-head CI",
+          "start": 9041,
+          "end": 9047
+        },
+        {
+          "title": "## 2026-11-10 10:00 Asia/Taipei — Daily Publisher namespace-safe TPAC Core exact-head PASS (NO PUBLISH)",
+          "start": 9048,
+          "end": 9054
+        },
+        {
+          "title": "## 2026-11-10 11:01 Asia/Taipei — Cross-source OPENTIX REVIEW bridge into isolated 24h Publisher Core (NO PUBLISH)",
+          "start": 9055,
+          "end": 9063
+        },
+        {
+          "title": "## 2026-11-10 11:55 Asia/Taipei — TPAC sealed native archive to daily Publisher REVIEW bridge (NO GET / NO PUBLISH)",
+          "start": 9064,
+          "end": 9071
+        },
+        {
+          "title": "## 2026-11-10 12:55 Asia/Taipei — Isolated daily Publisher rollback and versioned diff contract (PR #246, NO PUBLISH)",
+          "start": 9072,
+          "end": 9079
+        },
+        {
+          "title": "## 2026-11-10 13:57 Asia/Taipei — Deterministic on-demand architecture and multi-source historical REVIEW Core (Draft #247)",
+          "start": 9080,
+          "end": 9086
+        },
+        {
+          "title": "## 2026-11-10 14:54 Asia/Taipei — #247 source-role evidence retention and prior LKG binding",
+          "start": 9087,
+          "end": 9094
+        },
+        {
+          "title": "### 2026-11-10 15:55–16:02 Asia/Taipei｜P30 非 TPAC TaiNEX 真實原生歷史收據接入共用 REVIEW/LKG（僅隔離）",
+          "start": 9095,
+          "end": 9105
+        },
+        {
+          "title": "## 2026-11-10 16:56 Asia/Taipei — Cross-source persisted REVIEW/LKG restart (NO GET / NO PUBLISH)",
+          "start": 9106,
+          "end": 9114
+        },
+        {
+          "title": "## 2026-11-10 — PUB-OD-01 On-demand system architecture / Issue #248",
+          "start": 9115,
+          "end": 9143
+        },
+        {
+          "title": "## 2026-11-10 17:55 Asia/Taipei — PUB-OD-02 isolated PWA read-only status architecture (Draft #249)",
+          "start": 9144,
+          "end": 9169
+        },
+        {
+          "title": "## 2026-11-10 19:02 +08 — P30-SOURCE-HISTORICAL-REPLAY-CLOCK | source provenance / PWA separation",
+          "start": 9170,
+          "end": 9175
+        },
+        {
+          "title": "## 2026-11-10 20:01 Asia/Taipei — Source/Core exact replay-clock authority boundary",
+          "start": 9176,
+          "end": 9182
+        },
+        {
+          "title": "## 2026-11-10 22:01 Asia/Taipei — OWNER_APPROVED_PUB_OD_TRANSITION_20261110_2201 / Issue #248",
+          "start": 9183,
+          "end": 9217
+        },
+        {
+          "title": "## 2026-11-10 22:44+08 — PUB-OD-03 bounded manual dry-run contract (isolated Draft)",
+          "start": 9218,
+          "end": 9244
+        },
+        {
+          "title": "## 2026-11-10 23:58 Asia/Taipei — Isolated raw-byte retention boundary (#247)",
+          "start": 9245,
+          "end": 9271
+        },
+        {
+          "title": "### 2026-11-11 02:56+08 | PUB-OD-02-BFCACHE-20261111 | PWA read-only lifecycle boundary",
+          "start": 9272,
+          "end": 9276
+        },
+        {
+          "title": "## 2026-11-11 07:36+08 — Source-first implementation cadence and whole-source Publisher boundary",
+          "start": 9277,
+          "end": 9303
+        },
+        {
+          "title": "## 2026-11-11 — P30-TPAC-ARCHIVED-VENUE-ROLE real source field REVIEW — source-owned venue vs performance starting area",
+          "start": 9304,
+          "end": 9309
+        },
+        {
+          "title": "## 2026-11-11 19:55 Asia/Taipei — P30 Source protected-ref Claim real partial verification",
+          "start": 9310,
+          "end": 9328
+        },
+        {
+          "title": "## 2026-11-11 20:57 Asia/Taipei — Source Claim ruleset scope fail-closed repair — Claim authority boundary (Source-only)",
+          "start": 9329,
+          "end": 9352
+        },
+        {
+          "title": "## 2026-11-11 22:02 Asia/Taipei — TaiNEX bounded source HTTP collector (Draft #247, NO LIVE GET)",
+          "start": 9353,
+          "end": 9366
+        },
+        {
+          "title": "## 2026-11-12 — TaiNEX conditional source-acquisition approval separated from runtime gate",
+          "start": 9367,
+          "end": 9397
+        },
+        {
+          "title": "## 2026-11-12 15:01 Asia/Taipei — Real Claim no-consumption HOLD repair (Source Draft #247)",
+          "start": 9398,
+          "end": 9419
+        },
+        {
+          "title": "## 2026-11-12 17:02 Asia/Taipei — TaiNEX robots Crawl-delay parsing safety",
+          "start": 9420,
+          "end": 9425
+        },
+        {
+          "title": "## 2026-11-12 20:49 +08 — GitHub protected Claim DELETE real denial readback",
+          "start": 9426,
+          "end": 9451
+        },
+        {
+          "title": "### 2026-11-12 22:02 Asia/Taipei — local crash-safe TaiNEX journal readback boundary",
+          "start": 9452,
+          "end": 9475
+        },
+        {
+          "title": "### 2026-11-12 22:55 +08 — Claim REST transport credential-scope containment (Source #247)",
+          "start": 9476,
+          "end": 9497
+        },
+        {
+          "title": "### 2026-11-13 02:55 +08 — Direct GitHub Claim REST POST fail-closed transport gate (Draft #247)",
+          "start": 9498,
+          "end": 9527
+        },
+        {
+          "title": "### 2026-11-13 03:55 Asia/Taipei — TaiNEX direct production GET transport release-bypass repaired (NO official GET)",
+          "start": 9528,
+          "end": 9535
+        },
+        {
+          "title": "### 2026-11-13 04:55 Asia/Taipei — TaiNEX robots Request-rate enforcement (Source #247; official GET remains blocked)",
+          "start": 9536,
+          "end": 9542
+        },
+        {
+          "title": "### 2026-11-13 — Source registry / five-step loop / Issue history / branch dependency (Owner 調整)",
+          "start": 9543,
+          "end": 9595
+        },
+        {
+          "title": "## 2026-11-19 23:55（Asia/Taipei）｜TPAC-C20-ARCHIVE-RAW-REPLAY-COVERAGE｜架構增量",
+          "start": 9596,
+          "end": 9625
+        },
+        {
+          "title": "## 2026-11-20｜TPAC-R4-HOST-WIDE-COOLDOWN-RESERVATION-20261120｜Host-wide response cooldown 在來源預留流程中的實際接線",
+          "start": 9626,
+          "end": 9650
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-C20-SINGLE-ACTOR-SQLITE-LEDGER-20261121｜Source 請求防重與 Host 健康資料流（隔離工程，非發布）",
+          "start": 9651,
+          "end": 9681
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-P30-TERMUX-NATIVE-6OF6-PARSER-RECEIPT-20261121｜Termux 隔離單執行者/native Source Receipt 新介面",
+          "start": 9682,
+          "end": 9709
+        },
+        {
+          "title": "### TPAC-P0-ARCHIVED-3-ID-LIST-DETAIL-IDENTITY-CLOSURE-20261121｜Source / Parser / Storage 增量架構（隔離）",
+          "start": 9710,
+          "end": 9739
+        },
+        {
+          "title": "### TPAC-P0-C20-20261121-1559-EXACT-CI-FIX｜Source LIST→DETAIL archive identity CI 與真正發布界線",
+          "start": 9740,
+          "end": 9757
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-P0-20261121-1816-REAL-ARCHIVED-DATE-ROLE-PARSER｜封存來源的 FIELD Candidate 角色（隔離 CI PASS，非發布）",
+          "start": 9758,
+          "end": 9781
+        },
+        {
+          "title": "### 2026-11-21｜TPAC-20261121-2105-ARCHIVE-FIELD-AUTHORITY-CAS-VALIDATION｜隔離 archived FIELD Candidate DB／CAS 來源契約實際落地",
+          "start": 9782,
+          "end": 9807
+        },
+        {
+          "title": "## TPAC-20261122-0848-ARCHIVED-FIELD-RESTORE-CLI — 真實歷史 FIELD 單活動復原／固定 CLI（隔離 PASS）",
+          "start": 9808,
+          "end": 9817
+        },
+        {
+          "title": "## TPAC-20261122-1111-ARCHIVED-DETAIL-IO-ISOLATION — 個別 DETAIL I/O 非破壞隔離（隔離 CI PASS）",
+          "start": 9818,
+          "end": 9826
+        },
+        {
+          "title": "## TPAC-20261122-2030-CROSS-PROCESS-CAS-CRASH-REPLAY — Source/Core 崩潰復原 E2E 能力驗收",
+          "start": 9827,
+          "end": 9832
+        },
+        {
+          "title": "## TPAC-20261122-2342-ARCHIVED-FIELD-LEDGER — 固定 Source/Core 逐欄位 evidence ledger（隔離 CI PASS）",
+          "start": 9833,
+          "end": 9840
+        },
+        {
+          "title": "## TPAC-20261123-0821-NORMAL-CLI-DETAIL-IO-ISOLATION — 固定 Source Adapter → REVIEW CLI 不因個別 DETAIL IO 故障整批中止",
+          "start": 9841,
+          "end": 9848
+        },
+        {
+          "title": "### TPAC-20261123-0856-DUAL-CATALOG-ONE-CAS — dual-catalog offline Core/CLI architecture",
+          "start": 9849,
+          "end": 9854
+        },
+        {
+          "title": "## TPAC-20261123-1211-DUAL-CATALOG-LIST-FAULT-ISOLATION — Source Adapter 雙目錄單源故障隔離／共用 CORE",
+          "start": 9855,
+          "end": 9861
+        },
+        {
+          "title": "### TPAC-20261123-1933-CANDIDATE-FIELD-PROVENANCE — 隔離候選逐欄位稽核權威與來源追溯",
+          "start": 9862,
+          "end": 9868
+        },
+        {
+          "title": "## TPAC-20261123-2246-CROSS-SOURCE-OFFLINE-ADAPTERS — 多平台 Source Adapter 與共用欄位契約增量",
+          "start": 9869,
+          "end": 9875
+        },
+        {
+          "title": "### 2026-11-23 22:55 Asia/Taipei｜KKTIX＋ACCUPASS 離線 LIST→DETAIL→FIELD 共用 Candidate/LKG Core CAS／Rollback（隔離 Gate）",
+          "start": 9876,
+          "end": 9883
+        },
+        {
+          "title": "### TPAC-20261123-2308-CROSS-SOURCE-LISTED-DETAIL-HOLD-CAS — 共用 Candidate Core 已列名活動的單筆 DETAIL 暫缺安全隔離",
+          "start": 9884,
+          "end": 9890
+        },
+        {
+          "title": "### P30-20261124-0949-ANTI-REWORK-RECONCILIATION — 固定 Source/Core 功能樹與未完成接點（治理稽核）",
+          "start": 9891,
+          "end": 9898
+        },
+        {
+          "title": "## P30-20261124-1104-ACCUPASS-URL-RECEIPT-CANDIDATE-INTEGRATION｜SRC-P02 #252｜ACCUPASS 已驗證 URL 格式與 Candidate Core 整合（隔離工程 CI PASS，真實來源 E2E HOLD）",
+          "start": 9899,
+          "end": 9908
+        },
+        {
+          "title": "## P30-20261124-2004-INDEPENDENT-SOURCE-CANDIDATE-CLI｜SRC-P02 #252／共用 Core 單來源獨立 CLI→Candidate CAS（隔離工程 CI PASS，真實來源 E2E HOLD）",
+          "start": 9909,
+          "end": 9917
+        },
+        {
+          "title": "## P30-20261124-ACCUPASS-SEALED-PARTITION-UNION｜SRC-P02 #252｜ACCUPASS 分區清單聯集與非破壞 Candidate（隔離工程 CI PASS；真實來源 HOLD）",
+          "start": 9918,
+          "end": 9926
+        },
+        {
+          "title": "## P30-20261125-0809-ACCUPASS-PERSISTENT-PARTITION-BACKLOG｜SRC-P02 #252｜跨輪分區 Inventory / DETAIL Backlog 原子持久化（隔離工程 CI PASS）",
+          "start": 9927,
+          "end": 9935
+        },
+        {
+          "title": "### P30-20261125-1209-ACCUPASS-FAIR-PARTITION-ATTEMPTS｜PASS_ISOLATED_PARTITION_FAIR_RETRY_CI（2026-11-25 12:09 Asia/Taipei）",
+          "start": 9936,
+          "end": 9943
+        },
+        {
+          "title": "### P30-20261125-2116-ACCUPASS-SEALED-ARCHIVE-BATCH｜2026-11-25 21:16 Asia/Taipei｜隔離工程 PASS／官方 E2E HOLD",
+          "start": 9944,
+          "end": 9951
+        },
+        {
+          "title": "## 2026-11-25 23:08｜P30-20261125-2308-TPAC-REAL-ARCHIVE-SHARED-CANDIDATE｜PASS_REAL_ARCHIVED_TPAC_SHARED_CANDIDATE_CAS",
+          "start": 9952,
+          "end": 9960
+        },
+        {
+          "title": "## 2026-11-25 23:30 Asia/Taipei｜P30-TWTC-REUSABLE-20261125-fedcf845｜Owner 核准 P0 三場館優先／TWTC 共用 Adapter 工程 PASS",
+          "start": 9961,
+          "end": 9968
+        },
+        {
+          "title": "## 2026-11-26 12:18+08｜P30-CKSMH-SHARED-20261126-94c5d40e｜PASS_CKSMH_SHARED_OFFLINE_SEMANTIC_CAS",
+          "start": 9969,
+          "end": 9978
+        },
+        {
+          "title": "## 2026-11-26 20:03 Asia/Taipei — P0 共用 Candidate → 既有 Publisher 跨 PR 唯讀品質預檢 PASS（人工工程，NO PUBLICATION）",
+          "start": 9979,
+          "end": 9986
+        },
+        {
+          "title": "### 2026-11-26 21:50+08｜P0-VENUE-BACKLOG｜PASS_ENGINEERING_ONLY（SRC-P16 #266／SRC-P17 #267）",
+          "start": 9987,
+          "end": 9994
+        },
+        {
+          "title": "## 2026-11-27 08:11 Asia/Taipei｜P0-TPAC-ARCHIVE-VENUE-PRICE-CAS｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 9995,
+          "end": 10002
+        },
+        {
+          "title": "## 2026-11-27 20:16 Asia/Taipei｜P0-CANDIDATE-PWA-REVIEW-PROJECTION / P0-PRICE-UI-SCOPE｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 10003,
+          "end": 10008
+        },
+        {
+          "title": "## 2026-11-28 13:59 Asia/Taipei｜P0-TPAC-COMPLETE-SHOWTIMES｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 10009,
+          "end": 10015
+        },
+        {
+          "title": "## 2026-11-28 18:06 Asia/Taipei｜P0-TPAC-EXHIBITION-OPEN-HOURS｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 10016,
+          "end": 10022
+        },
+        {
+          "title": "## 2026-11-29 09:10 Asia/Taipei｜P0-TPAC-CONTENT-CATEGORY-INTRO-HERO｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 10023,
+          "end": 10028
+        },
+        {
+          "title": "## 2026-11-29 16:51 Asia/Taipei｜P0-VENUE-NATIVE-RECEIPT-BRIDGE｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 10029,
+          "end": 10035
+        },
+        {
+          "title": "## 2026-11-29 22:12 Asia/Taipei｜P0-VENUE-CAPTURE-PRODUCER｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 10036,
+          "end": 10042
+        },
+        {
+          "title": "## 2026-11-30 08:30 Asia/Taipei｜P0-VENUE-TRANSCRIPT-CLI-E2E｜PASS_ENGINEERING_REVIEW_ONLY",
+          "start": 10043,
+          "end": 10048
+        },
+        {
+          "title": "## 2026-11-30 20:05 Asia/Taipei｜P0-VENUE-NATIVE-ONCE-EXECUTOR｜PASS_ENGINEERING_MOCK_HTTPS_ONLY",
+          "start": 10049,
+          "end": 10055
+        },
+        {
+          "title": "## 2026-11-30 21:06 Asia/Taipei｜P0-TWTC-TERMUX-ADMISSION / PROTECTED ONCE GRANT｜LOCAL_ADMISSION_PASS / ENGINEERING_PASS / NATIVE_E2E_PENDING",
+          "start": 10056,
+          "end": 10062
+        },
+        {
+          "title": "## 2026-11-30 21:13 Asia/Taipei｜P0-TWTC-NATIVE-ONCE｜USER_ATTESTED_HTTP_RESPONSE / REMOTE_CLAIM_READBACK_PASS / ROBOTS_404_HOLD",
+          "start": 10063,
+          "end": 10071
+        },
+        {
+          "title": "### 2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）",
+          "start": 10072,
+          "end": 10077
+        },
+        {
+          "title": "### 2026-12-01 12:25+08｜SRC-P17 P0 場館終端證據獨立離線驗證（OWNER_DIRECT）",
+          "start": 10078,
+          "end": 10084
+        },
+        {
+          "title": "### 2026-12-01 19:59+08｜SRC-P17 P0 CKSMH 獨立本機准入入口（OWNER_DIRECT，非排程成果）",
+          "start": 10085,
+          "end": 10091
+        },
+        {
+          "title": "### 2026-12-01 22:21+08｜SRC-P17 CKSMH Android local admission USER_ATTESTED_PASS",
+          "start": 10092,
+          "end": 10097
+        },
+        {
+          "title": "### 2026-12-01 22:34+08｜SRC-P17 Owner-authorized CKSMH native one-shot grant sealed (OWNER_DIRECT)",
+          "start": 10098,
+          "end": 10105
+        },
+        {
+          "title": "### 2026-12-01 22:58+08｜SRC-P17 CKSMH native one-shot reconciliation (OWNER_DIRECT)",
+          "start": 10106,
+          "end": 10112
+        },
+        {
+          "title": "### 2026-12-01｜Owner-approved all-platform source strategy / SRC-P17 P0 alternative source foundation (OWNER_DIRECT)",
+          "start": 10113,
+          "end": 10120
+        },
+        {
+          "title": "### 2026-12-02 19:10+08｜SRC-P17 MOC same-UID LIST/DETAIL integration (OWNER_DIRECT)",
+          "start": 10121,
+          "end": 10128
+        },
+        {
+          "title": "### 2026-12-02｜SRC-P17 independently pinned MOC LIST native executor (OWNER_DIRECT)",
+          "start": 10129,
+          "end": 10137
+        },
+        {
+          "title": "### 2026-12-03 Asia/Taipei — SRC-P17 MOC conservative robots preflight (P0, OWNER_DIRECT)",
+          "start": 10138,
+          "end": 10145
+        }
+      ]
+    }
+  ]
+}
