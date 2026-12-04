@@ -4,9 +4,9 @@
 
 ## CURRENT（唯一交易入口，切換前須重新定位）
 - Source main 4d207948526cd6a6e8ecd79ecd1251dcf44b31e8；歷史協作 main：Preview 03e515d65e827d5ed67fe341d079907a96bf784a；ShowNews 85fed3e85ff5deff479a85b8d692aa9e6d2bdcad。
-- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD 576667bba269e2be17da86b0d3100c1c585140d9；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD 3628064edd9ae6d33bfc1358333c06d29c6c317f。各自 Base 不等於 main。
+- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD 01be2b99b4789b4f1c7d128c8b5bf6905b4d47e0；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD 235d9605759a0c6f87969667d93ef1263c6bb99a。各自 Base 不等於 main。
 - P0 SRC-P17／[#267](https://github.com/easonliu714/event_scraper_public/issues/267)：terminal verifier/Clock 修復已 ENGINEERING_PASS（HEAD d651cd8ff61a4a99e45a2ed132e0b3a280e2e755，[CI 47140652888](https://github.com/easonliu714/event_scraper_public/actions/runs/47140652888)，[closure](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7383530319)，[原治理增量](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5361-L5369)）。不重做。
-- 唯一 NEXT_ACTION：#267 MOC Toolkit 已提交、ZIP 本機完整性 PASS；exact-head CI 47264073818 step3 HOLD_UNAUTHORIZED_FORMAL_SCOPE（新增3個 Toolkit 檔案不在固定白名單）。禁止自行放寬；等待 Owner 明示決策，期間接續獨立 #273 語義/reader 工作。已驗收 admission/terminal/Clock 不重做。
+- 唯一 NEXT_ACTION：#267 MOC Toolkit CI 精確範圍修補 PASS（CI 47335886080），封裝/模擬 wrapper PASS，真實固定 checkout wrapper 與 Android 未驗；待獨立 Terms evidence 與實機 no-GET admission，無新 GET/Claim/pin 授權。等待期間續作 #273 其他來源語義及 reader 相容性。
 - Writer 唯一、每小時 :35 Asia/Taipei，Watchdog 停用；人工與自動分帳。HARD_HOLD_NO_PUBLICATION、舊 TWTC/CKSMH Grant 已消耗，保持 Claim/native_state。
 
 ## P30 產品父層（原始 Roadmap crosswalk）
@@ -62,7 +62,7 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 | MOC-ROBOTS | SRC-P17 | 既有授權與前置證據 | ENGINEERING_PASS | CI 47001409171; checkpoint 7362988976 | native scope not granted |
 | MOC-TERMINAL | SRC-P17 | MOC-ROBOTS | ENGINEERING_PASS | CI 47140652888; checkpoint 7383530319 | native authentication/remote Claim not established |
 | MOC-ADMISSION | SRC-P17 | MOC-TERMINAL | ENGINEERING_PASS | CI 47234639683; checkpoint 7396615574 | terms approval and native authorization absent |
-| MOC-TOOLKIT | SRC-P17 | MOC-ADMISSION | COMMIT_SCOPE_HOLD | sealed executable offline Toolkit, independent readback | no native GET |
+| MOC-TOOLKIT | SRC-P17 | MOC-ADMISSION | PACKAGING_CI_PASS_DEVICE_HOLD | sealed executable offline Toolkit, independent readback | no native GET |
 | MOC-LIST-NATIVE | SRC-P17 | MOC-TOOLKIT | HOLD | new owner grant, real device and independent receipt verification | independent scope, terms, claim and grant |
 | MOC-DETAIL-FIELD | SRC-P17 | MOC-LIST-NATIVE | HOLD | same UID DETAIL and field evidence; independent scope | current DETAIL OAS/auth UNKNOWN |
 | MOC-REVIEW-LKG | SRC-P17 | MOC-DETAIL-FIELD | OPEN | accepted field provenance and isolated LKG/CAS regression | not publication |
@@ -91,6 +91,26 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 | TWTC-FIELD-PUBLISH | SRC-P16 | TWTC-NEW-SCOPE | HOLD | same-ID DETAIL / independent FIELD, LKG, separate publication [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5176-L5182) | #266 remains OPEN |
 
 局部 DAG 驗證：12 unique nodes / 10 direct edges / acyclic / all references resolve。TPAC 其他 historical subgate、跨主機 rolling Claim、其餘 Source、完整 UI/API/JSON Schema、活躍 reader 仍須按 scope 定點核驗。不得將舊 issue closed 或歷史工程 PASS 當現行 source_ready。
+
+## KKTIX / ACCUPASS 當前關鍵語義 crosswalk（定位別名，不新增 Gate）
+#251、#252 仍 OPEN；隔離工程 PASS 不等於官方來源 E2E 或正式 FIELD。以下為具歷史證據的工作鏈，完整全域依賴與 reader 仍 HOLD。
+
+| 節點 | 父項 | 開始依賴 | 狀態 | Closure／DoD | HOLD／NEVER_RERUN |
+|---|---|---|---|---|---|
+| KKTIX-ADAPTER | SRC-P01 | 既有前置及安全准入 | ENGINEERING_PASS_SYNTHETIC | 45198918886 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5083-L5089) | historical 403; no retry |
+| KKTIX-CAS | SRC-P01 | KKTIX-ADAPTER | ENGINEERING_PASS_SYNTHETIC | 45199636994 / 45202508283 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5090-L5105) | retain sibling and listed DETAIL HOLD |
+| KKTIX-NATIVE-FIELD | SRC-P01 | KKTIX-CAS | HOLD | lawful raw pair and independent FIELD [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5106-L5113) | no new GET without scope |
+| ACCU-ADAPTER | SRC-P02 | 既有前置及安全准入 | ENGINEERING_PASS_SYNTHETIC | 45198918886 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5083-L5089) | no source-ready inference |
+| ACCU-CAS | SRC-P02 | ACCU-ADAPTER | ENGINEERING_PASS_SYNTHETIC | 45199636994 / 45202508283 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5090-L5105) | non-destructive CAS/rollback |
+| ACCU-URL | SRC-P02 | ACCU-CAS | ENGINEERING_PASS | 45316849537 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5114-L5122) | exact UTM/receipt rules, not live |
+| ACCU-INDEPENDENT-CLI | SRC-P02 | ACCU-URL | ENGINEERING_PASS | 45390291453 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5123-L5132) | no synthetic sibling required |
+| ACCU-PARTITION-UNION | SRC-P02 | ACCU-INDEPENDENT-CLI | ENGINEERING_PASS_SYNTHETIC | 45398731504 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5133-L5141) | no nationwide coverage claim |
+| ACCU-BACKLOG | SRC-P02 | ACCU-PARTITION-UNION | ENGINEERING_PASS_SYNTHETIC | 45516044929 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5142-L5150) | restart-safe inventory |
+| ACCU-FAIR-RETRY | SRC-P02 | ACCU-BACKLOG | ENGINEERING_PASS_SYNTHETIC | 45544989347 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5151-L5158) | no starvation, not native retry authority |
+| ACCU-SEALED-BATCH | SRC-P02 | ACCU-FAIR-RETRY | ENGINEERING_PASS_SYNTHETIC | 45622169287 [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5159-L5165) | archive locator, do not redo |
+| ACCU-NATIVE-FIELD | SRC-P02 | ACCU-SEALED-BATCH | HOLD | lawful complete raw pair, independent FIELD [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5159-L5165) | coverage UNKNOWN, no new GET/POST |
+
+局部 DAG：12 unique nodes / 10 direct edges / acyclic / all references resolve。已驗收 adapter/CAS/partition/backlog/fair retry/archive locator 不重做；沒有合法 raw bytes 不宣稱 LIVE，來源與發布授權獨立。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
