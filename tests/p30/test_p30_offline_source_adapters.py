@@ -1952,6 +1952,88 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             bad = subprocess.run(cmd + ["--candidate-root", td], capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0)
 
+    def test_moc_local_admission_pinned_terms_and_private_root_cli(self):
+        import shutil
+        from scripts import p30_offline_source_adapters as adapter
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            checkout = base / "checkout"
+            checkout.mkdir()
+            paths = ("scripts/p30_offline_source_adapters.py",
+                     "tests/p30/test_p30_offline_source_adapters.py")
+            for path, original in zip(paths, (Path(adapter.__file__), Path(__file__))):
+                dest = checkout / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(original, dest)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(checkout), *args],
+                                               text=True).strip()
+            git("init", "-q")
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "-c", "commit.gpgsign=false", "commit", "-qm", "MOC admission fixture")
+            head = git("rev-parse", "HEAD")
+            source_pin, test_pin = [git("rev-parse", "HEAD:" + path) for path in paths]
+            state = base / "moc-list-fixture"
+            state.mkdir(mode=0o700)
+            terms = base / "terms.txt"
+            raw = b"synthetic terms evidence; not authority"
+            terms.write_bytes(raw)
+            digest = hashlib.sha256(raw).hexdigest()
+            args = [sys.executable, "-m", "scripts.p30_offline_source_adapters",
+                    "--moc-local-admission-root", str(state),
+                    "--admission-checkout", str(checkout), "--admission-head", head,
+                    "--admission-source-blob", source_pin, "--admission-test-blob", test_pin,
+                    "--admission-run-id", "moc-list-fixture-001",
+                    "--admission-executor-id", "fixture-executor",
+                    "--moc-terms-file", str(terms), "--moc-terms-sha", digest]
+            def run(argv):
+                return subprocess.run(argv, cwd=checkout, capture_output=True, text=True)
+            def reject(argv, reason):
+                proc = run(argv)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(reason, proc.stderr)
+            if adapter.VENUE_NATIVE_OWNER_GRANT_SHA256 or adapter.MOC_LIST_OWNER_GRANT_SHA256:
+                reject(args, "MOC_LIST_ADMISSION_ACTIVE_GRANT_HOLD")
+                self.assertEqual(list(state.iterdir()), [])
+                return
+            proc = run(args)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            evidence = json.loads(proc.stdout)
+            self.assertEqual(evidence["provider"], "moc_open_data")
+            self.assertEqual(evidence["scope_authorization"], "NOT_GRANTED")
+            self.assertEqual(evidence["terms_review"], "OWNER_REVIEW_REQUIRED")
+            self.assertEqual(evidence["terms_evidence_sha256"], digest)
+            self.assertEqual(evidence["proposed_scope"]["same_id_detail"], 0)
+            self.assertEqual(evidence["source_gets"], 0)
+            for key in ("native_get_allowed", "formal_publish_allowed",
+                        "candidate_commit_allowed", "owner_pin_active",
+                        "robots404_review_approved"):
+                self.assertIs(evidence[key], False)
+            self.assertEqual((evidence["root_dev"], evidence["root_ino"]),
+                             (state.stat().st_dev, state.stat().st_ino))
+            self.assertEqual(evidence.pop("evidence_sha256"), adapter._venue_grant_sha(evidence))
+            reject(args + ["--candidate-root", str(state)], "CAS forbidden")
+            reject(args + ["--batch-limit", "1"], "CAS forbidden")
+            wrong = list(args)
+            wrong[wrong.index("--admission-head") + 1] = "0" * 40
+            reject(wrong, "MOC_LIST_ADMISSION_HEAD_HOLD")
+            terms.write_bytes(b"tampered")
+            reject(args, "MOC_LIST_ADMISSION_TERMS_MISMATCH_HOLD")
+            terms.write_bytes(raw)
+            alias = base / "terms-alias"
+            alias.symlink_to(terms)
+            wrong = list(args)
+            wrong[wrong.index("--moc-terms-file") + 1] = str(alias)
+            reject(wrong, "MOC_LIST_ADMISSION_TERMS_PATH_HOLD")
+            state.chmod(0o755)
+            reject(args, "MOC_LIST_ADMISSION_PRIVATE_ROOT_HOLD")
+            state.chmod(0o700)
+            marker = state / "consumed.json"
+            marker.write_bytes(b"retained")
+            reject(args, "MOC_LIST_ADMISSION_NONEMPTY_ROOT_HOLD")
+            self.assertEqual(marker.read_bytes(), b"retained")
+
     def test_cksmh_local_admission_cli_pinned_checkout_and_private_empty_state(self):
         import shutil
         from unittest.mock import patch
