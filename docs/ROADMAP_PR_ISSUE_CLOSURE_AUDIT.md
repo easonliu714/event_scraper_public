@@ -4,9 +4,9 @@
 
 ## CURRENT（唯一交易入口，切換前須重新定位）
 - Source main 4d207948526cd6a6e8ecd79ecd1251dcf44b31e8；歷史協作 main：Preview 03e515d65e827d5ed67fe341d079907a96bf784a；ShowNews 85fed3e85ff5deff479a85b8d692aa9e6d2bdcad。
-- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD e994acbe60acfa7aa544e1d3f7f0b0f5023e98af；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD ded0aae5dd3c401bdef77b108e7184baefb9b3c5。各自 Base 不等於 main。
+- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD e994acbe60acfa7aa544e1d3f7f0b0f5023e98af；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD 3628064edd9ae6d33bfc1358333c06d29c6c317f。各自 Base 不等於 main。
 - P0 SRC-P17／[#267](https://github.com/easonliu714/event_scraper_public/issues/267)：terminal verifier/Clock 修復已 ENGINEERING_PASS（HEAD d651cd8ff61a4a99e45a2ed132e0b3a280e2e755，[CI 47140652888](https://github.com/easonliu714/event_scraper_public/actions/runs/47140652888)，[closure](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7383530319)，[原治理增量](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5361-L5369)）。不重做。
-- 唯一 NEXT_ACTION：[#267 OWNER_WORK_ORDER](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7383547770) 的 MOC root/terms admission 已提交 Source/Test，依 [checkpoint](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7396558443) 讀 [CI 47234639683](https://github.com/easonliu714/event_scraper_public/actions/runs/47234639683)，截至本次候選提交前為 IN_PROGRESS；FAIL 修首因，PASS 獨立讀回並同步 #8，續作 Toolkit。無新 GET/DETAIL/Claim/pin 授權；候選不取代 live 工單。
+- 唯一 NEXT_ACTION：[#267 工單 7383547770](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7383547770) MOC admission 已 ENGINEERING_PASS，[CI 47234639683](https://github.com/easonliu714/event_scraper_public/actions/runs/47234639683)、[closure 7396615574](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7396615574)；直接續作可執行 Termux Toolkit。新 native GET/Claim/pin/Terms approval 仍未授權；勿重做 admission/terminal/Clock。
 - Writer 唯一、每小時 :35 Asia/Taipei，Watchdog 停用；人工與自動分帳。HARD_HOLD_NO_PUBLICATION、舊 TWTC/CKSMH Grant 已消耗，保持 Claim/native_state。
 
 ## P30 產品父層（原始 Roadmap crosswalk）
@@ -61,7 +61,7 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 |---|---|---|---|---|---|
 | MOC-ROBOTS | SRC-P17 | 既有授權與前置證據 | ENGINEERING_PASS | CI 47001409171; checkpoint 7362988976 | native scope not granted |
 | MOC-TERMINAL | SRC-P17 | MOC-ROBOTS | ENGINEERING_PASS | CI 47140652888; checkpoint 7383530319 | native authentication/remote Claim not established |
-| MOC-ADMISSION | SRC-P17 | MOC-TERMINAL | COMMIT_CI_PENDING | CI 47234639683; checkpoint 7396558443 | terms approval and native authorization absent |
+| MOC-ADMISSION | SRC-P17 | MOC-TERMINAL | ENGINEERING_PASS | CI 47234639683; checkpoint 7396615574 | terms approval and native authorization absent |
 | MOC-TOOLKIT | SRC-P17 | MOC-ADMISSION | OPEN | sealed executable offline Toolkit, independent readback | no native GET |
 | MOC-LIST-NATIVE | SRC-P17 | MOC-TOOLKIT | HOLD | new owner grant, real device and independent receipt verification | independent scope, terms, claim and grant |
 | MOC-DETAIL-FIELD | SRC-P17 | MOC-LIST-NATIVE | HOLD | same UID DETAIL and field evidence; independent scope | current DETAIL OAS/auth UNKNOWN |
@@ -90,3 +90,5 @@ HTTP/LIST/DETAIL/IDENTITY/FIELD/GOLDEN/PUBLICATION 分層；CI/mock 不代替 na
 - [原始新來源政策及最近證據](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5271-L5360)。
 - [全章節定位與原始 pins](https://github.com/easonliu714/event_scraper_public/blob/384cca98c82643805601c18f8e4ec29a75668d06/governance/archive/EVENTRADAR_CANONICAL_LOCATOR_a9a0839.json)，只按 key/range 讀，不是新權威。
 - 對應架構同路徑 `docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md`。切換前補全部現行子 Gate 語義、closure/依賴 DAG、讀取器相容性驗證及 Owner 授權；候選本身不得作為施工或發布准入。
+
+- 本輪新增准入工程結案定位（不取代歷史原文）：[現行增量](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5370-L5377)。

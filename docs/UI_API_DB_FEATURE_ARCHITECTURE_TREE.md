@@ -32,8 +32,10 @@
 
 ## MOC 當前接點
 `run_moc_list_native_once()` → sealed pending/http/response/completed_at/raw/review/result → `verify_moc_list_terminal_receipt()`／`--moc-terminal-root`：offline integrity REVIEW 已 ENGINEERING_PASS，不能認證裝置或真實遠端 Claim；[CI 47140652888](https://github.com/easonliu714/event_scraper_public/actions/runs/47140652888)、[現行原文](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10146-L10154)。
-新 `collect_moc_list_local_admission()`／`--moc-local-admission-root`：只讀獨立 checkout HEAD/Source/Test pin、MOC 專屬 private empty root dev/ino、獨立 terms bytes SHA256；不核准 terms/404、不產生 grant/claim、不寫 root、不 GET/DETAIL/CAS/publish。Source/Test 已提交，CI 尚待驗收；以 Roadmap CURRENT 為唯一動態交易入口。下游 Toolkit/Owner approval/native LIST/DETAIL/Field/LKG 分別驗收。
+新 `collect_moc_list_local_admission()`／`--moc-local-admission-root`：只讀獨立 checkout HEAD/Source/Test pin、MOC 專屬 private empty root dev/ino、獨立 terms bytes SHA256；不核准 terms/404、不產生 grant/claim、不寫 root、不 GET/DETAIL/CAS/publish。Source/Test 已提交且 CI 47234639683 SUCCESS（38 adapter tests、31 steps），closure 7396615574；以 Roadmap CURRENT 為唯一動態交易入口。下游 Toolkit/Owner approval/native LIST/DETAIL/Field/LKG 分別驗收。
 
 ## 原始證據索引與候選限制
 完整 [Architecture 歷史原文](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md)， [P24 功能樹](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1444-L1804)，[全章節 locator](https://github.com/easonliu714/event_scraper_public/blob/384cca98c82643805601c18f8e4ec29a75668d06/governance/archive/EVENTRADAR_CANONICAL_LOCATOR_a9a0839.json)。
 本候選未完成所有歷史細項 API/Schema/Source/Test 語義映射與實際活躍 reader 相容性證明。保留原文與 pins；未經完成 DoD 及獨立 Owner 明示授權不可替換 PR #8 或 main。產品施工不阻斷。
+
+- 本輪新增准入工程結案定位（不取代歷史原文）：[現行增量](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10155-L10162)。
