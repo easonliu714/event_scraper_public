@@ -31,7 +31,8 @@
 | Repo 依賴 | Source 正式唯一 PWA；Preview/ShowNews 歷史相容與整併 | 不刪除，不自行部署 |
 
 ## MOC 當前接點
-`run_moc_list_native_once()` → sealed pending/http/response/completed_at/raw/review/result → `verify_moc_list_terminal_receipt()`／`--moc-terminal-root`，僅完整 success receipt offline integrity REVIEW，不認證裝置或真實遠端 Claim。PR #243 HEAD 46a38bb… Source/Test commit 已讀回，CI FAIL（Roadmap CURRENT）；待修測試，root/terms/Toolkit、新 source grant、DETAIL OAS/auth 均未驗。無新官方 GET、CAS、正式發布。詳 [原 MOC 策略及前置架構](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10113-L10145)。
+`run_moc_list_native_once()` → sealed pending/http/response/completed_at/raw/review/result → `verify_moc_list_terminal_receipt()`／`--moc-terminal-root`：offline integrity REVIEW 已 ENGINEERING_PASS，不能認證裝置或真實遠端 Claim；[CI 47140652888](https://github.com/easonliu714/event_scraper_public/actions/runs/47140652888)、[現行原文](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10146-L10154)。
+新 `collect_moc_list_local_admission()`／`--moc-local-admission-root`：只讀獨立 checkout HEAD/Source/Test pin、MOC 專屬 private empty root dev/ino、獨立 terms bytes SHA256；不核准 terms/404、不產生 grant/claim、不寫 root、不 GET/DETAIL/CAS/publish。Source/Test 已提交，CI 尚待驗收；以 Roadmap CURRENT 為唯一動態交易入口。下游 Toolkit/Owner approval/native LIST/DETAIL/Field/LKG 分別驗收。
 
 ## 原始證據索引與候選限制
 完整 [Architecture 歷史原文](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md)， [P24 功能樹](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1444-L1804)，[全章節 locator](https://github.com/easonliu714/event_scraper_public/blob/384cca98c82643805601c18f8e4ec29a75668d06/governance/archive/EVENTRADAR_CANONICAL_LOCATOR_a9a0839.json)。

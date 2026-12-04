@@ -4,9 +4,9 @@
 
 ## CURRENT（唯一交易入口，切換前須重新定位）
 - Source main 4d207948526cd6a6e8ecd79ecd1251dcf44b31e8；歷史協作 main：Preview 03e515d65e827d5ed67fe341d079907a96bf784a；ShowNews 85fed3e85ff5deff479a85b8d692aa9e6d2bdcad。
-- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD 46a38bb68650ad79dbcad2105b4fe8207a380c37；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD a9a0839c7cb10aa97a4555ca587473de831174d2。各自 Base 不等於 main。
-- P0 SRC-P17／[#267](https://github.com/easonliu714/event_scraper_public/issues/267)：MOC LIST terminal verifier Source/Test 已提交；exact-head [CI 47106898493](https://github.com/easonliu714/event_scraper_public/actions/runs/47106898493) FAIL，job 144255000135 step 5 Clock NameError。不得重做 verifier。
-- 唯一 NEXT_ACTION：既有 [OWNER_WORK_ORDER](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7379583774) 優先，依最新 [AGENT_CHECKPOINT](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7378494499) 續作 CI 首因修復→exact-head CI→雙治理同步。最新 Issue/HEAD 漂移須重定位；下游 root/terms、Toolkit，真實 GET/DETAIL 未授權。
+- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD e994acbe60acfa7aa544e1d3f7f0b0f5023e98af；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD ded0aae5dd3c401bdef77b108e7184baefb9b3c5。各自 Base 不等於 main。
+- P0 SRC-P17／[#267](https://github.com/easonliu714/event_scraper_public/issues/267)：terminal verifier/Clock 修復已 ENGINEERING_PASS（HEAD d651cd8ff61a4a99e45a2ed132e0b3a280e2e755，[CI 47140652888](https://github.com/easonliu714/event_scraper_public/actions/runs/47140652888)，[closure](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7383530319)，[原治理增量](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5361-L5369)）。不重做。
+- 唯一 NEXT_ACTION：[#267 OWNER_WORK_ORDER](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7383547770) 的 MOC root/terms admission 已提交 Source/Test，依 [checkpoint](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7396558443) 讀 [CI 47234639683](https://github.com/easonliu714/event_scraper_public/actions/runs/47234639683)，截至本次候選提交前為 IN_PROGRESS；FAIL 修首因，PASS 獨立讀回並同步 #8，續作 Toolkit。無新 GET/DETAIL/Claim/pin 授權；候選不取代 live 工單。
 - Writer 唯一、每小時 :35 Asia/Taipei，Watchdog 停用；人工與自動分帳。HARD_HOLD_NO_PUBLICATION、舊 TWTC/CKSMH Grant 已消耗，保持 Claim/native_state。
 
 ## P30 產品父層（原始 Roadmap crosswalk）
@@ -53,6 +53,24 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 | SRC-V-TMC | 台北流行音樂中心 TMC | [#272](https://github.com/easonliu714/event_scraper_public/issues/272) | OPEN（Issue 狀態；產品閉環未採認） | [原列](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4927) |
 
 共用開始條件：來源專屬准入/授權、URL、robots、Claim、budget、時效。依序 LIST→DETAIL/IDENTITY→FIELD→Quality→REVIEW/LKG；獨立 Publisher/正式 Pages/Android 條件達成才可依 Owner 授權結案。Issue open/closed 本身不是驗收證據。其他 22 個來源的最新欄位與子 Gate 狀態須按 Issue/CI 定點讀取；不把歷史 OPEN/SOURCE_READY HOLD 當最新 HTTP 結果。Publisher [#248](https://github.com/easonliu714/event_scraper_public/issues/248) OPEN，無正式啟用授權。詳 [原五步循環](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4929-L4942)。
+
+## SRC-P17 當前子任務語義 crosswalk（定位別名，不新增 Gate／Issue）
+所有子項屬 #267；父項開始與結案分離。依賴僅此鏈，不表示全部來源須等候；歷史 PASS scope 不擴張。資料已核對 #8 最新增量；別名不是歷史原始 Gate ID。
+
+| 工作節點 | 父項 | 直接開始依賴 | 狀態 | DoD／Closure locator | HOLD／限制 |
+|---|---|---|---|---|---|
+| MOC-ROBOTS | SRC-P17 | 既有授權與前置證據 | ENGINEERING_PASS | CI 47001409171; checkpoint 7362988976 | native scope not granted |
+| MOC-TERMINAL | SRC-P17 | MOC-ROBOTS | ENGINEERING_PASS | CI 47140652888; checkpoint 7383530319 | native authentication/remote Claim not established |
+| MOC-ADMISSION | SRC-P17 | MOC-TERMINAL | COMMIT_CI_PENDING | CI 47234639683; checkpoint 7396558443 | terms approval and native authorization absent |
+| MOC-TOOLKIT | SRC-P17 | MOC-ADMISSION | OPEN | sealed executable offline Toolkit, independent readback | no native GET |
+| MOC-LIST-NATIVE | SRC-P17 | MOC-TOOLKIT | HOLD | new owner grant, real device and independent receipt verification | independent scope, terms, claim and grant |
+| MOC-DETAIL-FIELD | SRC-P17 | MOC-LIST-NATIVE | HOLD | same UID DETAIL and field evidence; independent scope | current DETAIL OAS/auth UNKNOWN |
+| MOC-REVIEW-LKG | SRC-P17 | MOC-DETAIL-FIELD | OPEN | accepted field provenance and isolated LKG/CAS regression | not publication |
+
+- 依賴檢查：7 個唯一節點、6 條直接依賴、無循環、無缺失引用（僅此當前鏈）。
+- NEVER_RERUN：已驗收 robots、terminal verifier/Clock 原 scope；舊 TWTC/CKSMH grant 永久消耗，保留 Claim/native_state。不得將新本機 evidence 當 Owner terms approval 或 source GET。
+- 來源原文：[現行增量](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5361-L5369)；[架構增量](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10146-L10154)。舊 archive pins 不變。
+- 其餘來源最新子 Gate/Closure、完整 UI/API/JSON Schema 與活躍 reader 仍未全量語義核驗；GOV-02 HOLD，禁止切換。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
