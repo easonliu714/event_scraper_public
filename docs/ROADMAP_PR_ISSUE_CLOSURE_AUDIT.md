@@ -4,9 +4,9 @@
 
 ## CURRENT（唯一交易入口，切換前須重新定位）
 - Source main 4d207948526cd6a6e8ecd79ecd1251dcf44b31e8；歷史協作 main：Preview 03e515d65e827d5ed67fe341d079907a96bf784a；ShowNews 85fed3e85ff5deff479a85b8d692aa9e6d2bdcad。
-- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD 01be2b99b4789b4f1c7d128c8b5bf6905b4d47e0；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD 235d9605759a0c6f87969667d93ef1263c6bb99a。各自 Base 不等於 main。
+- 工程 Draft [#243](https://github.com/easonliu714/event_scraper_public/pull/243) HEAD 4f8dce726b961a2ae1d732e502acc98d4b83e2f2；治理 Draft [#8](https://github.com/easonliu714/event_scraper_public/pull/8) HEAD 2f032ef5df3cab84d38b006b5be14f5b1df88e6e。各自 Base 不等於 main。
 - P0 SRC-P17／[#267](https://github.com/easonliu714/event_scraper_public/issues/267)：terminal verifier/Clock 修復已 ENGINEERING_PASS（HEAD d651cd8ff61a4a99e45a2ed132e0b3a280e2e755，[CI 47140652888](https://github.com/easonliu714/event_scraper_public/actions/runs/47140652888)，[closure](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7383530319)，[原治理增量](https://github.com/easonliu714/event_scraper_public/blob/ded0aae5dd3c401bdef77b108e7184baefb9b3c5/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5361-L5369)）。不重做。
-- 唯一 NEXT_ACTION：#267 MOC Toolkit CI 精確範圍修補 PASS（CI 47335886080），封裝/模擬 wrapper PASS，真實固定 checkout wrapper 與 Android 未驗；待獨立 Terms evidence 與實機 no-GET admission，無新 GET/Claim/pin 授權。等待期間續作 #273 其他來源語義及 reader 相容性。
+- 唯一 NEXT_ACTION：#267 MOC 原始 Toolkit 固定 checkout Linux wrapper 已 ENGINEERING_PASS（[CI 47455808675](https://github.com/easonliu714/event_scraper_public/actions/runs/47455808675)，[現行增量](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5386-L5392)）；Android no-GET admission／獨立 Terms 仍 HOLD，無新 GET/Claim/pin 授權。當前可施工工單 #273：完成其餘來源語義與未掃描活躍 reader，勿重做已完成工作。
 - Writer 唯一、每小時 :35 Asia/Taipei，Watchdog 停用；人工與自動分帳。HARD_HOLD_NO_PUBLICATION、舊 TWTC/CKSMH Grant 已消耗，保持 Claim/native_state。
 
 ## P30 產品父層（原始 Roadmap crosswalk）
@@ -62,7 +62,7 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 | MOC-ROBOTS | SRC-P17 | 既有授權與前置證據 | ENGINEERING_PASS | CI 47001409171; checkpoint 7362988976 | native scope not granted |
 | MOC-TERMINAL | SRC-P17 | MOC-ROBOTS | ENGINEERING_PASS | CI 47140652888; checkpoint 7383530319 | native authentication/remote Claim not established |
 | MOC-ADMISSION | SRC-P17 | MOC-TERMINAL | ENGINEERING_PASS | CI 47234639683; checkpoint 7396615574 | terms approval and native authorization absent |
-| MOC-TOOLKIT | SRC-P17 | MOC-ADMISSION | PACKAGING_CI_PASS_DEVICE_HOLD | sealed executable offline Toolkit, independent readback | no native GET |
+| MOC-TOOLKIT | SRC-P17 | MOC-ADMISSION | LINUX_WRAPPER_PASS_DEVICE_HOLD | sealed executable offline Toolkit, independent readback | no native GET |
 | MOC-LIST-NATIVE | SRC-P17 | MOC-TOOLKIT | HOLD | new owner grant, real device and independent receipt verification | independent scope, terms, claim and grant |
 | MOC-DETAIL-FIELD | SRC-P17 | MOC-LIST-NATIVE | HOLD | same UID DETAIL and field evidence; independent scope | current DETAIL OAS/auth UNKNOWN |
 | MOC-REVIEW-LKG | SRC-P17 | MOC-DETAIL-FIELD | OPEN | accepted field provenance and isolated LKG/CAS regression | not publication |
@@ -111,6 +111,11 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 | ACCU-NATIVE-FIELD | SRC-P02 | ACCU-SEALED-BATCH | HOLD | lawful complete raw pair, independent FIELD [原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5159-L5165) | coverage UNKNOWN, no new GET/POST |
 
 局部 DAG：12 unique nodes / 10 direct edges / acyclic / all references resolve。已驗收 adapter/CAS/partition/backlog/fair retry/archive locator 不重做；沒有合法 raw bytes 不宣稱 LIVE，來源與發布授權獨立。
+
+## GOV-02 相容性增量（非新產品 Gate）
+- 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
+- 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
+- 31 個既有局部語義節點／26 條直接依賴維持，未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
