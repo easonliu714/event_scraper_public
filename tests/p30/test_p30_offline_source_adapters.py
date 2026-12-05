@@ -1952,6 +1952,80 @@ class TwoProviderOfflineAdapterTests(unittest.TestCase):
             bad = subprocess.run(cmd + ["--candidate-root", td], capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0)
 
+    def test_moc_toolkit_v100_real_pinned_checkout_wrapper(self):
+        # Exercise the shipped wrapper without changing its pins or mocking git/python.
+        # CI has full history; a missing historical object must fail, not silently skip.
+        # Terms are synthetic local bytes only, never source authorization.
+        import os
+        from scripts import p30_offline_source_adapters as adapter
+        repo = Path(__file__).resolve().parents[2]
+        wrapper = repo / "toolkits/p0_moc_list_local_admission_v100/run_admission.sh"
+        pinned_head = "e994acbe60acfa7aa544e1d3f7f0b0f5023e98af"
+        pinned_source = "b78c8d1bbafc57ef4f37f2db1d3f0393b67637af"
+        pinned_test = "fb6a08c4269c3d9654b3313a1d7f5100133b598b"
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("GIT_", "PYTHON"))}
+        env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0",
+                   GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
+                   PATH=str(Path(sys.executable).parent) + os.pathsep + env["PATH"])
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", *args],
+                check=True, capture_output=True, text=True, env=env, timeout=60
+            ).stdout.strip()
+
+        self.assertTrue(wrapper.is_file())
+        self.assertEqual(git("rev-parse", pinned_head + ":scripts/p30_offline_source_adapters.py"),
+                         pinned_source)
+        self.assertEqual(git("rev-parse", pinned_head + ":tests/p30/test_p30_offline_source_adapters.py"),
+                         pinned_test)
+        with tempfile.TemporaryDirectory(prefix="eventradar-moc-wrapper-") as td:
+            base = Path(td).resolve()
+            checkout = base / "checkout"
+            state = base / "moc-list-wrapper-fixture"
+            state.mkdir(mode=0o700)
+            terms = base / "terms.txt"
+            raw = b"synthetic local terms fixture; no official authority"
+            terms.write_bytes(raw)
+            digest = hashlib.sha256(raw).hexdigest()
+            # Existing local objects only; no fetch, official GET, grant or Claim.
+            git("worktree", "add", "--detach", str(checkout), pinned_head)
+            try:
+                args = ["bash", str(wrapper), str(checkout), str(state), str(terms),
+                        digest, "moc-list-wrapper-fixture"]
+                def run():
+                    return subprocess.run(args, cwd=base, env=env,
+                                          capture_output=True, text=True, timeout=45)
+                result = run()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                evidence = json.loads(result.stdout)
+                self.assertEqual(evidence["decision"], "LOCAL_ADMISSION_EVIDENCE_ONLY")
+                self.assertEqual(evidence["source_head"], pinned_head)
+                self.assertEqual(evidence["source_blob"], pinned_source)
+                self.assertEqual(evidence["test_blob"], pinned_test)
+                self.assertEqual(evidence["terms_evidence_sha256"], digest)
+                self.assertEqual(evidence["scope_authorization"], "NOT_GRANTED")
+                self.assertEqual(evidence["terms_review"], "OWNER_REVIEW_REQUIRED")
+                self.assertEqual(evidence["source_gets"], 0)
+                self.assertEqual(evidence["proposed_scope"]["same_id_detail"], 0)
+                for key in ("native_get_allowed", "formal_publish_allowed",
+                            "candidate_commit_allowed", "owner_pin_active",
+                            "robots404_review_approved"):
+                    self.assertIs(evidence[key], False)
+                self.assertEqual(evidence.pop("evidence_sha256"),
+                                 adapter._venue_grant_sha(evidence))
+                self.assertEqual(list(state.iterdir()), [])
+                terms.write_bytes(b"tampered local terms fixture")
+                rejected = run()
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn("MOC_LIST_ADMISSION_TERMS_MISMATCH_HOLD", rejected.stderr)
+                self.assertEqual(list(state.iterdir()), [])
+                print("PASS_REAL_PINNED_MOC_TOOLKIT_WRAPPER_SYNTHETIC_TERMS_NO_GET")
+            finally:
+                # Remove only the temporary checkout created by this test.
+                git("worktree", "remove", str(checkout))
+
     def test_moc_local_admission_pinned_terms_and_private_root_cli(self):
         import shutil
         from scripts import p30_offline_source_adapters as adapter
