@@ -44,6 +44,12 @@
 - ACCUPASS：exact URL/UTM receipt → independent provider CLI → sealed partition union → persistent inventory/backlog → fair attempts → archive locator fixed batch。CI 45316849537/45390291453/45398731504/45516044929/45544989347/45622169287；[原文](https://github.com/easonliu714/event_scraper_public/blob/3628064edd9ae6d33bfc1358333c06d29c6c317f/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5114-L5165)。全部工程證據仍非官方新來源/全台 coverage/正式 FIELD，未授權擷取或發布。
 - 本輪 MOC Toolkit exact CI 47335886080 與封裝驗收邊界：[現行增量](https://github.com/easonliu714/event_scraper_public/blob/235d9605759a0c6f87969667d93ef1263c6bb99a/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10163-L10170)；不重做前置 admission。
 
+## OPENTIX Adapter／Receipt／Publisher REVIEW 路徑（局部固定 Source crosswalk）
+- Native exact `/event/2070446724700692480`：[`exact_href`／`EventLocal`／`inspect_pair`／`explicit_robots_allow`／`run_line_once`](https://github.com/easonliu714/event_scraper_public/blob/fa84f9b819bd4be91463d74c96e0aca4447e99d1/scripts/p30_ab_opentix_ticc_native_once.py#L49-L179)，blob 6302de4c105a79ffcffd01de284666bb94334b57；歷史 CI 42384342638，一次性已消耗，raw HTML 未保存，非現時 FIELD。
+- Caller bridge：[`build_review_envelope`／`_validate_snapshot`](https://github.com/easonliu714/event_scraper_public/blob/de40a27e4909d0faaeb015d2ea34b3e21c17df4f/scripts/p30_review_bridge.py#L51-L185)，blob 608aad1cbdbc9f87a0e7957c625d6d551fc44a20；A_OPENTIX 維持 CALLER_SUPPLIED_NOT_NATIVE，非 native body。
+- Sealed receipt：[`audit_opentix_native_sealed_archive`／`persist_opentix_2070_receipt_lkg`](https://github.com/easonliu714/event_scraper_public/blob/0ad57226c58a1c154cb9c79bd1fa63544e1420f3/scripts/p30_source_stream_gate.py#L1576-L1693)，blob e29fb19618908263015ade3254c56244d87e4763；CI 42436553885，receipt-only LKG=1、Body LKG=0，不具新鮮度或獨立 FIELD。
+- Publisher isolated dryrun：[`identity`／`verified_shape`／`review_bridge_only`／`plan`](https://github.com/easonliu714/event_scraper_public/blob/7a21da8ffb0945caa4e1e51cc50fdabc66987ff1/scripts/p30_daily_publisher_dryrun.py#L20-L143)，blob 7a3c0c3a5b7a8d89dac21e98a22507b1400f393c；CI 42746614582，A_OPENTIX REVIEW envelope 與 shape_valid/would_add 分離。正式資料、UI/API/Schema 未變，完整 reader compatibility 尚未驗。#255 仍 OPEN；HARD_HOLD_NO_PUBLICATION。
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 

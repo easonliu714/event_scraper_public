@@ -112,10 +112,25 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 局部 DAG：12 unique nodes / 10 direct edges / acyclic / all references resolve。已驗收 adapter/CAS/partition/backlog/fair retry/archive locator 不重做；沒有合法 raw bytes 不宣稱 LIVE，來源與發布授權獨立。
 
+## OPENTIX 關鍵語義 crosswalk（定位別名，不新增 Gate）
+#255 OPEN；父項 SRC-P05 的產品結案仍 HOLD。歷史實際 native event 2070446724700692480 與 rendered、caller fixture、receipt-only LKG 分層；不擴張證據。下列為局部直接開始依賴，不等於父 Gate 結案。
+
+| 節點 | 父項 | 開始依賴 | 狀態 | Closure／DoD | HOLD／NEVER_RERUN |
+|---|---|---|---|---|---|
+| OPENTIX-NATIVE-2070 | SRC-P05 | 既有前置及安全准入 | HISTORICAL_NATIVE_REVIEW | CI 42384342638 / Artifact 13578708475; 1 same-ID LIST/DETAIL, title REVIEW [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4148-L4154) | raw HTML not retained; consumed one-shot NEVER_RERUN |
+| OPENTIX-REVIEW-BRIDGE | SRC-P05 | OPENTIX-NATIVE-2070 | ENGINEERING_PASS_CALLER_ONLY | CI 42389202379; source-bound A_OPENTIX [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4156-L4166) | caller bytes not native; accepted FIELD=0 |
+| OPENTIX-RECEIPT-LKG | SRC-P05 | OPENTIX-NATIVE-2070 | ENGINEERING_PASS_RECEIPT_ONLY | CI 42436553885 / Artifact 13598854175; receipt LKG=1, body=0 [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4280-L4288) | sealed-time only; no replay consumed GET |
+| OPENTIX-RENDERED-AUTHORITY | SRC-P05 | OPENTIX-NATIVE-2070 | HISTORICAL_RENDERED_REVIEW | same event 2070446724700692480 title/organizer/hall; CI 42477808432 engineering separate [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4384-L4392) | no raw SHA/native/new FIELD; no Session inference |
+| OPENTIX-DRYRUN | SRC-P05 | OPENTIX-REVIEW-BRIDGE | ENGINEERING_PASS_REVIEW_ONLY | PR #246 CI 42746614582 17/17; review_bridge_only [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4653-L4660) | no would_add or formal publication; first failure CI 42746580130 preserved |
+| OPENTIX-NATIVE-FIELD | SRC-P05 | OPENTIX-RECEIPT-LKG, OPENTIX-RENDERED-AUTHORITY | HOLD | new independently authorized lawful raw pair and exact field authority [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4280-L4288) | no fresh GET without scope; no body invented |
+| OPENTIX-PUBLISH | SRC-P05 | OPENTIX-NATIVE-FIELD, OPENTIX-DRYRUN | HOLD | independent LKG/CAS/rollback, Golden, Owner release, Pages/Android [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4653-L4660) | HARD_HOLD_NO_PUBLICATION; #255 remains OPEN |
+
+局部 DAG：7 unique nodes / 8 direct edges / acyclic / all references resolve；duplicate、cycle、missing reference 三項負測試拒絕。#255 [原始 DoD](https://github.com/easonliu714/event_scraper_public/issues/255) 要求可重複多活動 LIST→DETAIL→FIELD、LKG/CAS/rollback 與獨立正式發布驗收；此局部 crosswalk 不代表完成。原始歷史與失敗保留；不重做已消耗 OPENTIX one-shot、receipt-only persistence 或已驗 dryrun。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
-- 31 個既有局部語義節點／26 條直接依賴維持，未映射來源與未掃描 reader 仍 HOLD；無切換授權。
+- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
