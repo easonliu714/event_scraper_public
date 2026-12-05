@@ -158,10 +158,29 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 局部 DAG：23 unique nodes / 31 direct edges / acyclic / references resolve；duplicate、cycle、missing reference 負測試拒絕。L9-D～U 的歷史 CI ID 按現行原文保留；本輪以 PR-event 查詢 F/H/U 未回傳 runs，未宣稱重新驗證該三組 CI 或 artifacts。#214 exact-head PR CI 41339576641/job124946523282 SUCCESS（本輪讀回）。#262 [DoD](https://github.com/easonliu714/event_scraper_public/issues/262) 仍要求合法可重複多活動同 ID E2E/獨立 FIELD/CAS/LKG/rollback，及獨立發布授權。不得重跑已驗歷史診斷、不得繞過互動/登入/checkout 或以全頁 regex 補欄位。
 
+## tixCraft 關鍵語義 crosswalk（既有 Gate 定位別名，不新增 Issue）
+#253 / SRC-P03 OPEN；歷史 403 是正常來源存取阻塞而非零活動。不同活動及跨來源票務產品各自取證；下表直接依賴僅為局部 evidence/施工關係，非歷史 PR base 或全域 DAG。MINHYUN-403 是 REVIEW 隔離整合時須保留的負證據，不是成功准入條件。
+
+| 節點 | 父項 | 開始依賴 | 狀態 | Closure／DoD | HOLD／NEVER_RERUN |
+|---|---|---|---|---|---|
+| TIX-HTTP-BASELINE | SRC-P03 | 既有前置及安全准入 | HISTORICAL_HTTP403 | #253 historical 2026-10-26 HTTP403 [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4905-L4916) | no current availability/empty inventory inference |
+| TIX-WTE-VIP | SRC-P03 | 既有前置及安全准入 | ENGINEERING_PASS_INDEXED_REVIEW | #223 CI 41391342897; 11 receipts; 26_wte vs 26_wte_v [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L2619-L2668) | VIP upgrade/fee ≠ admission; year contradiction HOLD; no numeric zero as missing |
+| TIX-FOREVER-SHUTTLE | SRC-P03 | 既有前置及安全准入 | ENGINEERING_PASS_INDEXED_REVIEW | #230 CI 41410874511; 8 receipts; 26_forever vs 26_busffdome [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L2708-L2709) | transport/accessible tier/fee ≠ general price; release ≠ show/current stock |
+| TIX-YOUNGK | SRC-P03 | 既有前置及安全准入 | HISTORICAL_INDEXED_REVIEW | 26_youngk 11/28 added show vs 11/29; general/VIP/system fee separate [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3651-L3658) | not native receipt or accepted FIELD |
+| TIX-MINHYUN-403 | SRC-P03 | 既有前置及安全准入 | NATIVE_POLICY_STOP | 26_minhyun 1 robots attempt HTTP403; LIST/DETAIL/identity/FIELD/LKG=0; CI 42132813158 artifact 13464445805 (historical evidence) [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3735-L3743) | NEVER_RERUN consumed probe; no bypass |
+| TIX-AFTP-ADAPTER | SRC-P03 | 既有前置及安全准入 | ENGINEERING_PASS_INDEXED_ONLY | A_TIXCRAFT exact_detail/inspect_pair; 26_aftp; CI 42199824066 (historical evidence) [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3835-L3842) | no native receipt; reject foreign host/id/session |
+| TIX-AFTP-403 | SRC-P03 | TIX-AFTP-ADAPTER | NATIVE_POLICY_STOP | CI 42205938533 artifact 13495839026; 1 robots attempt 403, no LIST/DETAIL [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3843-L3848) | NEVER_RERUN consumed marker; CI SUCCESS ≠ source success |
+| TIX-MINHYUN-REVIEW-PIPELINE | SRC-P03 | TIX-MINHYUN-403 | ENGINEERING_PASS_CALLER_ONLY | CI 42461218668; 306 tests; caller HTML into REVIEW/CAS [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4343-L4351) | no repeated GET, no native FIELD or Body LKG |
+| TIX-NEW-SCOPE | SRC-P03 | 既有前置及安全准入 | HOLD | independently lawful source-specific terms/robots/claim/budget + Owner authorization; resolve previous stops [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4359-L4361) | 403/429 STOP; do not retry consumed probe; cached robots not authority |
+| TIX-NATIVE-FIELD | SRC-P03 | TIX-NEW-SCOPE | HOLD | repeatable LIST→same-ID DETAIL→independent role evidence; conflict quarantine [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4343-L4351) | #253 product DoD; no current accepted field |
+| TIX-PUBLISH | SRC-P03 | TIX-NATIVE-FIELD | HOLD | shared quality/LKG/CAS/rollback + independent Owner release/Pages/Android [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4905-L4916) | HARD_HOLD_NO_PUBLICATION; #253 OPEN |
+
+局部 DAG：11 unique nodes / 4 direct edges / acyclic / references resolve；duplicate、cycle、missing reference 三項負測試拒絕。#223/#230/#236 四個固定 HEAD PR-event CI 41391342897、41410874511、42205938533、42461218668 本輪獨立查詢 SUCCESS；其他歷史 CI/Artifact 按原文保留，未重下載、未重跑。#253 [原始 DoD](https://github.com/easonliu714/event_scraper_public/issues/253) 仍要求可重複多活動同 ID E2E/獨立 FIELD/CAS/LKG/rollback 及獨立發布授權。禁止把索引頁或 caller HTML 當新 native receipt、將折扣/套票/交通/手續費當入場價格，或從售票/釋票推導演出/庫存；兩次原生 robots403 保留，不再探測。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
-- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
+- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
