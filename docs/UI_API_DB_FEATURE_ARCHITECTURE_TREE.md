@@ -79,6 +79,13 @@
 - 六組 Source/Test 固定 Blob 已讀回；#68/#228/#229 CI metadata SUCCESS；W/Y/Z 查詢未回傳 runs，原歷史 CI 保留。X/AA/AB 其他函數待逐項確認。#228/#229 P1DF32E2 9 REVIEW（非正式 FIELD），standard/wheelchair、SALE/SHOW、venue Event ID/Product/Session 分離；_00.aspx 僅歷史索引不 native GET。TMC Body LKG1 不算 KHAM native LKG；獨立封存權威仍 HOLD。
 - 不修改產品 Source、正式 JSON、PWA、Golden 或 Publisher；HARD_HOLD_NO_PUBLICATION；全域 reader/schema mapping 未完成。
 
+## UDN 商品身份／角色／來源政策及 REVIEW bridge（局部固定 Source/Test crosswalk）
+- ITF P1FSZGF7：早鳥/預售/展期票價分離；售票區間不等於演出時段，退款衝突 HOLD，會員 checkout 不擷取，Product ID 不等於 Session。Shrek P1AEBJG5：嚴格 HOME→DETAIL adapter，robots302 已消耗，歷史429保留，不自動重試或跟隨重導。L7-B title parity 不等於 FIELD。
+- [`p30_l9cc_udn_itf_price_roles.py`](https://github.com/easonliu714/event_scraper_public/blob/e7384f246578aa6a2ded349641abe5b3f2863392/scripts/p30_l9cc_udn_itf_price_roles.py#L23-L36)（blob f38767a861b508ef67ee91b601d7b074a64ecc39）：_detail_url_valid / inspect；[Test](https://github.com/easonliu714/event_scraper_public/blob/e7384f246578aa6a2ded349641abe5b3f2863392/tests/p30/test_l9cc_udn_itf_price_roles.py) blob 35205ea3f685885e0278195ed11d9bb6b294933a。
+- [`p30_ab_kktix_fuzhong_native.py`](https://github.com/easonliu714/event_scraper_public/blob/78346f9c0cce651bc59584d8b40971c68c3da48e/scripts/p30_ab_kktix_fuzhong_native.py#L56-L226)（blob 39eb212d867d02d0270f052faaf10d5f9c6684c7）：exact_detail / exact_list_edges / inspect_pair / run_native_once；[Test](https://github.com/easonliu714/event_scraper_public/blob/78346f9c0cce651bc59584d8b40971c68c3da48e/tests/p30/test_p30_ab_kktix_fuzhong_native.py) blob 29960f79e734ea8690e75eb8fed9390b14cda0a6。
+- [`p30_review_bridge.py`](https://github.com/easonliu714/event_scraper_public/blob/88a249636da99579a7707e090f478c7ce57e5266/scripts/p30_review_bridge.py#L45-L324)（blob 87ec38289a015c6a760b75c159be4c76dac54bed）：build_review_envelope / _validate_snapshot / write_isolated_review_lkg / replay_manifest_to_isolated_lkg；[Test](https://github.com/easonliu714/event_scraper_public/blob/88a249636da99579a7707e090f478c7ce57e5266/tests/p30/test_p30_review_bridge.py) blob 665d6b6673d94da1bf82c7dac6939f44c4930cf9。
+- 三組固定 Source/Test 已讀回，三個 exact-head CI metadata SUCCESS；原 native Artifact 不重新擷取。A_UDN caller-body REVIEW bridge slot _isolated_review/A/A_UDN/review_snapshot.json 以來源/adapter/line 身份、SHA、CAS、atomic replace、readback 隔離。不得當新 native Body LKG、正式 FIELD 或發布。正式 JSON/PWA/Golden/Publisher 不變；完整 reader/schema 與 #256 E2E 尚未驗收。
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 
