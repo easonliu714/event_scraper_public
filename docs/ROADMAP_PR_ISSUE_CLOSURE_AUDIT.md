@@ -245,10 +245,31 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 局部 DAG：16 unique nodes / 9 direct edges / acyclic / references resolve；duplicate、cycle、missing reference 三項負測試拒絕。#208/#218/#219/#221/#236/#247 六個固定 HEAD CI41291006508、41359957045、41374970449、41380595261、42126350982、44519326003 本輪獨立查詢 SUCCESS；其他歷史 CI/Artifact 保留，未重跑或重下載。#257 正式 DoD 尚 HOLD；歷史 robots HTML fallback 不得視為合法准入，caller raw pair 不得提升 native LKG，保留 PWA 按需刷新且不新增 Publisher schedule。
 
+## ERA 年代關鍵語義 crosswalk（既有 Gate 定位別名，不新增 Issue）
+#258 / SRC-P08 OPEN。L7-B 歷史清單與 AV→BB 結構診斷、不同跨來源產品邊各自分層；局部依賴非 PR base 或全域 DAG。BB 已定位非 HTTPS 根因，不重做 BA/BB、不把診斷 PASS 當 SESSION/FIELD。
+
+| 節點 | 父項 | 開始依賴 | 狀態 | Closure／DoD | HOLD／NEVER_RERUN |
+|---|---|---|---|---|---|
+| ERA-L7B | SRC-P08 | 既有前置及安全准入 | HISTORICAL_LIST_REVIEW | 28 LIST candidates, no title parity established [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1039-L1046) | not verified events |
+| ERA-AV | SRC-P08 | 既有前置及安全准入 | ENGINEERING_PASS_HISTORICAL_REVIEW | #101 CI40982374572; P1GFK34F HOME/DETAIL HTTP200, exact H1 and role headings [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1632-L1636) | Product ID not Session; FIELD0 |
+| ERA-AW | SRC-P08 | ERA-AV | HISTORICAL_SCOPE_HOLD | #103 CI40989430932; immediate siblings no session table; Chinese boundary/newline defects fixed [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1644-L1651) | no global date/refund promotion |
+| ERA-AX | SRC-P08 | ERA-AW | HISTORICAL_TOPOLOGY_REVIEW | #106 CI40994721273; one level higher parent has bounded table [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1654-L1661) | not field acceptance |
+| ERA-AY | SRC-P08 | ERA-AX | HISTORICAL_ROW_REVIEW | #107 CI41000485930; table 2 rows, date token hint [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1664-L1666) | no unique session ID |
+| ERA-AZ | SRC-P08 | ERA-AY | ENGINEERING_PASS_ROLE_HOLD | #109 CI41005326759; 3 th/3 td, date/time/anchor; header role count0, session ID hint0 [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1674-L1676) | no inferred price/show/session |
+| ERA-BA | SRC-P08 | ERA-AZ | ENGINEERING_PASS_URL_HOLD | #111 CI41010935815; row anchor fails HTTPS/credential/port safety [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1684-L1686) | no follow; original component unknown |
+| ERA-BB | SRC-P08 | ERA-BA | HISTORICAL_ROOT_DIAGNOSTIC_PASS | #113 CI41016639794; NON_HTTPS_SCHEME confirmed [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1692-L1696) | diagnostic closed not session/field; do not repeat or loosen HTTPS |
+| ERA-XCZ-EDGE | SRC-P08 | 既有前置及安全准入 | INDEXED_REVIEW | #162 P1CXDGLJ venue bulletin row 2 direct ERA URL, ticket title/date/session not rendered [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1986-L1991) | no venue price as ticket price; no repeat shell |
+| ERA-NTPC-EDGE | SRC-P08 | 既有前置及安全准入 | ENGINEERING_PASS_INDEXED_REVIEW | #193 CI41258691918; P1FKLQFW title with organizer prefix; venue 11/01 14:30 vs product header 10/31–11/01 [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L2257-L2257) | header not show/sale/session; 3 REVIEW, FIELD0 |
+| ERA-NEW-SCOPE | SRC-P08 | 既有前置及安全准入 | HOLD | independent new compliant source scope and authorization [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1692-L1696) | preserve consumed history; no unsafe anchor |
+| ERA-NATIVE-FIELD | SRC-P08 | ERA-NEW-SCOPE | HOLD | repeatable multi-event exact LIST→DETAIL and independent role provenance [原文](https://github.com/easonliu714/event_scraper_public/issues/258) | no inferred Session; #258 DoD |
+| ERA-PUBLISH | SRC-P08 | ERA-NATIVE-FIELD | HOLD | shared deterministic LKG/CAS/rollback and independently authorized release/Pages/Android [原文](https://github.com/easonliu714/event_scraper_public/issues/258) | HARD_HOLD_NO_PUBLICATION |
+
+局部 DAG：13 unique nodes / 8 direct edges / acyclic / references resolve；duplicate、cycle、missing reference 三項負測試拒絕。#101/#109/#111/#193 四個固定 HEAD CI40982374572、41005326759、41010935815、41258691918 本輪獨立查詢 SUCCESS；其他歷史 CI/Artifact 保留未重跑／重下載。#258 正式 DoD 仍 HOLD，禁止重複擷取 P1GFK34F、放寬 HTTPS、推定 session 或將 venue header 作正式欄位。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
-- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
+- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
