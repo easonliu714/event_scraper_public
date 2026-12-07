@@ -266,10 +266,31 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 局部 DAG：13 unique nodes / 8 direct edges / acyclic / references resolve；duplicate、cycle、missing reference 三項負測試拒絕。#101/#109/#111/#193 四個固定 HEAD CI40982374572、41005326759、41010935815、41258691918 本輪獨立查詢 SUCCESS；其他歷史 CI/Artifact 保留未重跑／重下載。#258 正式 DoD 仍 HOLD，禁止重複擷取 P1GFK34F、放寬 HTTPS、推定 session 或將 venue header 作正式欄位。
 
+## TixFun 關鍵語義 crosswalk（既有 Gate 定位別名，不新增 Issue）
+#259 / SRC-P09 OPEN。L7-B、BC→BE 原生 identity/role scope、CE/CK/CL indexed roles、NZNY/native robots 分開保存，不拼接成單一 E2E。局部依賴非 PR base 或全域 DAG。
+
+| 節點 | 父項 | 開始依賴 | 狀態 | Closure／DoD | HOLD／NEVER_RERUN |
+|---|---|---|---|---|---|
+| TIXFUN-L7B | SRC-P09 | 既有前置及安全准入 | HISTORICAL_LIST_REVIEW | 24 LIST candidates, no verified detail parity [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1039-L1046) | not verified events |
+| TIXFUN-BC | SRC-P09 | 既有前置及安全准入 | ENGINEERING_PASS_HISTORICAL_REVIEW | #115 CI41022953825; Q01ZROKD HOME/DETAIL HTTP200, exact heading [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1704-L1706) | Product ID not Session; FIELD0 |
+| TIXFUN-BD | SRC-P09 | TIXFUN-BC | HISTORICAL_ROLE_REVIEW | #117 CI41029345199; 8 local nodes, 0 exact role labels [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1723-L1723) | no accepted date/price/sale/refund |
+| TIXFUN-BE | SRC-P09 | TIXFUN-BD | ENGINEERING_PASS_SCOPE_HOLD | #119 CI41037311140; corrected footer escape; five bounded scopes zero exact labels/hints [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1725-L1726) | HOLD_NO_EXACT_SCOPE_LABELS_ROTATE_SOURCE; no repeat scope probes |
+| TIXFUN-CE | SRC-P09 | 既有前置及安全准入 | ENGINEERING_PASS_INDEXED_REVIEW | #170 CI41208010630; Q029ZSDJ product range 12/19–20, price band 600–3000, separate sale/discount [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L2073-L2075) | 8 REVIEW; no Session ID/checkout/inventory |
+| TIXFUN-CK | SRC-P09 | 既有前置及安全准入 | INDEXED_REVIEW | #182 Q023RA4H range 2026-11-06–2027-03-06, price band 800–3200, single Chiayi performance postponed 2026-09-05→2027-03-06 [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L2170-L2173) | historical refund exception not current absolute cutoff, title variants retained |
+| TIXFUN-CL | SRC-P09 | TIXFUN-CK | ENGINEERING_PASS_INDEXED_REVIEW | #184 CI41240899491; conditional Culture Coin youth 1800→300, Keelung eligible 88% price [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L2188-L2191) | not universal minimum or session price; no repeated GET |
+| TIXFUN-NZNY-EDGE | SRC-P09 | 既有前置及安全准入 | INDEXED_IDENTITY_HOLD | Q029NZNY indexed HOME→DETAIL, no exact event-local heading, displayed NT$0 [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3772-L3772) | not free general admission or native identity |
+| TIXFUN-NATIVE-ADAPTER | SRC-P09 | TIXFUN-NZNY-EDGE | ENGINEERING_PASS | #236 a1ee88d CI42159501293; strict product href, unique title in MAIN/ARTICLE, bounded robots policy [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3780-L3782) | 200/200 historical; no checkout or inferred fields |
+| TIXFUN-ROBOTS302 | SRC-P09 | TIXFUN-NATIVE-ADAPTER | NATIVE_POLICY_HOLD | one robots GET HTTP302, blocked redirect; native HTTP200/LIST/DETAIL/identity/FIELD/LKG=0 [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3780-L3785) | consumed probe; no repeat without new independent authority |
+| TIXFUN-NEW-SCOPE | SRC-P09 | 既有前置及安全准入 | HOLD | new compliant source scope and applicable owner authority [原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3781-L3785) | no consumed probe repeat or captcha/checkout bypass |
+| TIXFUN-NATIVE-FIELD | SRC-P09 | TIXFUN-NEW-SCOPE | HOLD | repeatable multi-event exact LIST→DETAIL, field authority per #259 [原文](https://github.com/easonliu714/event_scraper_public/issues/259) | no Product ID as Session, no conditional price as general price |
+| TIXFUN-PUBLISH | SRC-P09 | TIXFUN-NATIVE-FIELD | HOLD | shared LKG/CAS/rollback and separate release/Pages/Android authority [原文](https://github.com/easonliu714/event_scraper_public/issues/259) | HARD_HOLD_NO_PUBLICATION |
+
+局部 DAG：13 unique nodes / 7 direct edges / acyclic / references resolve；duplicate、cycle、missing reference 三項負測試拒絕。#115/#119/#170/#184/#236 五個固定 HEAD CI41022953825、41037311140、41208010630、41240899491、42159501293 本輪獨立查詢 SUCCESS；BD/CK 歷史資訊保留，未重跑或重新下載 Artifact。#259 正式 DoD 尚 HOLD；BE scope 零角色、CL 條件價格、robots302 禁止重複或推定正式欄位。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
-- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
+- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107；再新增 TixFun 13／7，累計 142／114，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
