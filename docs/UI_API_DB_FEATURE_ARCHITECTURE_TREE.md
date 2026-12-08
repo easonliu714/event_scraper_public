@@ -116,6 +116,9 @@
 ## ER-WO-20261207-01 G01 Event Go 身分缺口（局部映射）
 - [Source](https://github.com/easonliu714/event_scraper_public/blob/0e06522defba61f642c4085d58641db491efb43d/scripts/p30_l9bf_eventgo_identity.py) blob 65b81f01a06687256859697b244d5e181fbc013a; safe_detail/list_candidates/inspect_detail/get_one. [Test](https://github.com/easonliu714/event_scraper_public/blob/0e06522defba61f642c4085d58641db491efb43d/tests/p30/test_l9bf_eventgo_identity.py) blob b41d6d638cdb405557a7eedef15edfd2018c9ff0; CI41044766796 SUCCESS historical metadata. Historical 40 edges and 9 headings exact match0, no event-local identity; historical L7B 38/1 separate. No new GET, no accepted FIELD or LKG, no production change. G02 indexed status not merged into BF native evidence.
 
+## ER-WO-20261208-02 G02 Event Go 狀態矛盾（局部映射）
+- [Source](https://github.com/easonliu714/event_scraper_public/blob/56275e2693d82f3f2bd1bf4843c496bff215fa13/scripts/p30_l9bx_eventgo_status_roles.py) blob 7fc90b3f69c2899fe17de5e950e22b10f044c777; inspect(index, detail, observed_at). [Test](https://github.com/easonliu714/event_scraper_public/blob/56275e2693d82f3f2bd1bf4843c496bff215fa13/tests/p30/test_l9bx_eventgo_status_roles.py) blob c1d195fa7cd5160530045df7caeb924e7b85ccea; CI41174492027 SUCCESS historical metadata. Separate indexed identity, event time/venue/price role, conflicting sale banner and ticket badge. NT$0 not general price or inventory; no formal FIELD/Golden/production change; preserve G01.
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 
