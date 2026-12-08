@@ -287,10 +287,22 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 局部 DAG：13 unique nodes / 7 direct edges / acyclic / references resolve；duplicate、cycle、missing reference 三項負測試拒絕。#115/#119/#170/#184/#236 五個固定 HEAD CI41022953825、41037311140、41208010630、41240899491、42159501293 本輪獨立查詢 SUCCESS；BD/CK 歷史資訊保留，未重跑或重新下載 Artifact。#259 正式 DoD 尚 HOLD；BE scope 零角色、CL 條件價格、robots302 禁止重複或推定正式欄位。
 
+## ER-WO-20261207-01 G01 Event Go 身分缺口（局部映射）
+#260 SRC-P10 OPEN; 4 nodes/2 direct edges. Separate historical L7B and BF samples; no source-ready inference.
+
+| Node | Dependency | Evidence / state |
+|---|---|---|
+| EG-L7B | 獨立歷史證據 | historical LIST 38 / 1 parity; not this sample |
+| EG-BF-LIST | 獨立歷史證據 | historical 40 distinct same-origin title edges HTTP200 |
+| EG-BF-DETAIL | EG-BF-LIST | 9 H1/H2; exact match 0; HOLD_DETAIL_TITLE_MISMATCH_OR_AMBIGUITY |
+| EG-NATIVE-FIELD-HOLD | EG-BF-DETAIL | FIELD0; no inferred Event ID/session/date/price; no repeat GET |
+
+[Historical BF](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1733-L1735); [L7B](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1039-L1046). #121 fixed HEAD 0e06522defba61f642c4085d58641db491efb43d, CI41044766796 SUCCESS metadata re-read; no rerun. DAG 4/2 + 3 negative checks PASS; formal FIELD0, NEVER_RERUN/HARD_HOLD_NO_PUBLICATION. G02 separate status role task.
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
-- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107；再新增 TixFun 13／7，累計 142／114，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
+- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107；再新增 TixFun 13／7，累計 142／114；再新增 Event Go G01 4／2，累計 146／116，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）

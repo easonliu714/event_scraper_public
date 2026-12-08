@@ -113,6 +113,9 @@
 - [`p30_dual_native_rotation.py`](https://github.com/easonliu714/event_scraper_public/blob/a1ee88dd92bcd14288544ac579f945b8d6b768e0/scripts/p30_dual_native_rotation.py#L632-L677)（blob b978ea5a41ac97680d7567190677316bb39f2275）：tixfun_exact_href / inspect_tixfun_pair / run_tixfun_native_once；[Test](https://github.com/easonliu714/event_scraper_public/blob/a1ee88dd92bcd14288544ac579f945b8d6b768e0/tests/p30/test_p30_dual_native_rotation.py) blob 5242ec24d50b0a5103200fca1ea0ef5fd0db4cf5。
 - 五組固定 Source/Test 已讀回，五個 exact-head CI metadata SUCCESS。BD/CK 的完整函數級映射尚待補；全域 reader/schema 及 #259 SOURCE_READY HOLD。無產品 Source/正式 JSON/PWA/Golden/Publisher 修改。
 
+## ER-WO-20261207-01 G01 Event Go 身分缺口（局部映射）
+- [Source](https://github.com/easonliu714/event_scraper_public/blob/0e06522defba61f642c4085d58641db491efb43d/scripts/p30_l9bf_eventgo_identity.py) blob 65b81f01a06687256859697b244d5e181fbc013a; safe_detail/list_candidates/inspect_detail/get_one. [Test](https://github.com/easonliu714/event_scraper_public/blob/0e06522defba61f642c4085d58641db491efb43d/tests/p30/test_l9bf_eventgo_identity.py) blob b41d6d638cdb405557a7eedef15edfd2018c9ff0; CI41044766796 SUCCESS historical metadata. Historical 40 edges and 9 headings exact match0, no event-local identity; historical L7B 38/1 separate. No new GET, no accepted FIELD or LKG, no production change. G02 indexed status not merged into BF native evidence.
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 
