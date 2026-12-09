@@ -128,6 +128,12 @@
 ## ER-WO-20261209-05 G05 松山第二 UUID 身分 HOLD 與 SEO fallback（局部映射）
 - [Source](https://github.com/easonliu714/event_scraper_public/blob/cc5001558d83d47c4cd4ce4f06b50ad865839223/scripts/p30_l7_field_golden_readiness.py#L3396) blob 354080c22a4142151cdff7be50d424e06b8cf195; [Test](https://github.com/easonliu714/event_scraper_public/blob/cc5001558d83d47c4cd4ce4f06b50ad865839223/tests/p30/test_p30_l7_field_golden_readiness.py#L2391) blob d3bc35d0ff670df9fb76ead28a5060f4cd0f5691. `run_songshan_uuid_review_lkg`: SS-SECOND-UUID → SS-HEADING-HOLD → SS-SEO-FALLBACK. Exact unique OG title/canonical URL only without heading roles; wrong UUID/duplicate title fails closed. Offline CI SUCCESS does not prove native metadata. Consumed native LIST/DETAIL HTTP200 2/2, heading0/LKG0; identity/FIELD/Golden/Publisher HOLD, prior LKG preserved, no new GET.
 
+## GOV02-A 23 來源語義覆蓋對應（候選定位）
+
+- 逐列定位見同分支 `docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md` 的 GOV02-A 矩陣（Roadmap Blob `f1682d6fb9933a3d4163dc3feefc1779a907d44f`）；固定盤點基線 `ce6e78b39509bfcc57cb2797171319775b54df54`，原索引 `a9a0839c7cb10aa97a4555ca587473de831174d2` Roadmap L4905–4927。矩陣保留各來源原始 Architecture 行定位。
+- 23 唯一來源：17 LOCAL_PARTIAL；6 UNMAPPED_HOLD：SRC-P15、SRC-P18、SRC-P19、SRC-V-TAINEX、SRC-V-TICC、SRC-V-TMC。前五依工單 7550985905 續 GOV02-B；TMC #272 自身權威另核，KHAM 交叉證據不代替。原 158/124 局部基線與 G01–05 NEVER_RERUN 保留，不宣稱全域依賴或 FIELD PASS。
+- 下方 36 scoped reader scan 原樣保留；GOV02-C 核剩餘活躍 Reader/API/Schema，不重跑既有 scope。#8 現行權威、HARD_HOLD_NO_PUBLICATION 不變。
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 
