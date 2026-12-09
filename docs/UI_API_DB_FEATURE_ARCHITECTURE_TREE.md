@@ -122,6 +122,9 @@
 ## ER-WO-20261208-03 G03 BeClass 歷史候選及 Android 邊界（局部映射）
 - Historical `beclass_detail_roles()` in `show_news.py`: P12 adds 課程日期/上課日期 ROC year; frozen P10 show_news.py SHA256 3eb32f9df50b55a2aa34515f36fa718f72d0097071a2068086d18ba5ddca8fb6; P12 candidate show_news.py SHA256 1c2eded2999cb28ce8e635d360e80bfb84841a4150311c34e62b49e2e5a8e155; unchanged `event_details.py` SHA256 2cac084b2ad0ed28baf1e98388e3686746d83d06e2403f586e85ee1484d38595. These are historical recorded SHA256, not freshly verified Git blobs. P13 adjacent DOM candidate not published; real archived P11 HTML offline AB remains a separate validation. First date UNKNOWN and competing location HOLD; SOURCE_READY/FIELD HOLD. Source/Test/CI UNVERIFIED; preserve Android PASS.
 
+## ER-WO-20261209-04 G04 華山1914 原生同路徑 REVIEW LKG（局部映射）
+- [Source](https://github.com/easonliu714/event_scraper_public/blob/4a853e3d9edc844ce3058174b111172cb06d8d04/scripts/p30_l7_field_golden_readiness.py#L2999) blob c644f8485ac49c3539591d7f6041e97ae5d45e32; run_huashan_exact_path_review_lkg(destination, repo_root, *, fetcher=None, ...). [Test](https://github.com/easonliu714/event_scraper_public/blob/4a853e3d9edc844ce3058174b111172cb06d8d04/tests/p30/test_p30_l7_field_golden_readiness.py) blob 21ea2f486f66049014658e2cf23bdd88b032771a; CI41833948383 SUCCESS historical metadata. Native same-path LIST+DETAIL HTTP200 2/2, one isolated atomic REVIEW LKG; numeric Event ID0, accepted FIELD0. Source path digest remains local surrogate, not numeric ID. Historical original raw HTML not persisted; no new live proof. NEVER_RERUN/HARD_HOLD_NO_PUBLICATION.
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 

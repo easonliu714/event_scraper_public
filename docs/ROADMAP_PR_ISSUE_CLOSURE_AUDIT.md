@@ -321,10 +321,21 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 [Historical P12/P13](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1390-L1406); [L7B](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1039-L1046). Android PASS does not accept FIELD; historical HTTP403 stop; source/test/CI independently UNVERIFIED; no guessed ZIP path, no GET. DAG 3/2, 3 negative checks PASS. NEVER_RERUN/HARD_HOLD_NO_PUBLICATION.
 
+## ER-WO-20261209-04 G04 華山1914 原生同路徑 REVIEW LKG（局部映射）
+#263 SRC-P13 OPEN; 3 nodes/2 direct edges.
+
+| Node | Dependency | Evidence/state |
+|---|---|---|
+| HS-NATIVE-PATH | 歷史獨立證據 | Historical native LIST/DETAIL 2/2 HTTP200, exact LIST anchor→same DETAIL path→H1; path SHA is local surrogate, not official numeric Event ID |
+| HS-REVIEW-LKG | HS-NATIVE-PATH | Isolated atomic REVIEW LKG=1; title REVIEW=1; fixed candidate Core/CAS, not formal feed |
+| HS-FIELD-HOLD | HS-REVIEW-LKG | Numeric event ID=0, independent date/time/hall FIELD=0; no repeat GET or publication |
+
+[Historical #236](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3395-L3402). Fixed HEAD 4a853e3d9edc844ce3058174b111172cb06d8d04, CI41833948383 SUCCESS metadata independently re-read, historical 86/86. Artifact historical ZIP verification retained, not re-downloaded. DAG 3/2, 3 negatives PASS. Native historical REVIEW LKG1 is not FIELD/GOLDEN/PUBLISH. No GET or production changes.
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
-- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107；再新增 TixFun 13／7，累計 142／114；再新增 Event Go G01 4／2，累計 146／116；再新增 Event Go G02 3／2，累計 149／118；再新增 BeClass G03 3／2，累計 152／120，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
+- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107；再新增 TixFun 13／7，累計 142／114；再新增 Event Go G01 4／2，累計 146／116；再新增 Event Go G02 3／2，累計 149／118；再新增 BeClass G03 3／2，累計 152／120；再新增 華山 G04 3／2，累計 155／122，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
