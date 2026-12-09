@@ -119,6 +119,9 @@
 ## ER-WO-20261208-02 G02 Event Go 狀態矛盾（局部映射）
 - [Source](https://github.com/easonliu714/event_scraper_public/blob/56275e2693d82f3f2bd1bf4843c496bff215fa13/scripts/p30_l9bx_eventgo_status_roles.py) blob 7fc90b3f69c2899fe17de5e950e22b10f044c777; inspect(index, detail, observed_at). [Test](https://github.com/easonliu714/event_scraper_public/blob/56275e2693d82f3f2bd1bf4843c496bff215fa13/tests/p30/test_l9bx_eventgo_status_roles.py) blob c1d195fa7cd5160530045df7caeb924e7b85ccea; CI41174492027 SUCCESS historical metadata. Separate indexed identity, event time/venue/price role, conflicting sale banner and ticket badge. NT$0 not general price or inventory; no formal FIELD/Golden/production change; preserve G01.
 
+## ER-WO-20261208-03 G03 BeClass 歷史候選及 Android 邊界（局部映射）
+- Historical `beclass_detail_roles()` in `show_news.py`: P12 adds 課程日期/上課日期 ROC year; frozen P10 show_news.py SHA256 3eb32f9df50b55a2aa34515f36fa718f72d0097071a2068086d18ba5ddca8fb6; P12 candidate show_news.py SHA256 1c2eded2999cb28ce8e635d360e80bfb84841a4150311c34e62b49e2e5a8e155; unchanged `event_details.py` SHA256 2cac084b2ad0ed28baf1e98388e3686746d83d06e2403f586e85ee1484d38595. These are historical recorded SHA256, not freshly verified Git blobs. P13 adjacent DOM candidate not published; real archived P11 HTML offline AB remains a separate validation. First date UNKNOWN and competing location HOLD; SOURCE_READY/FIELD HOLD. Source/Test/CI UNVERIFIED; preserve Android PASS.
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 
