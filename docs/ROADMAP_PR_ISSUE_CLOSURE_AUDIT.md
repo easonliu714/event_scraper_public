@@ -332,10 +332,21 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 [Historical #236](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3395-L3402). Fixed HEAD 4a853e3d9edc844ce3058174b111172cb06d8d04, CI41833948383 SUCCESS metadata independently re-read, historical 86/86. Artifact historical ZIP verification retained, not re-downloaded. DAG 3/2, 3 negatives PASS. Native historical REVIEW LKG1 is not FIELD/GOLDEN/PUBLISH. No GET or production changes.
 
+## ER-WO-20261209-05 G05 松山第二 UUID 身分 HOLD 與 SEO fallback（局部映射）
+#264 / SRC-P14 OPEN; 3 nodes / 2 direct dependencies (local mapping only).
+
+| Node | Dependency | Evidence/state |
+|---|---|---|
+| SS-SECOND-UUID | Historical native evidence | UUID 3b2101fd-cbb3-48ec-b23c-496880df5626, LIST/DETAIL HTTP200 2/2, consumed one-shot |
+| SS-HEADING-HOLD | SS-SECOND-UUID | exact heading 0; native same-ID LKG 0; identity/FIELD HOLD |
+| SS-SEO-FALLBACK | SS-HEADING-HOLD | Offline unique exact OG title + exact canonical UUID URL; duplicate/mismatch rejected; native SEO UNVERIFIED |
+
+[Historical evidence](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L3580-L3584); native CI41977716279 / artifact13391954721 historical, no replay. [Engineering CI41990978243](https://github.com/easonliu714/event_scraper_public/actions/runs/41990978243) SUCCESS, historical 133/133 offline. Native metadata UNVERIFIED; prior LKG retained; no new GET/identity/FIELD/Golden/publication; buyer-only vs public hours separate. DAG 3/2 + cycle/unknown endpoint/duplicate node negative checks PASS. NEVER_RERUN/HARD_HOLD_NO_PUBLICATION.
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
-- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107；再新增 TixFun 13／7，累計 142／114；再新增 Event Go G01 4／2，累計 146／116；再新增 Event Go G02 3／2，累計 149／118；再新增 BeClass G03 3／2，累計 152／120；再新增 華山 G04 3／2，累計 155／122，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
+- 31 個既有局部語義節點／26 條直接依賴保留；新增 OPENTIX 7 節點／8 條直接依賴（合計 38／34；再新增 ibon 23／31，累計 61／65；再新增 tixCraft 11／4，累計 72／69；再新增 KHAM 14／12，累計 86／81；再新增 UDN 14／9，累計 100／90；再新增 FamiTicket 16／9，累計 116／99；再新增 ERA 13／8，累計 129／107；再新增 TixFun 13／7，累計 142／114；再新增 Event Go G01 4／2，累計 146／116；再新增 Event Go G02 3／2，累計 149／118；再新增 BeClass G03 3／2，累計 152／120；再新增 華山 G04 3／2，累計 155／122；再新增 松山 G05 3／2，累計 158／124，局部非全域），未映射來源與未掃描 reader 仍 HOLD；無切換授權。
 
 ## 滾動施工索引（最近十筆已記錄事件，非十張新增 Gate）
 - [2026-12-01 07:52+08｜SRC-P17 P0 共用場館原生結果持久化（OWNER_DIRECT，非排程成果）](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5287)（歷史原始 scope）
