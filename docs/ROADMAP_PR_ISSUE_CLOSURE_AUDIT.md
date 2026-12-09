@@ -376,6 +376,33 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 - 23 唯一索引；17 LOCAL_PARTIAL、6 UNMAPPED_HOLD。G06–10 依 [既有工單](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7550985905) 納入 GOV02-B，TMC 需獨立核對 [#272](https://github.com/easonliu714/event_scraper_public/issues/272)。KHAM-TMC-INDEPENDENT-AUTHORITY 不代表 SRC-V-TMC 已映射。所有原始定位、歷史證據及既有局部段落不搬移、不覆寫。
 - GOV02-C 另驗實際 Reader/API/Schema；未完成全域 DoD、Owner 啟用授權前維持 HARD_HOLD_NO_PUBLICATION。
 
+## GOV02-B 六個來源語義與直接依賴（候選）
+
+本節是 [GOV02-A 固定盤點](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7569479332) 的後續候選；舊矩陣、原 G06–10 分母及失敗史保留。開始依賴不是父 Gate 結案或新的來源授權。
+
+| 節點 | 父項 | 開始依賴 | 狀態 | Closure／DoD | HOLD／NEVER_RERUN |
+|---|---|---|---|---|---|
+| KC-CATALOG | SRC-P15 | 既有前置及安全准入 | HISTORICAL_REVIEW_ONLY | [#265](https://github.com/easonliu714/event_scraper_public/issues/265) 歷史列表與 L7B 是不同樣本：12 張有價商品卡 vs 33 個 list-only 候選；HTTP200 非 LIST PASS。 | 無新 GET；NEVER_RERUN |
+| KC-IDENTITY-HOLD | SRC-P15 | KC-CATALOG | HISTORICAL_REVIEW_ONLY | [#265](https://github.com/easonliu714/event_scraper_public/issues/265) 歷史 KidsClub 2 筆 NO_JSONLD_EVENT_NODE；課程／商品目錄非獨立活動或 Ticket Session。 | 無新 GET；NEVER_RERUN |
+| KC-CALENDAR-FIELD-HOLD | SRC-P15 | KC-IDENTITY-HOLD | HOLD | [#265](https://github.com/easonliu714/event_scraper_public/issues/265) 課程日期及日曆擷取未核，正式 FIELD／Golden／發布 HOLD。 | HARD_HOLD_NO_PUBLICATION |
+| IV-CD-ID | SRC-P18 | 既有前置及安全准入 | HISTORICAL_REVIEW_ONLY | [#268](https://github.com/easonliu714/event_scraper_public/issues/268) 核既有同 ID DETAIL／GAME，不當成新 LIST。 | 無新 GET；NEVER_RERUN |
+| IV-CD-ROLE | SRC-P18 | IV-CD-ID | HISTORICAL_REVIEW_ONLY | [#268](https://github.com/easonliu714/event_scraper_public/issues/268) 11 歷史 REVIEW；19:00 入場／19:30 演出、850 預售／有條件 900 現場分離。 | 無新 GET；NEVER_RERUN |
+| IV-CD-REFUND-HOLD | SRC-P18 | IV-CD-ROLE | HOLD | [#268](https://github.com/easonliu714/event_scraper_public/issues/268) 退款 2026/12/02 vs 2026/11/03 矛盾，且無 Ticket Session ID；正式 FIELD0。 | HARD_HOLD_NO_PUBLICATION |
+| ST-AGGREGATOR-LIST | SRC-P19 | 既有前置及安全准入 | HISTORICAL_REVIEW_ONLY | [#269](https://github.com/easonliu714/event_scraper_public/issues/269) 歷史 113 anchors／24 unique articles／1 同站樣本；與 L7B 3 個 aggregator-only 候選不同。 | 無新 GET；NEVER_RERUN |
+| ST-ARTICLE-IDENTITY | SRC-P19 | ST-AGGREGATOR-LIST | HISTORICAL_REVIEW_ONLY | [#269](https://github.com/easonliu714/event_scraper_public/issues/269) 同聚合站文章匹配非第一方權威；原主辦權威 0，originalOfficialUrl=null。 | 無新 GET；NEVER_RERUN |
+| ST-PRIMARY-AUTHORITY-HOLD | SRC-P19 | ST-ARTICLE-IDENTITY | HOLD | [#269](https://github.com/easonliu714/event_scraper_public/issues/269) 末尾日期非官方活動日期；日期、票價 UNKNOWN；FIELD／Golden／發布 0。 | HARD_HOLD_NO_PUBLICATION |
+| TN-REVIEW-IDENTITY | SRC-V-TAINEX | 既有前置及安全准入 | HISTORICAL_REVIEW_ONLY | [#270](https://github.com/easonliu714/event_scraper_public/issues/270) 既有 #217 同 ID /event/691，6 歷史 REVIEW 欄；展期非演出，主辦網址非 Ticket Session。 | 無新 GET；NEVER_RERUN |
+| TN-TRANSPORT-ROBOTS-GUARD | SRC-V-TAINEX | TN-REVIEW-IDENTITY | HISTORICAL_REVIEW_ONLY | [#270](https://github.com/easonliu714/event_scraper_public/issues/270) #247 的隔離 transport/robots 政策證據；Request-rate 依既定保守間隔。 | 無新 GET；NEVER_RERUN |
+| TN-NATIVE-RELEASE-HOLD | SRC-V-TAINEX | TN-TRANSPORT-ROBOTS-GUARD | HOLD | [#270](https://github.com/easonliu714/event_scraper_public/issues/270) 雙 release flags false；現行跨主機安全或既定替代准入未完成，保留歷史 422 不重試；正式 FIELD0。 | HARD_HOLD_NO_PUBLICATION |
+| TICC-DETAIL-REVIEW | SRC-V-TICC | 既有前置及安全准入 | HISTORICAL_REVIEW_ONLY | [#271](https://github.com/easonliu714/event_scraper_public/issues/271) 歷史兩不同 bId：7416 大會堂泛稱寬宏演唱會；8229 TOPBS 11/14–15，rooms 101/102/105/106。 | 無新 GET；NEVER_RERUN |
+| TICC-ROLE-IDENTITY-HOLD | SRC-V-TICC | TICC-DETAIL-REVIEW | HISTORICAL_REVIEW_ONLY | [#271](https://github.com/easonliu714/event_scraper_public/issues/271) 7416 無演出者及票券識別；8229 的 11/13 setup 不是會議開始；場館 detail ID／房間不等於 Ticket Session。 | 無新 GET；NEVER_RERUN |
+| TICC-NATIVE-POLICY-HOLD | SRC-V-TICC | TICC-ROLE-IDENTITY-HOLD | HOLD | [#271](https://github.com/easonliu714/event_scraper_public/issues/271) 既有 robots404 已消耗、不重試；歷史 REVIEW 與離線 CI 分開，當前無新 native／正式 FIELD／Golden／發布。 | HARD_HOLD_NO_PUBLICATION |
+| TMC-02BS-VENUE-IDENTITY | SRC-V-TMC | 既有前置及安全准入 | HISTORICAL_REVIEW_ONLY | [#272](https://github.com/easonliu714/event_scraper_public/issues/272) #229 的 TMC 官方歷史 LIST→小宇 宋念宇同站 DETAIL；TMC 是獨立場館來源，不從 KHAM 身分推定。 | 無新 GET；NEVER_RERUN |
+| TMC-02BS-SOURCE-ROLE | SRC-V-TMC | TMC-02BS-VENUE-IDENTITY | HISTORICAL_REVIEW_ONLY | [#272](https://github.com/easonliu714/event_scraper_public/issues/272) 2026-11-07 19:30 場館演出及六個公開標價區間；公告非開賣、KHAM #04 P1DF32E2 是外部商品非 Ticket Session。 | 無新 GET；NEVER_RERUN |
+| TMC-02BS-SESSION-HOLD | SRC-V-TMC | TMC-02BS-SOURCE-ROLE | HOLD | [#272](https://github.com/easonliu714/event_scraper_public/issues/272) 歷史 #216 5SOS、#222 Diana Krall 分開；#228 是 KHAM 另一側證據，非此鏈必須的開始依賴；現行 TMC 通用 native 准入、Ticket Session、正式 FIELD/發布未驗。 | HARD_HOLD_NO_PUBLICATION |
+
+六來源增量為 18 別名、12 直接依賴；既有 158／124 局部基線獨立保留。P30-L1～L10 的現有產品父層是流程分層，跨平台證據關係不自動新增為施工前置。未驗的父層／活躍子 Gate 邊、KidsClub 固定 Source/Test/CI、各來源新准入與正式 FIELD，及 GOV02-C 實際 reader，皆不宣稱完成；全域閉環保持 HOLD。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
