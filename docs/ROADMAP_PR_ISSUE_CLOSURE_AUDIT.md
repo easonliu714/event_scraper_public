@@ -450,6 +450,12 @@ KidsClub 固定定位增量：[歷史 base/draft 與紅線](https://github.com/e
 - 不把同時位於一條歷史線的 PR、parent stage 或另一來源的角色證據當成強制前置。尚無可列舉完整的活躍子項／外部讀取器清單；實際未列依賴保持 HOLD，不把已列範圍當全域 PASS。G01～05 不重做；G06～10 不結案或重算。
 - 不在本表建立授權。KidsClub 隔離 SRC-P1 與專項證據仍 HOLD；KKTIX／ACCUPASS 無合法完整資料對不得推進 FIELD；TWTC grant 不重用；CKSMH Terms／Android 與 TPAC 新 native scope 未完成。
 
+## GOV02-C 實際 Reader 首批證據（候選）
+
+固定 Source main 補點、#247/#249 仍開啟的 Draft、Preview/ShowNews main，共新增 29 個 repo/ref/path 的有界檢查，不重跑既有 36。Architecture 記每一版本及真實讀取路徑：正式 PWA data/status，#249 同源可選 telemetry，#247 隔離 REVIEW/LKG，Preview 相對 fixture，ShowNews 自有推播 API 與 log。
+- #249 以既有正式 data/status 在記憶體測試：1 筆、HOLD、無 lastSuccess；刪除／替換 governance metadata 不改該摘要；兩組錯型拒絕。正式 blob 原值不動，不能從此推定所有 reader、章節、外部部署或 runtime 行為相容。
+- GOV02-B 的候選宣告圖 23／10／176／136 與 [B 審核 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7572444721) 保留；未列 runtime 邊、KidsClub 隔離候選／專項 CI 不冒稱結案。GOV02-C 續查實際 schema 與動態讀取器，候選不切換現行權威。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
