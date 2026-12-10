@@ -282,3 +282,14 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 - Preview 固定 main 目錄只列 `.github/workflows/eventradar_preview_p29_pr_ci.yml`，ID 395599177 active，既有固定 Blob 不重掃。ShowNews 固定 main 的 `Procfile` 是 `web: python app.py`、`runtime.txt` 是 Python 3.11.6；root 未列 `.github`，其 workflows contents 查無目錄。只證明 repo 定義，不能宣稱外部運行服務、版本、路由調用或部署存續。
 - [#247 delta](https://github.com/easonliu714/event_scraper_public/compare/30ab2f810b458e902af41d95865e444ddeaf091b...df39dd474c774a51654ba695c28617c6fdb122b2) 比固定歷史 ahead 1／behind 0、只動共用 REVIEW/LKG script/test，兩檔已獨立讀回。[Job 148895823355](https://github.com/easonliu714/event_scraper_public/actions/runs/48471278213/job/148895823355) 既有成功讀回，不重跑；不修改正式資料路徑、不把隔離工程結案當成來源或發布結案。
 - GitHub connector 對三 repo 的 Pages 配置端點與 workflow 目錄以外的 run 列表回覆端點不支援；不是無部署／無 runs 的證據。可經已知 GitHub Run ID 讀回 exact job。未執行外部 Actions、artifact 或 app route；歷史、正式、Draft、已部署仍分層。
+
+## GOV02-B／E｜KidsClub 原始 Source/Test 證據層級（候選）
+
+| 證據層 | 已核定位 | 不能推導 |
+|---|---|---|
+| 原本程式 | [Draft #1](https://github.com/easonliu714/event_scraper_public/commit/26888422e48634d9729d2deea67b7996a5d1e4ee) 原 `show_news.py`、`event_details.py`，同一歷史候選的共用測試／Job | 不是隔離的 `candidate_source/` 產物。 |
+| 歷史裝置 | [SRC-P1 檔樹](https://github.com/easonliu714/event_scraper_public/blob/1cb54cb17d061b7ee239c11e7f6cc90e1e51171e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L2045-L2056) 與 [Android 回條摘要](https://github.com/easonliu714/event_scraper_public/blob/1cb54cb17d061b7ee239c11e7f6cc90e1e51171e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1279-L1283) | 衍生 Source SHA 未獨立讀回；共用測試發現非特定 KidsClub Test，無法以 SRC-P10 SHA 回填。 |
+| 歷史欄位 | [O5 同 ID 線索](https://github.com/easonliu714/event_scraper_public/blob/1cb54cb17d061b7ee239c11e7f6cc90e1e51171e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1974-L1980)、[SRC-P3 目錄](https://github.com/easonliu714/event_scraper_public/blob/1cb54cb17d061b7ee239c11e7f6cc90e1e51171e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1300-L1302) | 歷史無 JSON-LD Event／目錄卡片不等於新 DETAIL、課程日曆、accepted FIELD／Golden。 |
+| 封存可達性 | 固定原始 archive、#8 與 #1 各 `candidate_source/` 查無路徑；歷史 run artifact 清冊目前 0；原封存只有三項治理檔 | 不推定從未產出 Android ZIP，也不把本輪檢索當 runtime reader 全覆蓋。 |
+
+依賴只追到已知的目錄 → 同 ID 身分 → 課程日期及欄位角色 → 隔離候選 → 另授權准入；不新增邊或 Gate。NEVER_RERUN、HARD_HOLD_NO_PUBLICATION。既有 Source/Test/CI 說明與原始歷史保持，缺精確封存與實際外部部署讀取證明均保留 HOLD。
