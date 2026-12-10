@@ -86,9 +86,15 @@
     if (pending) return pending;
     const target = document.getElementById("pwa-freshness-detail");
     if (!target) return Promise.resolve(null);
-    pending = Promise.all([readJson("data.json"), readJson("platform_status.json")])
-      .then(([feed, status]) => {
-        const summary = summarize(feed, status);
+    // Keep the single-flight guard until BOTH reads settle. Promise.all
+    // releases it on the first rejection while its sibling is still in flight.
+    // A foreground/pull refresh must not launch a second overlapping pair.
+    pending = Promise.allSettled([readJson("data.json"), readJson("platform_status.json")])
+      .then(([feedResult, statusResult]) => {
+        if (feedResult.status !== "fulfilled" || statusResult.status !== "fulfilled") {
+          throw new Error("READONLY_PAIR_HOLD");
+        }
+        const summary = summarize(feedResult.value, statusResult.value);
         renderSummary(summary, target);
         return summary;
       })

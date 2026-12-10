@@ -79,6 +79,40 @@ async function main() {
   assert.equal(calls.length, 2);
   assert.match(panel.textContent, /FAIL\/UNKNOWN/);
 
+  // One failed response must not release the single-flight guard while the
+  // other response or its JSON body is outstanding. Exercise either side.
+  for (const failedName of ["data", "platform_status"]) {
+    calls.length = 0;
+    let finishSibling;
+    const slowBody = new Promise(resolve => { finishSibling = resolve; });
+    global.fetch = async url => {
+      calls.push(url);
+      if (url.startsWith("./" + failedName + ".json?")) {
+        return { ok: false, status: 429 };
+      }
+      return { ok: true, status: 200, json: () => slowBody };
+    };
+    const first = refresh();
+    await new Promise(resolve => setImmediate(resolve));
+    const joined = refresh();
+    assert.equal(joined, first, "failed half must not release in-flight pair");
+    assert.equal(calls.length, 2, "no second request pair while sibling is pending");
+    finishSibling(failedName === "data" ? held : published);
+    assert.equal(await first, null);
+    assert.match(panel.textContent, /FAIL\/UNKNOWN/);
+    // A fully settled failure must permit a fresh successful user refresh.
+    calls.length = 0;
+    global.fetch = async url => {
+      calls.push(url);
+      return { ok: true, status: 200, json: async () =>
+        url.startsWith("./data.json?") ? published : held };
+    };
+    assert.equal((await refresh()).state, "HOLD");
+    assert.equal(calls.length, 2);
+    assert.match(panel.textContent, /正式已發布 1 筆/);
+  }
+  console.log("PASS PUB_OD_02_ASYMMETRIC_FAILURE_SINGLE_FLIGHT_RECOVERY");
+
   const html = fs.readFileSync(path.join(__dirname, "../../docs/index.html"), "utf8");
   const js = fs.readFileSync(path.join(__dirname, "../../docs/pwa-freshness.js"), "utf8");
   assert.equal((html.match(/id="pwa-freshness-detail"/g) || []).length, 1);
