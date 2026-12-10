@@ -614,15 +614,26 @@ def plan(packets, *, previous=None, as_of, archived_native=None, raw_pairs=None)
     }
 
 
+def _isolated_snapshot_path(path, repo_root, *, boundary_error):
+    """Bind local REVIEW snapshots to the real repository isolation directory."""
+    root = Path(repo_root).resolve()
+    allowed = root / "_isolated_review"
+    # Resolving a symlinked isolation root before testing containment would
+    # redefine the trusted boundary. Reject it before any read or write.
+    if allowed.is_symlink() or allowed.resolve() != allowed:
+        raise ValueError("ISOLATED_ROOT_SYMLINK_HOLD")
+    target = Path(path).resolve()
+    if not target.is_relative_to(allowed) or target == allowed:
+        raise ValueError(boundary_error)
+    return target
+
+
 def write_isolated(plan_data, out, repo_root):
     """Atomic local artifact only; explicitly NOT a cross-host CAS/claim."""
     import os
     import tempfile
-    root = Path(repo_root).resolve()
-    target = Path(out).resolve()
-    allowed = (root / "_isolated_review").resolve()
-    if not target.is_relative_to(allowed) or target == allowed:
-        raise ValueError("ISOLATED_OUTPUT_ONLY_HOLD")
+    target = _isolated_snapshot_path(
+        out, repo_root, boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
     if plan_data.get("commit_permitted") is not False:
         raise ValueError("PUBLICATION_AUTHORITY_HOLD")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -643,11 +654,8 @@ def write_isolated(plan_data, out, repo_root):
 
 def load_previous_snapshot(path, expected_sha256, repo_root):
     """Load a SHA-pinned isolated LKG snapshot; never treat it as global CAS."""
-    root = Path(repo_root).resolve()
-    allowed = (root / "_isolated_review").resolve()
-    target = Path(path).resolve()
-    if not target.is_relative_to(allowed) or target == allowed:
-        raise ValueError("PRIOR_SNAPSHOT_ISOLATION_HOLD")
+    target = _isolated_snapshot_path(
+        path, repo_root, boundary_error="PRIOR_SNAPSHOT_ISOLATION_HOLD")
     if (not isinstance(expected_sha256, str)
             or len(expected_sha256) != 64
             or any(c not in "0123456789abcdef" for c in expected_sha256)):

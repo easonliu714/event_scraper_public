@@ -189,6 +189,45 @@ class MultiSourceBridge(unittest.TestCase):
             self.assertFalse((root / "docs" / "data.json").exists())
 
 
+    def test_symlinked_isolation_root_cannot_read_or_overwrite_protected_fixture(self):
+        # A valid SHA-pinned snapshot does not authorize a different directory.
+        # All paths and bytes in this regression are disposable local fixtures.
+        original = plan([tainex_packet(), fami_packet()], as_of=NOW)
+        replacement = plan([], as_of=NOW)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            protected = root / "protected_fixture"
+            protected.mkdir()
+            stored = protected / "snapshot.json"
+            data = (json.dumps(original, ensure_ascii=False, indent=2,
+                               sort_keys=True) + "\n").encode("utf-8")
+            stored.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            isolated = root / "_isolated_review"
+            isolated.symlink_to(protected, target_is_directory=True)
+            for target in (stored, isolated / "snapshot.json"):
+                with self.subTest(target=target):
+                    with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                        write_isolated(replacement, target, root)
+                    with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                        load_previous_snapshot(target, digest, root)
+                    self.assertEqual(stored.read_bytes(), data)
+            with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                write_isolated(replacement, isolated / "new.json", root)
+            self.assertFalse((protected / "new.json").exists())
+
+    def test_dangling_isolation_root_cannot_create_redirected_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            missing = root / "missing_fixture"
+            isolated = root / "_isolated_review"
+            isolated.symlink_to(missing, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                write_isolated(plan([], as_of=NOW), isolated / "new.json", root)
+            with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                load_previous_snapshot(isolated / "new.json", "0" * 64, root)
+            self.assertFalse(missing.exists())
+
     def test_source_owned_role_receipts_survive_core_normalization(self):
         r = plan([tainex_packet(), fami_packet()], as_of=NOW)
         self.assertEqual(r["source_review_field_count"], 15)
