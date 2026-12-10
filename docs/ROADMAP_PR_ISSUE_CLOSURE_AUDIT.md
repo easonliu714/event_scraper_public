@@ -539,3 +539,28 @@ HTTP/LIST/DETAIL/IDENTITY/FIELD/GOLDEN/PUBLICATION 分層；CI/mock 不代替 na
 原 Toolkit 身分來自 Owner 提供的 2026-10-24 歷史交付記錄：`EventRadar_SRC_P1_Acquisition_Quality_V100_20261024.zip`，歷史 SHA256 `1a40cb38e2acb2f5df8ef5c04900ddca3513dd77b36345907cb5ff0876663d5a`；Termux `~/eventradar_toolkit/gates/eventradar_src_p1_acquisition_v100/`，候選 `evidence/source_patch_candidate_v100/`。**未回收 ZIP／manifest 原件，非本輪雜湊驗證**。凍結 KidsClub 123 筆欄位存在率 Date 0、Location 0、Price 123、Description 118（分母各 123），非欄位真值。歷史 P2/P3 LIST HTTP200、12 張目錄商品卡僅是樣本；一次性 Ledger 已消耗，NEVER_RERUN。
 
 **審閱決策**：可明示接受上述可核實的有限範圍，同時保留具名殘缺；若不接受則保持原 GOV02-E HOLD。通過也不等於全域 GOV-02 PASS、#265 結案或授權 GOV03。下一步只按 Owner 回覆與具名新證據續作，不追找同一遺失檔，不寫 #8／main、不 Merge、不 Deploy、不發布；HARD_HOLD_NO_PUBLICATION。
+
+## GOV03｜啟用審閱與最小工作集（候選，不生效）
+
+**方案**：取 Architecture 附錄中完整 V2.0 Markdown（5963 Unicode 字元、11619 UTF-8 bytes），以核准時的雙候選 HEAD 固定其兩個索引切片（Roadmap L491–500、Architecture L214–223）及相應 Blob。原文、941 locator、既有 URL/anchor 不刪不搬。原權威 [#8 exact `f9dee8e`](https://github.com/easonliu714/event_scraper_public/commit/f9dee8eb87998a965cd02ec73041f19fa7fb6f08)；核對上一權威 `1cb54cb` 到本權威雙檔各追加 6 行，#249 範圍與既有正式 Pages 已於 GOV02-E 分別留存。若 Owner 審閱後基底再前進，先列新差異並確認是否仍涵蓋擬核准內容。
+
+**一次性啟用請求的精確範圍**：只替換該 EventRadar 專案的「專案固定指令」可見本文，並在該同一設定以唯讀指定核准的雙候選索引快照；#8 仍是正式治理依據，本案不切換 GitHub 正式權威。執行前保存當時設定的完整原文與驗證雜湊、目標專案 ID、候選 SHA/Blob/版次，核設定可獨立讀回；若沒有受支援的專案設定寫入工具，由 Owner 在該專案貼上 MD，我只核對結果。不要誤貼 Dot 的長期自訂指令或編輯排程當作專案啟用。不包含 merge、搬檔、CI／產品寫入、部署、發佈、歷史補證或啟動第二 Writer。
+
+**驗收／回滾**：明示核准前不動設定；核准後讀回 exact 貼上內容、專案識別與指令摘要雜湊，並在新對話只讀演練鎖定雙索引、源證據、HOLD 和安全保護。內容不符、權威漂移、Writer 不唯一或不能讀回即 HOLD。回滾用啟用前保存的實際專案指令全文與相同設定位置，另行授權後替換、重算、讀回；固定 V1.3 是歷史比較及備援，不冒稱是目前專案設定匯出的原位元。候選回滾只在草稿分支按預期父 SHA 做新的精確逆向提交，不 force 或改 #8。若 Owner 將來要讓 #273 取代 #8，該決策不在本案範圍。
+
+### GOV04 候選環境：最小工作集測量
+
+- 實際各做一次：兩索引 [Roadmap L491–500](https://github.com/easonliu714/event_scraper_public/blob/cf1ac93ae8495ca2dd3d0c04b9df0d32800677aa/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L491-L500)、[Architecture L214–223](https://github.com/easonliu714/event_scraper_public/blob/cf1ac93ae8495ca2dd3d0c04b9df0d32800677aa/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L214-L223)，上游 [#8 變動定位](https://github.com/easonliu714/event_scraper_public/blob/f9dee8eb87998a965cd02ec73041f19fa7fb6f08/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10184-L10188)，[Source L78–110](https://github.com/easonliu714/event_scraper_public/blob/91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa/docs/pwa-freshness.js#L78-L110)，[Test L84–114](https://github.com/easonliu714/event_scraper_public/blob/91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa/tests/p30/test_pwa_readonly_freshness.js#L84-L114)，[CI job steps](https://github.com/easonliu714/event_scraper_public/actions/runs/48535052228/job/149112082392)、[限定驗收 CP](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585253875)。合計 7 次 connector 讀取；五段文字 9,462 字元／12,144 bytes，另 CP 正文 1,475／1,475，CI 精簡 step 陣列序列化 390／390，合計 11,327 字元／14,009 bytes。這是工具端回傳的選定內容，不是 token 成本，未計 metadata envelope、額外 Fresh Read、完整候選編輯及寫回呼叫，不等於正式產品交易。
+- 實質交付是本輪僅雙 MD 的可還原候選交易及獨立 readback。Source/Test/CI 是既有 OWNER_DIRECT 結果，不重跑也不計為本輪產品交付；正式啟用後的 Source/Test 修補及 exact-head CI 另驗。
+
+### GOV05／06 候選 Snapshot（等下一輪從遠端續作）
+
+| 欄位 | 本次可恢復狀態 |
+|---|---|
+| active_authority／candidate | `f9dee8e…` 的 #8 保留；候選父 SHA `cf1ac93ae8495ca2dd3d0c04b9df0d32800677aa`，最新候選 HEAD/Blob 取本輪收訖 Checkpoint，不使用舊父覆蓋。 |
+| Source／Preview／ShowNews refs | 既有固定讀取基線 `4d20794…`／`03e515d…`／`85fed3e…`，每輪先核最新 refs；#249 `91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa` 是已驗 Draft 不是部署。 |
+| verified／holds | GOV01 scoped、GOV02-A CLOSE、GOV02-E OWNER_ACCEPTED_BOUNDED_SCOPE_ONLY；原 ZIP/KidsClub #265、外部與動態 Reader、live HTTP、歷史 Pages ZIP 未驗；#267 Terms/Android、#270 來源亦照舊。 |
+| resume | 下一個獨立執行輪從最新 #273 HEAD＋收訖 Checkpoint 找本 Snapshot；由 Architecture 精確行段抽取 Markdown 並比雜湊及字數，再產出可查驗的 GOV06 序列帳。只認「新執行真實從遠端恢復」；未證獨立對話則分開記。 |
+| evidence window | 起點 12/10 01:02:40 UTC 第一個已驗自主交易；連續 24 小時分開列預定時刻、真實啟動／結果、具名產物、可驗恢復、阻塞、漏觸發、未知及人工。只有時刻或只讀不算交付。Run ID 未給填 null，不把「查不到」當未觸發，不把本輪與 #8 的直接提交混進排程分子。 |
+
+GOV03 正式啟用待 Owner 決策，不因候選實測而提前認列 GOV03～GOV06。
