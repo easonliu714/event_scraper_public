@@ -526,3 +526,16 @@ HTTP/LIST/DETAIL/IDENTITY/FIELD/GOLDEN/PUBLICATION 分層；CI/mock 不代替 na
 - [#1 Draft](https://github.com/easonliu714/event_scraper_public/pull/1) 仍在 `26888422e48634d9729d2deea67b7996a5d1e4ee`，原 Draft、現行 #8、原始 archive pinned commit 三個 `candidate_source/` 均 404；既有 [離線歷史 Run 39954059586](https://github.com/easonliu714/event_scraper_public/actions/runs/39954059586) artifact 列表目前為空。原封存只含治理 locator／固定指令／Writer prompt。這不是證據從未存在，也不撤銷歷史 Android PASS；不能把後續 SRC-P10 的整合 SHA 當作 SRC-P1 的 bytes。
 - **具體待補**：原 SRC-P1 封存 ZIP／manifest 或可讀固定 commit/path/Blob，加上對應的 KidsClub 專項測試紀錄（若當時另有），只做既有材料讀回，不重跑、不新增正式 GET。若資料已不可得，Owner 可決定把無法回復的證據範圍明文保留為例外 HOLD，再另議遷移驗收邊界；例外不等於補驗或啟用批准。[#265](https://github.com/easonliu714/event_scraper_public/issues/265) 維持 OPEN，沒有 SOURCE_READY 證據。
 - **部署 Reader 剩餘證據**：提供部署所用的 repo/ref/path 或現有 manifest／執行讀回，並列外部讀取者（若存在）及讀文檔或僅讀 metadata／JSON 的界線；不需要帳密、網路請求、部署或改檔。未提供前 GOV02-E 整體不結案、GOV03 不啟用。
+
+## GOV02-E｜有限範圍驗收提案（待 Owner 審閱；不是全域 PASS）
+
+| 審閱面 | 建議認列 | 不認列／後續 |
+|---|---|---|
+| 歷史保全 | 保留既有 [SRC-P1 Android PASS](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1268-L1291)，範圍是隔離候選建立、共用測試發現、重算、正式工作樹未變；保留 A CLOSE、G01～05 和原 G06～10 DoD／分母。 | 原候選 bytes、KidsClub 專項測試及課程日曆/欄位真值保持 HOLD；[#265](https://github.com/easonliu714/event_scraper_public/issues/265) OPEN。不得從歷史樣本推論 SOURCE_READY。 |
+| 已知正式 Reader | 固定 [main 4d20794](https://github.com/easonliu714/event_scraper_public/commit/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8)、Pages Run 42494130888 的 `./docs`、Build／Deploy／Report SUCCESS 與所見兩頁＋manifest，可認列「該固定部署鏈與已知 UI 契約」；兩治理文件確有封裝、不是這兩頁渲染輸入。 | 最新 live HTTP、歷史 Artifact ZIP bytes、未列外部讀者仍 UNVERIFIED；不能宣稱全域相容、重新部署或已生效。 |
+| 歷史定位／URL | 方案僅在 #273 同兩路徑追加；保留既有路徑、歷史正文及 anchor 行號、固定 commit/path/range/Blob 和 941 原定位。既有正式 URL 原封不動；精簡索引可直接取既定行段，反向可精確復原。 | 不從靜態檢查推論可移動、刪除文件或調整外部連結；未來若變更外部 URL，先有相容設計與成功讀回、獨立批准。 |
+| 主線差異 | [#8 f9dee8e](https://github.com/easonliu714/event_scraper_public/commit/f9dee8eb87998a965cd02ec73041f19fa7fb6f08) 的 [#249 `91c90e4`](https://github.com/easonliu714/event_scraper_public/commit/91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa)／[CI 48535052228](https://github.com/easonliu714/event_scraper_public/actions/runs/48535052228) 接受範圍為 OWNER_DIRECT 的只讀 freshness 補強，不計 Dot 推進。 | #249 仍 Draft；正式 Pages 不因此納入它。#248、#267 Terms/Android 與 #270 既有 HOLD 不因治理遷移消失。 |
+
+原 Toolkit 身分來自 Owner 提供的 2026-10-24 歷史交付記錄：`EventRadar_SRC_P1_Acquisition_Quality_V100_20261024.zip`，歷史 SHA256 `1a40cb38e2acb2f5df8ef5c04900ddca3513dd77b36345907cb5ff0876663d5a`；Termux `~/eventradar_toolkit/gates/eventradar_src_p1_acquisition_v100/`，候選 `evidence/source_patch_candidate_v100/`。**未回收 ZIP／manifest 原件，非本輪雜湊驗證**。凍結 KidsClub 123 筆欄位存在率 Date 0、Location 0、Price 123、Description 118（分母各 123），非欄位真值。歷史 P2/P3 LIST HTTP200、12 張目錄商品卡僅是樣本；一次性 Ledger 已消耗，NEVER_RERUN。
+
+**審閱決策**：可明示接受上述可核實的有限範圍，同時保留具名殘缺；若不接受則保持原 GOV02-E HOLD。通過也不等於全域 GOV-02 PASS、#265 結案或授權 GOV03。下一步只按 Owner 回覆與具名新證據續作，不追找同一遺失檔，不寫 #8／main、不 Merge、不 Deploy、不發布；HARD_HOLD_NO_PUBLICATION。

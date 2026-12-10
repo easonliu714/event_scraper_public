@@ -293,3 +293,16 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 | 封存可達性 | 固定原始 archive、#8 與 #1 各 `candidate_source/` 查無路徑；歷史 run artifact 清冊目前 0；原封存只有三項治理檔 | 不推定從未產出 Android ZIP，也不把本輪檢索當 runtime reader 全覆蓋。 |
 
 依賴只追到已知的目錄 → 同 ID 身分 → 課程日期及欄位角色 → 隔離候選 → 另授權准入；不新增邊或 Gate。NEVER_RERUN、HARD_HOLD_NO_PUBLICATION。既有 Source/Test/CI 說明與原始歷史保持，缺精確封存與實際外部部署讀取證明均保留 HOLD。
+
+## GOV02-E｜固定 Pages 部署對照與外部契約（候選）
+
+| 固定證據 | 本輪判定 |
+|---|---|
+| [Build 128772617820](https://github.com/easonliu714/event_scraper_public/actions/runs/42494130888/job/128772617820)／[Deploy 128772657491](https://github.com/easonliu714/event_scraper_public/actions/runs/42494130888/job/128772657491)／[Report 128772657429](https://github.com/easonliu714/event_scraper_public/actions/runs/42494130888/job/128772657429) | 三項 success；Build 原始 log 的 commit、`upload-pages-artifact@v3`、`INPUT_PATH: ./docs` 及雙 MD member 均存在。Deploy log 的 `artifact_id=13622970429`、`pages_build_version=4d207948526cd6a6e8ecd79ecd1251dcf44b31e8` 一致；現時 artifact 清冊沒有原檔供讀回，本輪未讀 ZIP bytes。 |
+| [index.html](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/index.html#L487)／[platform-status.html](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/platform-status.html#L147)／[manifest.json](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/manifest.json) | 前兩者同源分讀 `data.json`、`platform_status.json`；manifest 的 `start_url` 是 `./index.html`。固定三檔無治理檔／archive／治理 metadata keys 的直接引用；前輪 13 項有界離線檢查只屬固定契約。status 的治理路徑保留為 metadata；正式樣本 feed 1 筆、平台工程快照 19 筆、release HOLD。 |
+| Pages 上的 [Roadmap 原檔](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md)／[Architecture 原檔](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md) | 固定 main source Blob 分別為 `e98b41682c2fda030e52c2fff9bc19f0178aa252`、`541b4a35f6f08edbbfc6f2e804c1a5ad868f7d9d`。封裝不等於執行期解析。保持兩個既有外部路徑不刪、不改名、不重導；附錄只留遷移分支，不變更現行 URL 或驗證最新網路回應。 |
+| [#8 的 Roadmap 增量](https://github.com/easonliu714/event_scraper_public/blob/f9dee8eb87998a965cd02ec73041f19fa7fb6f08/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5399-L5403)／[Architecture 增量](https://github.com/easonliu714/event_scraper_public/blob/f9dee8eb87998a965cd02ec73041f19fa7fb6f08/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10184-L10188) | #8 相對上一權威各加 6 行，#249 變更的是既有 `pwa-freshness.js` 與對應測試。兩個同源讀取全部 settled 後才解除 single-flight；任一失敗仍不混用半組資料。Exact CI Job 149112082392 raw PASS 已讀回；這是 OWNER_DIRECT Draft 修補，不是 Pages fixed baseline、native、Gateway/TTL 或卡片 init() 驗收。 |
+
+**保留與回滾驗收**：兩候選正文（含 941 原定位、D 索引的 Roadmap L491–500／Architecture L214–223）只增附錄，不動原行號；剔除本附錄可回復 `c2e2d4e8aac227e2a7eda950eff27966db031fcc` 的兩份原文，按固定 commit/path/Blob 驗證。既有固定抽查/兩段成本只報範圍，不虛報 live 端相容。正式外部 URL 的保障來自未更動正式檔路徑，不是測過所有連結。若日後獲准變更路徑或權威，先以當時固定部署及外部引用驗證原 URL／anchor、記錄可逆變更；缺任一步不切換。
+
+**具名殘餘**：HOLD－SRC-P1 原 ZIP/manifest bytes 與 KidsClub 專項驗收（#265 OPEN）；HOLD－未列的活躍／動態依賴；UNVERIFIED－外部消費者與其 URL/章節使用、最新 live HTTP、Pages 歷史 ZIP bytes。保留 #267 Terms/Android、#270 source readiness、#248 完整入口與 #249 部署/Android 界線，不重跑、無正式來源請求或發布。
