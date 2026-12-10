@@ -194,6 +194,17 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 - **Preview / ShowNews**：Preview index 讀相對 `data.json`，再串 event_visibility 和 Event Go 日期過濾；本批以固定檔 parse，確認 9,850 筆與 preview_status 計數一致、`public_unverified=true`，非正式 feed。ShowNews 固定 `app.py` 的 route 委派 `utils.py`，讀自己的 URL 去重 log 並回 `success/platform_stats`；程式路徑與治理／正式 snapshot 不同。部署存續、完整 workflows 註冊、呼叫者及外部轉址均未驗；未呼叫具副作用的 route。
 - 後續續查 Source 其他實際 reader、正式 UI/API/schema required/optional 與動態／章節契約，並區分未列 reader 與可證未引用。GOV02-C 整體 HOLD。
 
+## GOV02-C 正式活動頁／平台狀態頁欄位契約（候選）
+
+| 讀取器 | 執行必要、顯示回退與非輸入 |
+|---|---|
+| [正式活動頁](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/index.html#L476-L530)（Blob `489edb5615584458387e0caa853702d278f6ca1f`） | JSON 陣列後直接排序，並非完整驗證器；`title` 要是字串才能穩定搜尋，`url` 是詳情／已讀身分，`platform/type` 是標籤／篩選，`scraped_at` 提供排序與更新文字，缺失不阻止載入但顯示時間失真。日期／地點／價格、說明、圖示各有詳內文、預設說明或隱藏回退；`region` 可選，依場地與官方身分推斷或回 unknown。 |
+| [卡片＋詳情](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/index.html#L783-L845) | 卡片數字價需 `formal_field_pass`、`golden_accepted`、price 的受理證據、來源／值一致與帶時區時間；否則顯示票價詳官方。詳情補充使用獨立可選 `detail_evidence` 陣列而非共用 price receipt；不是發佈或 Golden 判斷。上述載入／搜尋與卡片門檻不讀 `_publication` 或 `source_event_id`，不得據此從正式 feed 刪欄。 |
+| [工程狀態頁](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/platform-status.html#L70-L156)（Blob `1abaec4d47fcba809430e24b8ff9312a08bc3de5`） | guard 要求既有 kind、platforms 長度 19、production release HOLD。渲染另讀 `baselineSummary`、`separateEvidence`、`reportDate` 和各列 `baseline/stages`；缺巢狀容器會走讀取失敗，並非所有子值皆有嚴格型別驗證。`independentGate`、`latestEngineering` 可省；後者若存在須保留 release HOLD、新接受欄位／Golden／發布皆 0、且 lines 正好兩筆。 |
+| [工程狀態 JSON](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/platform_status.json#L8-L15) | `sourceAuthority.governanceDocuments/governanceBranch` 是固定定位 metadata。這兩個頁面並不動態載入 Markdown 或解析章節；其他 workflow、執行期／外部讀者的內容依賴未排除。狀態頁其工程連結來自 `latestEngineering.lines[].draftPR/ciRun`，不是治理章節 locator。 |
+
+離線透過固定 main 頁面的實際 `init/applyFilters` 片段（通知、DOM、render stub）及狀態頁 JS（DOM/fetch stub，未驗連結解析），餵固定兩個 JSON Blob 與記憶體變體：13 項符合預期。狀態：原始 19 筆、無治理 metadata 或近況仍 19；錯 kind、18 rows、release 不符、近況新發布不為 0、缺 baselineSummary 均被報錯。活動：真實標題搜尋保留 URL、空陣列、非陣列重試後失敗、搜尋缺 title 失敗、移除補充欄位仍保留 URL、證據缺失回預設價與空詳情。無網路、無瀏覽器或 runtime service 驗收，不改兩個正式 JSON。不重算既有 36+29 版本；未列讀者、部署與外部連結依賴保持 HOLD。
+
 ## 原始證據索引與候選限制
 完整 [Architecture 歷史原文](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md)， [P24 功能樹](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1444-L1804)，[全章節 locator](https://github.com/easonliu714/event_scraper_public/blob/384cca98c82643805601c18f8e4ec29a75668d06/governance/archive/EVENTRADAR_CANONICAL_LOCATOR_a9a0839.json)。
 本候選未完成所有歷史細項 API/Schema/Source/Test 語義映射與實際活躍 reader 相容性證明。保留原文與 pins；未經完成 DoD 及獨立 Owner 明示授權不可替換 PR #8 或 main。產品施工不阻斷。

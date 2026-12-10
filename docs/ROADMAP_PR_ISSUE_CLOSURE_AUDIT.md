@@ -456,6 +456,12 @@ KidsClub 固定定位增量：[歷史 base/draft 與紅線](https://github.com/e
 - #249 以既有正式 data/status 在記憶體測試：1 筆、HOLD、無 lastSuccess；刪除／替換 governance metadata 不改該摘要；兩組錯型拒絕。正式 blob 原值不動，不能從此推定所有 reader、章節、外部部署或 runtime 行為相容。
 - GOV02-B 的候選宣告圖 23／10／176／136 與 [B 審核 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7572444721) 保留；未列 runtime 邊、KidsClub 隔離候選／專項 CI 不冒稱結案。GOV02-C 續查實際 schema 與動態讀取器，候選不切換現行權威。
 
+## GOV02-C 正式雙讀取器契約覆核（候選）
+
+- [正式活動頁](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/index.html#L476-L530) 與 [平台工程狀態頁](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/docs/platform-status.html#L145-L156) 各讀一個同源 JSON，在該兩個載入路徑沒有讀治理 Markdown 或章節。狀態檔的 `sourceAuthority.governanceDocuments` 是現行指標，不是頁面渲染輸入；既有固定治理指標與兩份檔案路徑均保留。
+- 離線以 main 固定 JSON 重放活動載入／搜尋及狀態頁 JS；13 項有界檢查符合預期（含非陣列、搜尋缺 title、錯 kind／平台數／發布狀態、近期摘要數目改動、缺巢狀 baseline 的負例）。這是 repo 所見的契約，不是實際部署、瀏覽器或外部讀取器驗收。
+- GOV02-B 未列動態關係與 KidsClub 歷史專項證據，GOV02-C 未列 workflow／外部讀者／部署章節消費者，均保持 HOLD。可並行準備 GOV02-D 的兩份內嵌精簡索引草案，歷史原文與現行 #8 權威不動。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
