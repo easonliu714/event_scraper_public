@@ -221,3 +221,36 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 4. **變更及回復。** D 不刪／不搬歷史，E 核 exact diff、還原、雙檔、缺口、新版指令；GOV03 待 Owner 明示授權。NEVER_RERUN、HARD_HOLD_NO_PUBLICATION；不寫正式 feed/status、Golden、main、CI、部署、Publisher、Scheduler、Notifier，不做官方 GET 或 Claim/grant。後續真實工程、跨對話及 24 小時量測另據實證，不將本頁當為驗收。
 
 **還原鍵**：[Architecture 原始全文](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1-L10145) Blob `ab487c3a476a4b93b71e6dd71fe42900510bb89a`；[本次候選原文基底](https://github.com/easonliu714/event_scraper_public/blob/83738b31800f0a2ac68f332b6150488177c19f71/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1-L212) Blob `38257689c924fd0ea2ab0c0c88303acf94fdb1ac`；[#8 當時全檔](https://github.com/easonliu714/event_scraper_public/blob/1cb54cb17d061b7ee239c11e7f6cc90e1e51171e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1-L10182) Blob `990673e9d933a81b15c8d3f1d0cc39746d73e74b`。[941 筆定位索引](https://github.com/easonliu714/event_scraper_public/blob/384cca98c82643805601c18f8e4ec29a75668d06/governance/archive/EVENTRADAR_CANONICAL_LOCATOR_a9a0839.json) 是原段落座標，按需要做 range fetch；可用完整 Blob 核對所有歷史原文與原來的 PASS／HOLD／消耗授權，不依賴共用可變行號。
+
+## GOV02-E｜Source main 流程對照與固定指令草案（未啟用）
+
+[固定 main](https://github.com/easonliu714/event_scraper_public/commit/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8) 的 `.github/workflows` 目錄 14 項。逐檔以 contents SHA 與固定 commit 讀回核對，並查到下列 13 個精確 GitHub workflow ID 的 active 狀態。這些版本不複算既有 36+29 次其他 ref/path 掃描，表中 14 項均未直接出現治理檔名、archive、governanceDocuments 或 governanceBranch。正式 JSON 路徑與 Git Blob 鎖是產品工作流各自契約，不是切換治理的允許。靜態對照，未觸發任何工作流。
+
+| 固定路徑 | Blob 前綴 | 登記狀態／ID | 正式 JSON 字面引用 |
+|---|---|---|---|
+| [eventradar_one_shot_release_preflight.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_one_shot_release_preflight.yml) | `e10d6b6cc6f3` | active / 411140813 | data status |
+| [eventradar_owner_one_shot_publish.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_owner_one_shot_publish.yml) | `19950a4ba2a3` | active / 411166257 | data status |
+| [eventradar_p30_candidate_review.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_p30_candidate_review.yml) | `dae5d1fb6cfa` | active / 403442008 | data status |
+| [eventradar_p30_l7_receipt_owner_parity.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_p30_l7_receipt_owner_parity.yml) | `caac72bfca3c` | active / 403758166 | data status |
+| [eventradar_p30_l8_formal_card.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_p30_l8_formal_card.yml) | `d760cbc9ec03` | active / 404125258 | data status |
+| [eventradar_p30_l8_review_field_guard.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_p30_l8_review_field_guard.yml) | `e774de47e1d4` | active / 403631633 | data status |
+| [eventradar_p30_l8_source_summary.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_p30_l8_source_summary.yml) | `639ab0cc2a30` | active / 404112324 | data status |
+| [eventradar_p30_l8_verified_integration.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_p30_l8_verified_integration.yml) | `3122fc8741a3` | active / 404475749 | data status |
+| [eventradar_public_duallane_status.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_public_duallane_status.yml) | `a4f2c55e6c60` | active / 403166794 | data status |
+| [eventradar_public_platform_status.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_public_platform_status.yml) | `e12f134fdbe8` | active / 399347361 | data status |
+| [eventradar_pwa_source_groups.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_pwa_source_groups.yml) | `5a3b35d8aabf` | active / 408882151 | data status |
+| [eventradar_source_p29_pr_ci.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_source_p29_pr_ci.yml) | `14a82b374aa2` | active / 395598203 | 無這兩個字面路徑 |
+| [eventradar_status_safe_remediation.yml](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/eventradar_status_safe_remediation.yml) | `285bcc0098df` | active / 405591582 | data status |
+| [scrape.yml.bak](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/.github/workflows/scrape.yml.bak) | `f4e995794d1b` | 備份檔非 .yml／.yaml；未作執行證據 | data |
+
+本輪未驗 workflow 間接腳本／外部 Actions、已部署讀者及未列舉的外部工具；開放 Draft 的既有證據按 ref 保留，不從 main 回填。讀取成本實測：兩索引範圍加正式讀取器對照 [Architecture L197–207](https://github.com/easonliu714/event_scraper_public/blob/83738b31800f0a2ac68f332b6150488177c19f71/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L197-L207) 共 7,406 字元。這是一條讀取路徑，非機器或實際施工成本。
+
+### 待 Owner 核准的固定指令文字
+
+本段只在獨立驗收完成且 Owner 明示啟用後使用。以已保存的 [V1.3 固定指令](https://github.com/easonliu714/event_scraper_public/blob/f51032ef0e5b3916cffe698da19be34bfff6a463/governance/archive/EVENTRADAR_PROJECT_INSTRUCTIONS_V1_3.md)（Blob `be1dd28555b3a7eec8dee885716fbb89544d51f9`，原可見指令的轉錄，不是設定匯出）為不可省略的正文。保留十一節及其安全、准入、回報、量測和 Owner 待決規則。下列文字作為精簡讀取及續作附則，不取代任何原有保護：
+
+> 我負責 EventRadar Taiwan 的單一授權 Writer。依最新 Owner 決策、STOP、GitHub HEAD／證據及兩份治理文件選擇最高可施工的工作；只讀需要的短索引、當前 Gate、Source/Test、exact-head CI／Issue。Roadmap 是唯一交易入口；Architecture 提供讀取、程式、資料與測試位置。索引定位以固定 commit、path、line range、Blob 驗證；失配時重讀權威和完整必要段落，不以摘要覆蓋舊證據。
+>
+> 每輪先確認權限、唯一 Writer、在途狀態與分支父 HEAD，完成最小實質交易並獨立讀回。中斷時從 GitHub 最新 HEAD、Checkpoint 和實物判斷完成度，沿用已存在物件、續第一個未執行合法動作。可驗證的 Run ID 才填，測試、設備、部署及人工彼此分帳，查詢或設定不得計為工程推進。保留失敗證據、歷史 PASS/HOLD 與已消耗授權。無確證就 HOLD；NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 及所有 V1.3 限制持續有效。
+>
+> 轉治理權威、搬遷歷史、改正式資料或工作流，均需個別明示授權與可回滾定位。記錄可施工輪次、實質推進、可驗中斷接續、重做、錯報、越權、催促與初讀範圍；不使用看不到的樣本補分母。各階段只以真實且獨立的驗收證據結案。

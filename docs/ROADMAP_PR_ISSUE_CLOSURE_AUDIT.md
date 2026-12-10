@@ -498,3 +498,17 @@ HTTP/LIST/DETAIL/IDENTITY/FIELD/GOLDEN/PUBLICATION 分層；CI/mock 不代替 na
 4. **安全邊界。** NEVER_RERUN、HARD_HOLD_NO_PUBLICATION；#267 Linux 工程 scoped PASS，Terms／Android HOLD。歷史 Android PASS、Golden、原始失敗與已消耗授權保留。401／403／429 STOP，5xx／timeout／redirect HOLD；新來源不能以舊授權、CI 或 REVIEW 替代正式准入。不改 main、merge、正式 JSON、Golden、CI、部署或外部副作用，不做官方 GET、Claim/grant，權威不切換。
 
 **還原鍵**：[原始 Roadmap](https://github.com/easonliu714/event_scraper_public/blob/a9a0839c7cb10aa97a4555ca587473de831174d2/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1-L5360) Blob `a8887cdd1580da92bbb45d09b99cdef1969acc67`；[本次候選的原文基底](https://github.com/easonliu714/event_scraper_public/blob/83738b31800f0a2ac68f332b6150488177c19f71/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1-L489) Blob `dd01e0ab0c2579ac224822976e62496f40b8b0a1`；[#8 當時全檔](https://github.com/easonliu714/event_scraper_public/blob/1cb54cb17d061b7ee239c11e7f6cc90e1e51171e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1-L5397) Blob `4ebdba91761f144d948bbf0e9e543745c7ff698b`。[941 筆定位索引](https://github.com/easonliu714/event_scraper_public/blob/384cca98c82643805601c18f8e4ec29a75668d06/governance/archive/EVENTRADAR_CANONICAL_LOCATOR_a9a0839.json) 按原標題找原 commit／path／range；欲還原全檔讀確切 commit/path 並比 Git Blob，不用複製渲染後的網頁文字。同批提供 Architecture 索引，保持同一入口。
+
+## GOV02-E｜整體遷移驗收記錄（候選，整體 HOLD）
+
+| 檢核 | 已讀回的具體證據 | 界線 |
+|---|---|---|
+| A 對照 | [7569479332](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7569479332)；23 來源矩陣及唯一來源入口 | 保留既有 CLOSE，不重跑。 |
+| B 依賴 | [7569942156](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7569942156)、[7571275082](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7571275082)、[7572444721](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7572444721)；六來源、10 父項、17 舊來源分冊，已知圖 176/136 | KidsClub 專項及未列動態依賴 HOLD；G06～10 原 DoD、失敗與分母不變。 |
+| C 讀取 | [7573643202](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7573643202)、[7574667627](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7574667627)；正式兩頁 13 項離線驗證，本輪追加 Source main 13 個已登記流程和一個備份的直接對照 | 已登記 active 不等於有 run，不涵蓋間接腳本、外部讀者或部署。 |
+| D 索引 | [7575650370](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7575650370)；[Roadmap](https://github.com/easonliu714/event_scraper_public/blob/c4fabb9701686af92eff627f9288d47eeb830bda/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L491-L500)、[Architecture](https://github.com/easonliu714/event_scraper_public/blob/c4fabb9701686af92eff627f9288d47eeb830bda/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L214-L223)；只增附件、無刪減 | 只讀兩索引合計 5,459 字元／7,719 bytes，未計後續 Source/Test/CI，不是 token 成本。 |
+
+- 組合核對：從 A CLOSE 到 D HEAD 的 GitHub compare 6 個提交、僅雙 MD、+163／-0。D 兩段從完整讀回檔位元內容逆移除後與 C 雙 Blob 的完整內容相等；本輪只追加 A–D 追溯與待決，不做遠端 ref 回滾。若無法獨立證明預期父 HEAD 與精確雙檔差異，不進行寫入；對正式資料／權威不作變更。
+- **待決 1｜讀取邊界**：先由 Dot 續查已登記流程的具名本地腳本和 Reader 呼叫、#247 最新固定提交的變動，並查能讀的 Preview／ShowNews 工作流。若有只能由 Owner 提供的外部／已部署讀者，需確切 repo/ref/path 或既有讀回證據；未知消費者不換成 PASS。
+- **待決 2｜歷史與索引**：目前只交付同檔附錄，不需要核准。若將來要替換正文或搬遷，須先提供兩檔逐段保留／遷移表、歷史固定 locator、已驗讀取器及可精確逆轉的 patch，再由 Owner 核准具體變更。不得把 D 的讀取節省當成已縮短正式檔案。
+- **待決 3｜GOV03**：在 B/C/E 前提可驗收後，另取得明示授權，指定採用的指令版本、雙候選 exact HEAD、目標設定與回滾來源；不合併、不變更 #8、main、正式 JSON 或發布。GOV04 真實交易、GOV05 獨立跨對話接手、GOV06 連續 24 小時不提前計 PASS。
