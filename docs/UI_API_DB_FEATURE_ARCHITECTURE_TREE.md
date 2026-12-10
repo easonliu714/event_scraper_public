@@ -364,3 +364,9 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 
 每輪記 schedule/API、CODE/TEST、CI/signed/device/merge、blocker/action，附 HEAD、範圍、測試、證據、下步，近 2／4／8 小時排程與人工分帳。繁中；需替換程式時交完整函數／檔與原因。除完成全部、需要明示授權／重大決策、真實無法安全解除的阻塞外不主動打擾。沒新證據不重複提醒；不因授權等待停止其他已授權且不依賴切換的候選驗證。
 <!-- GOV03_PROJECT_INSTRUCTIONS_END -->
+
+## GOV05｜排程跨輪從遠端 Snapshot 恢復（候選）
+
+- 21:02:40 台灣本輪由既有唯一 Writer 觸發。從最新 [#273 HEAD `585c82d`](https://github.com/easonliu714/event_scraper_public/commit/585c82d0abad31fa1165d3bd206bf95d810c256b)、[CP 7585482548](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585482548) 及 [Roadmap Snapshot L555–566](https://github.com/easonliu714/event_scraper_public/blob/585c82d0abad31fa1165d3bd206bf95d810c256b/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L555-L566) 恢復未做的首個序列帳，不重建前輪已讀回的指令 MD 或重跑已驗工作。
+- 以 [Architecture L315–365](https://github.com/easonliu714/event_scraper_public/blob/585c82d0abad31fa1165d3bd206bf95d810c256b/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L315-L365) 實際抽取，補原終止 LF，來源頭與兩檔 Blob 均和 CP 符合。正文 5963 Unicode 字元、11619 bytes，Git Blob `007c067ae5887f0a360f7c15c30e3e265a79a0d9` 與前輪一致；對照完整檔的標記抽取相同。移除 LF 及改動安全標記兩個負例均不通過完整性檢查。共 12 個讀回／反例／範圍檢查，首個未完成運作成果是同批的 GOV06 可查序列帳。
+- 驗收界線：這是新真實排程輪的候選恢復，沒有另起獨立對話、產品主線切換或模擬中斷；不認列正式 GOV05 全域 PASS 或 24 小時結案。後續若收到回覆，按最新 CP、Owner 授權及真正阻塞推進；不重做本次測試。無新工程或結果變動時只在既有 Activity 更新檢查，不建空 commit、不刷 CP。

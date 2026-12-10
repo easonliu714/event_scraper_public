@@ -564,3 +564,26 @@ HTTP/LIST/DETAIL/IDENTITY/FIELD/GOLDEN/PUBLICATION 分層；CI/mock 不代替 na
 | evidence window | 起點 12/10 01:02:40 UTC 第一個已驗自主交易；連續 24 小時分開列預定時刻、真實啟動／結果、具名產物、可驗恢復、阻塞、漏觸發、未知及人工。只有時刻或只讀不算交付。Run ID 未給填 null，不把「查不到」當未觸發，不把本輪與 #8 的直接提交混進排程分子。 |
 
 GOV03 正式啟用待 Owner 決策，不因候選實測而提前認列 GOV03～GOV06。
+
+## GOV06｜首段排程序列帳（24 小時驗收尚未完成）
+
+UTC 2026-12-10 01:02:40 起至 2026-12-11 01:02:40 前，24 個預定小時槽。本輪是 13:02:40 槽。下列依 GitHub Checkpoint、每個父/子 compare、已觀測觸發及可取得的 Run 資料分層記錄。`run_id=null` 只表示平台未提供比對用 ID；本 Dot 歷史清單空白且服務註明可能省略成功執行，不可當成漏觸發證據。
+
+| 預定 UTC | 遠端證據 | CP 建立 UTC | 施工結果 |
+|---|---|---|---|
+| 01:02:40 | [7571275082](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7571275082)／`d37eb66` | 01:05:49 | 10 父層 crosswalk 與固定 KidsClub 歷史 |
+| 02:02:40 | [7572444721](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7572444721)／`ec51449` | 02:07:04 | 17 既有來源直接依賴 |
+| 03:02:40 | [7573643202](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7573643202)／`a4a49b6` | 03:11:22 | 首批 readers 與固定契約 |
+| 04:02:40 | [7574667627](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7574667627)／`83738b3` | 04:07:52 | 正式兩頁離線契約 |
+| 05:02:40 | [7575650370](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7575650370)／`c4fabb9` | 05:02:40 | 雙索引與反向還原 |
+| 06:02:40 | [7576817839](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7576817839)／`5b3bcfb` | 06:03:26 | 驗收整合及 main 工作流 |
+| 07:02:40 | [7578090471](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7578090471)／`7fb9029` | 07:01:42 | 間接讀取與外部證據界線；CP 時間衝突 |
+| 08:02:40 | [7579543497](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7579543497)／`c2e2d4e` | 08:08:59 | 精確缺口與安全阻塞；提交後遇合法阻塞 |
+| 09:02:40、10:02:40、11:02:40 | 已觀測三次觸發；遠端仍在 08:02:40 的阻塞 CP | — | 等具體 Owner 證據或限定驗收，無合法替代寫入；不重複留言。 |
+| 12:02:40 | 已觀測觸發；限定驗收 CP [7585253875](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585253875) 是 OWNER_DIRECT | — | 當輪仍無 GOV03 啟用或新候選施工範圍；正式啟用 HOLD。稍後收到續作明示授權。 |
+| 13:02:40 | 本輪從遠端 Snapshot 繼續，收訖 CP 保存 HEAD/雙 Blob | 見收訖 CP | 候選 GOV05 跨輪恢復與 GOV06 帳表的首次工程產物；不等於正式切換。 |
+| 14:02:40–隔日 00:02:40 | 尚未到期的 11 槽 | — | 未計入實際結果；下一輪只記真實產物或合法阻塞，並分列未觸發與證據 UNKNOWN。 |
+
+前 8 筆有真實雙 MD 的向前提交，全數獨立 compare 為 ahead 1、behind 0、精確父及兩檔；其中 07:02:40 這筆發布時刻和 CP 建立時間相差 −58 秒，**時槽歸因未驗**，保留真實 commit 不計在保守已核時序的分子。05:02:40 同秒，不推論耗時。至 12:02:40 止 8 個帶自主標籤的實質產物（7 時序一致、1 矛盾待查），4 次已觀測且無對應新寫入的合法阻塞，已證漏觸發 0、平台 Run ID 全未回傳。13:02:40 由本輪最終讀回另計。24 小時推進率與無重做／越權結論尚不結案；有可施工／未知之分母要列，不把缺紀錄改記未觸發。
+
+人工分帳：[7585072344](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585072344) 限定方案、[7585253875](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585253875) Owner 限定決策與 [7585482548](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585482548) 候選準備均不列排程分子；另列 #8 主線 OWNER_DIRECT。未見需要 Owner 重複提供同一交接；Owner 實質授權、決策、施工要求和「催促」分開，不斷言完整私聊統計。GOV05 本輪只有一次可驗的跨執行輪續作樣本，非未知中斷的恢復率。
