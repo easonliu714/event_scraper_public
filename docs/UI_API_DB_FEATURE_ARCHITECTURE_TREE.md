@@ -147,6 +147,12 @@ Roadmap 的 GOV02-B 表是工作節點和直接依賴的唯一增量；此處固
 
 G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 #8。
 
+## GOV02-B 固定歷史程式與依賴讀回（候選）
+
+- [KidsClub 歷史 draft](https://github.com/easonliu714/event_scraper_public/commit/26888422e48634d9729d2deea67b7996a5d1e4ee)（不是 Android `candidate_source/`）：[show_news.py](https://github.com/easonliu714/event_scraper_public/blob/26888422e48634d9729d2deea67b7996a5d1e4ee/show_news.py#L1851-L1935) blob `7f4b5dd4de53fc6de1acb59c64d54ea9a2e9e89f`，列表函數 L1851，detail 入口 L465；[event_details.py](https://github.com/easonliu714/event_scraper_public/blob/26888422e48634d9729d2deea67b7996a5d1e4ee/event_details.py#L165-L188) blob `ed425662b4f2ce2032a0fa0c3e83075842f30767` 共用 parser；[tests/test_event_details.py](https://github.com/easonliu714/event_scraper_public/blob/26888422e48634d9729d2deea67b7996a5d1e4ee/tests/test_event_details.py#L7-L44) blob `4f2269896dc32b14d286f1bc1fc31e0e8a63c4ae`，有 URL mismatch 和非預約日期測試，檔內無 KidsClub 專項測試。[歷史 draft PR 離線 CI 39954059586／120415362943](https://github.com/easonliu714/event_scraper_public/actions/runs/39954059586/job/120415362943) job 及 syntax/offline step 成功，checkout 為 PR merge candidate；不是 KidsClub 專項 CI 或隔離候選的精確驗收。只定位未執行。
+- [#8 SRC-P1 實機證據範圍](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L2034-L2056)：Android `candidate_source/show_news.py`／`candidate_source/event_details.py` 是隔離候選；歷史 draft 在該兩路徑回傳 404，不能將歷史 base/draft 文件當成該隔離候選。隔離候選固定 bytes、KidsClub 專項測試／CI及課程日曆維持 HOLD。
+- 直接關係的固定依據：[P30 父層](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L771-L816)、[R3C-O3 → G5J → G5K](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1491-L1496)、[MOC 所需實機與 Terms/離線 scope 分離](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10171-L10180)。Roadmap 核對表不重複建立子項、CI 或全域強制鏈；未改 36 版 Reader 掃描的取樣範圍。
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 

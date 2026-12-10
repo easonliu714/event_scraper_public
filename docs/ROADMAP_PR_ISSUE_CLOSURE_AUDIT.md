@@ -403,6 +403,25 @@ P1～P29 的歷史驗收按原範圍保留；不將舊局部 PASS 擴成新來�
 
 六來源增量為 18 別名、12 直接依賴；既有 158／124 局部基線獨立保留。P30-L1～L10 的現有產品父層是流程分層，跨平台證據關係不自動新增為施工前置。未驗的父層／活躍子 Gate 邊、KidsClub 固定 Source/Test/CI、各來源新准入與正式 FIELD，及 GOV02-C 實際 reader，皆不宣稱完成；全域閉環保持 HOLD。
 
+## GOV02-B 父層與子項直接關係核對（候選、非新增 Gate）
+
+依 [#8 固定父層原文](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L771-L816)、[架構發佈串](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1491-L1496) 及 [既有 #267 驗收](https://github.com/easonliu714/event_scraper_public/issues/267#issuecomment-7428577414)；以下僅索引關係，不增加上表 176／136 的開始依賴。相鄰 P30 層號不構成跨所有來源的硬前置；父層隸屬、輸入憑據、實際開始依賴、結案測試分開判斷。
+
+| 父層 | 已定位的子項或憑據 | 可證直接關係／目前限制 |
+|---|---|---|
+| P30-L1 | 歷史分層診斷 run 40196442965 | 原文分開診斷與品質；歷史基線不構成新來源 admission。 |
+| P30-L2 | MOC-ROBOTS、MOC-ADMISSION 與 MOC-LIST-NATIVE | 前兩項工程證據不授予實機或 native scope；MOC-LIST-NATIVE 仍有 Terms／裝置／獨立收據依賴。 |
+| P30-L3 | KC-CATALOG、ST-AGGREGATOR-LIST、MOC-LIST-NATIVE | 各來源分開；商品／聚合目錄不是原生活動 LIST 已驗。MOC 的明文前置為其 TOOLKIT及獨立准入，不是 KidsClub 或 StrollTimes PASS。 |
+| P30-L4 | KC-IDENTITY-HOLD、TICC-DETAIL-REVIEW、MOC-DETAIL-FIELD | 同來源／同 ID 的 LIST 匹配才是新 DETAIL 的來源前提；目錄、detail id 或跨站商品不自動成場次。MOC 的既有依賴為其 LIST-NATIVE。 |
+| P30-L5 | IV-CD-ROLE、TMC-02BS-SOURCE-ROLE、MOC-DETAIL-FIELD | 角色由身份憑據提供；來源衝突保持 HOLD。這些例不構成另一平台的硬前置，亦非可接受正式 FIELD。 |
+| P30-L6 | G5J | #8 架構明列 R3C-O3 Golden → G5J validity；與可逆分類需求並存，沒有依號碼添加 L5 或全來源結案為硬前置。 |
+| P30-L7 | R3C-O3／MOC-REVIEW-LKG | 兩者不互相取代：前者是正式 Golden 路徑的覆核，後者是同來源 DETAIL/FIELD 後隔離 REVIEW／LKG；不同 scope。 |
+| P30-L8 | G5K、TPAC-PWA-PROJECTION | 明列 G5J → G5K 真實資料 UAT；既有隔離投影不替代正式 G5K，也不授權部署。 |
+| P30-L9 | R3C-O3、G5J、G5K、回滾、PR review、來源及核准 | #8 原文列為發佈結案條件，不能以局部 REVIEW、過往設備 PASS 或本文件 commit 取代。LOCKED。 |
+| P30-L10 | 歷史 P30-G2～G4 | 需核三 Repo 外部部署依賴、轉址、安裝與回復；#8 未在此建立 L9→L10 的全域硬邊。LOCKED。 |
+
+KidsClub 固定定位增量：[歷史 base/draft 與紅線](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L1268-L1282)。已讀回歷史 draft 的 [listing](https://github.com/easonliu714/event_scraper_public/blob/26888422e48634d9729d2deea67b7996a5d1e4ee/show_news.py#L1851-L1935)、[detail 入口](https://github.com/easonliu714/event_scraper_public/blob/26888422e48634d9729d2deea67b7996a5d1e4ee/show_news.py#L465)、[共用 parser](https://github.com/easonliu714/event_scraper_public/blob/26888422e48634d9729d2deea67b7996a5d1e4ee/event_details.py#L165-L188)、[既有共用 test](https://github.com/easonliu714/event_scraper_public/blob/26888422e48634d9729d2deea67b7996a5d1e4ee/tests/test_event_details.py#L7-L44)。其 GitHub 離線 PR job 可定位，但不是隔離 SRC-P1 候選、也不證 KidsClub 專項資料或 CI。保留 #265 的課程日曆／活動身份／Golden HOLD；保留 G06–10 分母。其餘 17 個局部映射的所有動態依賴／未列活躍子項未窮舉，不能宣稱全域 PASS。
+
 ## GOV-02 相容性增量（非新產品 Gate）
 - 2026-12-05：靜態讀取器檢查涵蓋 #243 24、#245 4、#246 3、Source main 5，合計36個精確 ref/path 版本；只有 main 的 `docs/platform_status.json` 命中兩份 canonical 名稱（sourceAuthority.governanceDocuments），其餘35版本無指定字串命中。兩 canonical 路徑、現行 #8 branch 均保留；正式 JSON 不修改。
 - 正式 data/status JSON 形狀與歷史 exporter schema 差異已分開映射（見同分支 Architecture 的 Reader／Schema 實證）。不把歷史 optional 欄位當正式 snapshot 遺失錯誤；未全域證明相容。
