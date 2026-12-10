@@ -375,3 +375,9 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 
 - **程式定位、非驗收替代**：由 [#8 固定 Architecture 增量](https://github.com/easonliu714/event_scraper_public/blob/f9dee8eb87998a965cd02ec73041f19fa7fb6f08/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10184-L10188) 找到 [#249 的 Source L78–110](https://github.com/easonliu714/event_scraper_public/blob/91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa/docs/pwa-freshness.js#L78-L110)、[Test L84–114](https://github.com/easonliu714/event_scraper_public/blob/91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa/tests/p30/test_pwa_readonly_freshness.js#L84-L114) 與 [既有 CI job](https://github.com/easonliu714/event_scraper_public/actions/runs/48535052228/job/149112082392)。此測試定位只讀到既有 OWNER_DIRECT 的 Draft Scope；正式 Pages、Android、實機及完整外部契約不從該 CI 推知。
 - **一致性**：[Roadmap 啟用後工作集](ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#gov04-bootstrap) 是唯一入口；本檔不另排 NEXT_ACTION。 [V2.0 指令本體 L315–365](https://github.com/easonliu714/event_scraper_public/blob/585c82d0abad31fa1165d3bd206bf95d810c256b/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L315-L365) 補原結尾 LF，SHA-256 `603b555fe1a017943a34170f90a3294ab642cc9d006836910942aea0cdfb7697`。正式權威仍為 #8。本文路徑、歷史行號及候選索引位置不變；候選入口與產品驗收分離。
+
+### GOV05｜啟用後的分層收訖驗證
+
+固定 post-activation 快照：`83394f6a06b47b9a8fee0416e3d946cd349113ff`、CP 7590992204、Roadmap `f5313d1f59e0794a4c83190f22ca376ce7ea735a`、Architecture `ed77a218e54cf4b326436068f78a41e2e12b09d6`。本輪依該 CP 從遠端恢復，不重做設定或候選交易；下次先找本輪最後收訖，不用這個固定父覆蓋新 HEAD。
+
+10 項候選恢復檢查：當前收訖唯一；#8 SHA 與授權收訖一致；設定、detached、舊收訖、兩筆只讀稽核均正確區分；錯 HEAD、稽核文字即使帶正確 HEAD 兩個負例均不能當工程收訖；雙 `#gov04-bootstrap` 切片可讀。V2.0 L315–365 沿用原位及終止 LF。正式 Read/API/Schema／發佈及歷史個別 HOLD 照舊。唯有 [Roadmap](ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#gov04-bootstrap) 列恢復後的工作；本頁不是第二個 NEXT_ACTION。
