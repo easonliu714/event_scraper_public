@@ -153,6 +153,12 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 - [#8 SRC-P1 實機證據範圍](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L2034-L2056)：Android `candidate_source/show_news.py`／`candidate_source/event_details.py` 是隔離候選；歷史 draft 在該兩路徑回傳 404，不能將歷史 base/draft 文件當成該隔離候選。隔離候選固定 bytes、KidsClub 專項測試／CI及課程日曆維持 HOLD。
 - 直接關係的固定依據：[P30 父層](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L771-L816)、[R3C-O3 → G5J → G5K](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L1491-L1496)、[MOC 所需實機與 Terms/離線 scope 分離](https://github.com/easonliu714/event_scraper_public/blob/2f032ef5df3cab84d38b006b5be14f5b1df88e6e/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10171-L10180)。Roadmap 核對表不重複建立子項、CI 或全域強制鏈；未改 36 版 Reader 掃描的取樣範圍。
 
+## GOV02-B 直接依賴覆核的證據邊界（候選）
+
+- Roadmap 對照表索引 17 個已存在且仍 OPEN 的來源；每個箭頭指向固定 `d37eb66` 中已宣告的邊，不在架構文件重建 Gate。另六來源維持前節固定 locator，合計 23 來源、10 父層、176 別名／136 邊。
+- 成立條件以來源而異：KKTIX / ACCUPASS 需要合法 raw pair 與獨立 FIELD；OPENTIX 需分開 receipt、rendered authority 與 caller dry-run；TWTC 從 retired scope 不可回跳舊一次性授權；CKSMH 離線 wrapper 與 Android／Terms 分開；TPAC REVIEW→PWA 並不滿足 Native Renewal。這些是交易或資料依賴，不是 UI／API 已驗契約。
+- GOV02-C 才核實際活躍 Reader、API 及 Schema；保留 36 個 ref/path 既有字串掃描，未列讀取器／動態依賴不認列。此覆核不變更 formal JSON、G5J/G5K、Golden 或 Publisher 狀態。
+
 ## Reader／Schema 實證（固定 ref，2026-12-05）
 工具端讀完整文本，僅回傳 path/blob/bytes/指定 literal hits；掃描 `ROADMAP_PR_ISSUE_CLOSURE_AUDIT`、`UI_API_DB_FEATURE_ARCHITECTURE_TREE`、`governance/archive`。非動態解析／全 repo 完整搜尋，不宣稱所有 reader 相容。
 
