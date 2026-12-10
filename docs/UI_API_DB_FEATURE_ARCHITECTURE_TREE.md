@@ -1,6 +1,6 @@
 # 活動暨售票雷達｜UI／API／資料儲存／CI 功能架構樹（GOV-02 候選）
 
-> GOV-02 精簡候選，僅獨立遷移分支，未切換權威；現行 PR #8 及最新 Owner/GitHub 證據仍有效。以下為現行導航的第一版，不是所有歷史子 Gate 的語義驗收。原始文件完整保留於 a9a0839c7cb10aa97a4555ca587473de831174d2，所有歷史 PASS、HOLD、撤銷、已消耗 Attempt 依原始 scope。未映射狀態 UNKNOWN，禁止用候選重新授權或重做。
+> GOV-02 精簡候選，僅獨立遷移分支，未切換權威；現行 PR #8 及最新 Owner/GitHub 證據仍有效。以下為現行導航的第一版，不是所有歷史子 Gate 的語義驗收。原始文件完整保留於 a9a0839c7cb10aa97a4555ca587473de831174d2，所有歷史 PASS、HOLD、撤銷、已消耗 Attempt 依原始 scope。未映射狀態 UNKNOWN，禁止用候選重新授權或重做。 [GOV04 復原定位](#gov04-bootstrap)。
 
 ## 共用現行交易
 只讀同分支 Roadmap 的 CURRENT；實際施工仍以現行治理 #8、Issue #267 與 GitHub exact-head 證據為準。不得維護第二個 NEXT_ACTION。
@@ -370,3 +370,8 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 - 21:02:40 台灣本輪由既有唯一 Writer 觸發。從最新 [#273 HEAD `585c82d`](https://github.com/easonliu714/event_scraper_public/commit/585c82d0abad31fa1165d3bd206bf95d810c256b)、[CP 7585482548](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585482548) 及 [Roadmap Snapshot L555–566](https://github.com/easonliu714/event_scraper_public/blob/585c82d0abad31fa1165d3bd206bf95d810c256b/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L555-L566) 恢復未做的首個序列帳，不重建前輪已讀回的指令 MD 或重跑已驗工作。
 - 以 [Architecture L315–365](https://github.com/easonliu714/event_scraper_public/blob/585c82d0abad31fa1165d3bd206bf95d810c256b/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L315-L365) 實際抽取，補原終止 LF，來源頭與兩檔 Blob 均和 CP 符合。正文 5963 Unicode 字元、11619 bytes，Git Blob `007c067ae5887f0a360f7c15c30e3e265a79a0d9` 與前輪一致；對照完整檔的標記抽取相同。移除 LF 及改動安全標記兩個負例均不通過完整性檢查。共 12 個讀回／反例／範圍檢查，首個未完成運作成果是同批的 GOV06 可查序列帳。
 - 驗收界線：這是新真實排程輪的候選恢復，沒有另起獨立對話、產品主線切換或模擬中斷；不認列正式 GOV05 全域 PASS 或 24 小時結案。後續若收到回覆，按最新 CP、Owner 授權及真正阻塞推進；不重做本次測試。無新工程或結果變動時只在既有 Activity 更新檢查，不建空 commit、不刷 CP。
+
+## GOV04 bootstrap
+
+- **程式定位、非驗收替代**：由 [#8 固定 Architecture 增量](https://github.com/easonliu714/event_scraper_public/blob/f9dee8eb87998a965cd02ec73041f19fa7fb6f08/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L10184-L10188) 找到 [#249 的 Source L78–110](https://github.com/easonliu714/event_scraper_public/blob/91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa/docs/pwa-freshness.js#L78-L110)、[Test L84–114](https://github.com/easonliu714/event_scraper_public/blob/91c90e4248d821f3a5eeae43cc456e6fdc1dc7fa/tests/p30/test_pwa_readonly_freshness.js#L84-L114) 與 [既有 CI job](https://github.com/easonliu714/event_scraper_public/actions/runs/48535052228/job/149112082392)。此測試定位只讀到既有 OWNER_DIRECT 的 Draft Scope；正式 Pages、Android、實機及完整外部契約不從該 CI 推知。
+- **一致性**：[Roadmap 啟用後工作集](ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#gov04-bootstrap) 是唯一入口；本檔不另排 NEXT_ACTION。 [V2.0 指令本體 L315–365](https://github.com/easonliu714/event_scraper_public/blob/585c82d0abad31fa1165d3bd206bf95d810c256b/docs/UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#L315-L365) 補原結尾 LF，SHA-256 `603b555fe1a017943a34170f90a3294ab642cc9d006836910942aea0cdfb7697`。正式權威仍為 #8。本文路徑、歷史行號及候選索引位置不變；候選入口與產品驗收分離。

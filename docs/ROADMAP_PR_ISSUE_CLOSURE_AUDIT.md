@@ -1,6 +1,6 @@
 # 活動暨售票雷達｜Roadmap、PR、Issue 稽核（GOV-02 候選）
 
-> GOV-02 精簡候選，僅獨立遷移分支，未切換權威；現行 PR #8 及最新 Owner/GitHub 證據仍有效。以下為現行導航的第一版，不是所有歷史子 Gate 的語義驗收。原始文件完整保留於 a9a0839c7cb10aa97a4555ca587473de831174d2，所有歷史 PASS、HOLD、撤銷、已消耗 Attempt 依原始 scope。未映射狀態 UNKNOWN，禁止用候選重新授權或重做。
+> GOV-02 精簡候選，僅獨立遷移分支，未切換權威；現行 PR #8 及最新 Owner/GitHub 證據仍有效。以下為現行導航的第一版，不是所有歷史子 Gate 的語義驗收。原始文件完整保留於 a9a0839c7cb10aa97a4555ca587473de831174d2，所有歷史 PASS、HOLD、撤銷、已消耗 Attempt 依原始 scope。未映射狀態 UNKNOWN，禁止用候選重新授權或重做。 [GOV04 復原定位](#gov04-bootstrap)。
 
 ## CURRENT（唯一交易入口，切換前須重新定位）
 - Source main 4d207948526cd6a6e8ecd79ecd1251dcf44b31e8；歷史協作 main：Preview 03e515d65e827d5ed67fe341d079907a96bf784a；ShowNews 85fed3e85ff5deff479a85b8d692aa9e6d2bdcad。
@@ -587,3 +587,10 @@ UTC 2026-12-10 01:02:40 起至 2026-12-11 01:02:40 前，24 個預定小時槽�
 前 8 筆有真實雙 MD 的向前提交，全數獨立 compare 為 ahead 1、behind 0、精確父及兩檔；其中 07:02:40 這筆發布時刻和 CP 建立時間相差 −58 秒，**時槽歸因未驗**，保留真實 commit 不計在保守已核時序的分子。05:02:40 同秒，不推論耗時。至 12:02:40 止 8 個帶自主標籤的實質產物（7 時序一致、1 矛盾待查），4 次已觀測且無對應新寫入的合法阻塞，已證漏觸發 0、平台 Run ID 全未回傳。13:02:40 由本輪最終讀回另計。24 小時推進率與無重做／越權結論尚不結案；有可施工／未知之分母要列，不把缺紀錄改記未觸發。
 
 人工分帳：[7585072344](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585072344) 限定方案、[7585253875](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585253875) Owner 限定決策與 [7585482548](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7585482548) 候選準備均不列排程分子；另列 #8 主線 OWNER_DIRECT。未見需要 Owner 重複提供同一交接；Owner 實質授權、決策、施工要求和「催促」分開，不斷言完整私聊統計。GOV05 本輪只有一次可驗的跨執行輪續作樣本，非未知中斷的恢復率。
+
+## GOV04 bootstrap
+
+- **現行權威**：先確認 [#8](https://github.com/easonliu714/event_scraper_public/pull/8) 當下 HEAD；本輪為 `f9dee8eb87998a965cd02ec73041f19fa7fb6f08`。 [GOV03 設定讀回](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7590875828) 只啟用固定指令，沒有更換正式權威。 #273 是既有候選交易，交接從 [冷啟動確認](https://github.com/easonliu714/event_scraper_public/pull/273#issuecomment-7590488227) 進入；可依 [Snapshot L555–566](https://github.com/easonliu714/event_scraper_public/blob/585c82d0abad31fa1165d3bd206bf95d810c256b/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L555-L566) 恢復。
+- **只定位實質工件**：讀 #273 當下 HEAD、最新 Owner/STOP、收訖與稽核各自最後一筆。從最近討論頁向前查，尚缺 Owner 或收訖才擴大；亦可從已知 HEAD 的時間縮小查找，不把查詢下界當作完整 STOP 保證。不以最新留言時間、PR 底稿的 base 或歷史 CURRENT 取代實際 HEAD。收訖與候選 HEAD／雙檔 Blob 必須一致；遇只有 detached commit 先查遠端 HEAD，稽核文字不代替交易。
+- **GOV04 啟用後實測成本**：同一有界工作集含雙索引、#8 差異、Source、Test、既有 CI、GOV03 收訖，7 次成功選讀，共 11,551 Unicode 字元／14,235 UTF-8 bytes（CI 以精簡 step 名稱及結果序列化），另有 1 次 CI 參數前置拒絕，不算成功讀取。另做一次有界討論查詢，5 則正文 8,255 字元／8,259 bytes；介面 metadata、完整檔 patch、前置安全檢查與寫入不在上述分母。對照無歷史上下文的獨立輪讀全討論 157,036 個正文字元，不將不同時間截面的留言量稱為 CI 或產品效率。
+- [Architecture 對照](UI_API_DB_FEATURE_ARCHITECTURE_TREE.md#gov04-bootstrap) 保留本輪 Source／Test／CI 固定切片。本輪工程件僅為兩份遷移候選的有界定位入口；不改產品 Source 或正式資料，不重跑 #249 CI，不解除 GOV02-E 或 Android／外部 Reader HOLD。正式產品施工仍待獨立授權及真實工程驗收。
