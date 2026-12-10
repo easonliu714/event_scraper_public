@@ -512,3 +512,10 @@ HTTP/LIST/DETAIL/IDENTITY/FIELD/GOLDEN/PUBLICATION 分層；CI/mock 不代替 na
 - **待決 1｜讀取邊界**：先由 Dot 續查已登記流程的具名本地腳本和 Reader 呼叫、#247 最新固定提交的變動，並查能讀的 Preview／ShowNews 工作流。若有只能由 Owner 提供的外部／已部署讀者，需確切 repo/ref/path 或既有讀回證據；未知消費者不換成 PASS。
 - **待決 2｜歷史與索引**：目前只交付同檔附錄，不需要核准。若將來要替換正文或搬遷，須先提供兩檔逐段保留／遷移表、歷史固定 locator、已驗讀取器及可精確逆轉的 patch，再由 Owner 核准具體變更。不得把 D 的讀取節省當成已縮短正式檔案。
 - **待決 3｜GOV03**：在 B/C/E 前提可驗收後，另取得明示授權，指定採用的指令版本、雙候選 exact HEAD、目標設定與回滾來源；不合併、不變更 #8、main、正式 JSON 或發布。GOV04 真實交易、GOV05 獨立跨對話接手、GOV06 連續 24 小時不提前計 PASS。
+
+## GOV02-E｜間接讀取器收斂與殘餘範圍（候選）
+
+- 本輪補查 Source main 13 個具名依賴、#247 新兩個變動、ShowNews 兩個啟動檔，共 17 個新固定 repo/ref/path；未發現治理 Markdown 或章節的直接字面引用。Source P29 工作流程 active，但是其期望的五個歷史路徑不在固定 main；不能拿 main 代替歷史 Draft。Preview 固定 main 僅一個 workflow 定義，查得 active；ShowNews 固定 root 沒有 `.github`，且 Procfile 只指向既有 app。這些不是部署證明。
+- [#247 最新](https://github.com/easonliu714/event_scraper_public/commit/df39dd474c774a51654ba695c28617c6fdb122b2) 的既有工程驗收及雙檔證據由 Owner 交付，保留 [#270 仍 OPEN](https://github.com/easonliu714/event_scraper_public/issues/270#issuecomment-7574966722)；不計 Dot 產品施工、不重跑 CI、不推進來源授權。正式資料、發布及治理維持原狀。
+- [KidsClub #265](https://github.com/easonliu714/event_scraper_public/issues/265) 仍 OPEN：歷史 HTTP200、無固定 SOURCE_READY 驗證路徑。保留已定位的歷史 Draft，不把 P29 共用離線 CI、Source Gate 或歷史 Android 轉成 KidsClub 專項證據。下輪只查可存取既有 Android 隔離候選／歷史證據的精確 ref，不能補猜、不新抓來源。
+- 目前可精確指出未解：未知外部讀取器與部署配置、工作流外部 Actions／artifact 執行期內容、B 未完整活躍邊界。沒有對應存在或不使用的證據時維持 HOLD；下一步先收斂可由既有 GitHub 歷史查證的剩餘項，不申請啟用 GOV03。

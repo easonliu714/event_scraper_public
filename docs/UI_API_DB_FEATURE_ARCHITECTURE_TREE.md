@@ -254,3 +254,31 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 > 每輪先確認權限、唯一 Writer、在途狀態與分支父 HEAD，完成最小實質交易並獨立讀回。中斷時從 GitHub 最新 HEAD、Checkpoint 和實物判斷完成度，沿用已存在物件、續第一個未執行合法動作。可驗證的 Run ID 才填，測試、設備、部署及人工彼此分帳，查詢或設定不得計為工程推進。保留失敗證據、歷史 PASS/HOLD 與已消耗授權。無確證就 HOLD；NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 及所有 V1.3 限制持續有效。
 >
 > 轉治理權威、搬遷歷史、改正式資料或工作流，均需個別明示授權與可回滾定位。記錄可施工輪次、實質推進、可驗中斷接續、重做、錯報、越權、催促與初讀範圍；不使用看不到的樣本補分母。各階段只以真實且獨立的驗收證據結案。
+
+## GOV02-E｜具名間接讀取器與外部界線（候選）
+
+| 新固定 repo/ref/path | 已讀回 Blob 前綴 |
+|---|---|
+| [scripts/p30_quality_snapshot_publisher.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/scripts/p30_quality_snapshot_publisher.py) | `ad76ce4e93ac` |
+| [scripts/p30_tpac_publisher_source_once.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/scripts/p30_tpac_publisher_source_once.py) | `bacf991ba4de` |
+| [tests/p30/test_p30_quality_snapshot_publisher.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_p30_quality_snapshot_publisher.py) | `2644e1fd98b3` |
+| [tests/p30/test_p30_tpac_publisher_source_once.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_p30_tpac_publisher_source_once.py) | `2f1d1e80644e` |
+| [scripts/p30_tpac_verified_show_publisher.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/scripts/p30_tpac_verified_show_publisher.py) | `d105ce506286` |
+| [tests/p30/test_p30_tpac_verified_show_publisher.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_p30_tpac_verified_show_publisher.py) | `481708f57155` |
+| [scripts/p30_candidate_review_pipeline.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/scripts/p30_candidate_review_pipeline.py) | `81c7ebfa857c` |
+| [tests/p30/test_candidate_review_pipeline.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_candidate_review_pipeline.py) | `6785d732c121` |
+| [tests/fixtures/p30_candidate_review_synthetic.json](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/fixtures/p30_candidate_review_synthetic.json) | `5ef9070f8cbc` |
+| [tests/p30/test_formal_card_role_summary.js](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_formal_card_role_summary.js) | `fd77720421a1` |
+| [tests/p30/test_candidate_review_ui_provenance.js](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_candidate_review_ui_provenance.js) | `8c900f6dec80` |
+| [tests/p30/test_candidate_source_summary.js](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_candidate_source_summary.js) | `751ded4cb4d2` |
+| [tests/p30/test_public_platform_status_readonly.py](https://github.com/easonliu714/event_scraper_public/blob/4d207948526cd6a6e8ecd79ecd1251dcf44b31e8/tests/p30/test_public_platform_status_readonly.py) | `48dd9e83d7b8` |
+| [scripts/p30_multisource_review_lkg.py](https://github.com/easonliu714/event_scraper_public/blob/df39dd474c774a51654ba695c28617c6fdb122b2/scripts/p30_multisource_review_lkg.py) | `b597d7d186cf` |
+| [tests/p30/test_p30_multisource_review_lkg.py](https://github.com/easonliu714/event_scraper_public/blob/df39dd474c774a51654ba695c28617c6fdb122b2/tests/p30/test_p30_multisource_review_lkg.py) | `93264dba9644` |
+| [Procfile](https://github.com/easonliu714/ShowNews/blob/85fed3e85ff5deff479a85b8d692aa9e6d2bdcad/Procfile) | `2e35818f675d` |
+| [runtime.txt](https://github.com/easonliu714/ShowNews/blob/85fed3e85ff5deff479a85b8d692aa9e6d2bdcad/runtime.txt) | `76b6e496ea46` |
+
+- Source 的隔離解析器讀參數化 candidate fixture 或保存的 receipt/body，產物與正式 JSON 分隔。三個 JS tests 直接讀 `docs/index.html` 的函式／註解定位，而非治理 Markdown；`test_public_platform_status_readonly.py` 讀 `docs/platform_status.json`、兩個 HTML 與三組 artifact JSON，由 workflow 明確傳入，未用治理章節。其程式的靜態讀取存在不等於這輪已獨立執行測試。既有固定 `test_pwa_source_groups.js` 不重掃。
+- Source 歷史 P29 工作流程 395598203 登記 active；固定 main 的 `show_news.py`、`event_details.py`、`requirements-actions.txt`、`tests/test_event_details.py`、`tests/test_event_details_g5h.py` 皆 404。先前 C 保留的 [歷史候選 checkout](https://github.com/easonliu714/event_scraper_public/commit/26888422e48634d9729d2deea67b7996a5d1e4ee) 與其已知共用 CI 可定位，並非此 main 狀態或 KidsClub 專測。
+- Preview 固定 main 目錄只列 `.github/workflows/eventradar_preview_p29_pr_ci.yml`，ID 395599177 active，既有固定 Blob 不重掃。ShowNews 固定 main 的 `Procfile` 是 `web: python app.py`、`runtime.txt` 是 Python 3.11.6；root 未列 `.github`，其 workflows contents 查無目錄。只證明 repo 定義，不能宣稱外部運行服務、版本、路由調用或部署存續。
+- [#247 delta](https://github.com/easonliu714/event_scraper_public/compare/30ab2f810b458e902af41d95865e444ddeaf091b...df39dd474c774a51654ba695c28617c6fdb122b2) 比固定歷史 ahead 1／behind 0、只動共用 REVIEW/LKG script/test，兩檔已獨立讀回。[Job 148895823355](https://github.com/easonliu714/event_scraper_public/actions/runs/48471278213/job/148895823355) 既有成功讀回，不重跑；不修改正式資料路徑、不把隔離工程結案當成來源或發布結案。
+- GitHub connector 對三 repo 的 Pages 配置端點與 workflow 目錄以外的 run 列表回覆端點不支援；不是無部署／無 runs 的證據。可經已知 GitHub Run ID 讀回 exact job。未執行外部 Actions、artifact 或 app route；歷史、正式、Draft、已部署仍分層。
