@@ -1,0 +1,71 @@
+name: EventRadar isolated two-file candidate validation
+on:
+  push:
+    branches:
+      - qa/eventradar-pwa-two-file-37f0ad0
+    paths:
+      - .github/workflows/eventradar_pwa_exact_candidate_qa.yml
+permissions:
+  contents: read
+jobs:
+  exact-candidate:
+    if: github.repository == 'easonliu714/event_scraper_public' && github.ref == 'refs/heads/qa/eventradar-pwa-two-file-37f0ad0' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact checkout, protected objects and candidate tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=4d207948526cd6a6e8ecd79ecd1251dcf44b31e8
+          head=37f0ad0f18fd0cc87221c40afa69523ea437304c
+          qa="$GITHUB_WORKSPACE/.eventradar-exact-qa"
+          evidence="$RUNNER_TEMP/eventradar-exact-evidence"
+          wt="$RUNNER_TEMP/eventradar-exact-worktree"
+          mkdir -p "$evidence"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse HEAD:docs)" = 20c37ea6986af0fc9548a16c3b65e4acdbc8b935
+          test "$(git rev-parse HEAD:tests)" = eb10fae0a6d89c20b0efc03d336580c9342ab469
+          expected="$(printf '%s\n' .github/workflows/eventradar_pwa_exact_candidate_qa.yml .eventradar-exact-qa/browser.cjs .eventradar-exact-qa/candidate.pack.b64 .eventradar-exact-qa/freshness.js | LC_ALL=C sort)"
+          test "$(git diff --name-only "$base" HEAD | LC_ALL=C sort)" = "$expected"
+          base64 -d "$qa/candidate.pack.b64" | git index-pack --strict --stdin
+          git worktree add --detach "$wt" "$head"
+          cd "$wt"
+          test "$(git rev-parse HEAD)" = "$head"
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse HEAD^{tree})" = e020f8d9ba5e2d44e8e1380e665c3af91f6c25cf
+          test "$(git rev-parse HEAD:docs/index.html)" = c3338392f4869ab844c5313f51a8a9a9093af322
+          test "$(git rev-parse HEAD:docs/pwa-freshness.js)" = 40c212e5762d5ace30524477c50578b377d47282
+          test "$(git rev-parse HEAD:docs/data.json)" = 342eb7c101115b05dbc6ff90de7bd97d5bd63d59
+          test "$(git rev-parse HEAD:docs/platform_status.json)" = 720cac528faacc9560a5ab41ce725bf8cc183166
+          test "$(git rev-parse HEAD:docs/platform-status.html)" = 1abaec4d47fcba809430e24b8ff9312a08bc3de5
+          test "$(git rev-parse HEAD:scraper.py)" = 98eddeafb497718c51aa81c6a150e9a5e1e687a8
+          test "$(git rev-parse HEAD:.github)" = 07fd7a479b26c756710f051db68a65dd54e0ec57
+          test "$(git rev-parse HEAD:tests)" = eb10fae0a6d89c20b0efc03d336580c9342ab469
+          test "$(git diff-tree --no-commit-id --name-only -r "$base" "$head")" = "$(printf '%s\n' docs/index.html docs/pwa-freshness.js)"
+          git diff-tree --no-commit-id --raw -r "$base" "$head" > "$evidence/raw_diff.txt"
+          git ls-tree HEAD:docs > "$evidence/docs_tree.txt"
+          printf 'qa_head=%s\ncandidate_head=%s\nparent=%s\nevent=push\nrun=%s\nattempt=%s\n' "$GITHUB_SHA" "$head" "$base" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$evidence/exact_head.txt"
+          cp "$qa/freshness.js" tests/p30/test_pwa_readonly_freshness.js
+          test "$(git hash-object tests/p30/test_pwa_readonly_freshness.js)" = 746c3726d634a151adcede41f34c0b4849f9c40f
+          for suite in test_candidate_review_ui_provenance test_candidate_source_summary test_formal_card_role_summary test_pwa_readonly_freshness test_pwa_source_groups; do
+            echo "TEST $suite" | tee -a "$evidence/node_tests.txt"
+            node "tests/p30/$suite.js" | tee -a "$evidence/node_tests.txt"
+          done
+          cp "$qa/browser.cjs" "$RUNNER_TEMP/browser.cjs"
+          node "$RUNNER_TEMP/browser.cjs" "$wt/docs" | tee "$evidence/browser_smoke.txt"
+          test -z "$(git diff --name-only)"
+          (cd "$evidence" && sha256sum *.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: eventradar-exact-two-file-37f0ad0
+          path: ${{ runner.temp }}/eventradar-exact-evidence
+          if-no-files-found: error
+          retention-days: 14
