@@ -515,13 +515,20 @@ def plan(packets, *, previous=None, as_of, archived_native=None, raw_pairs=None)
         archived_native = []
     if not isinstance(archived_native, list) or len(archived_native) > 2:
         raise ValueError("ARCHIVED_NATIVE_INPUT_CAP_HOLD")
-    native_receipts = []
+    native_receipts, native_ids = [], set()
     for index, item in enumerate(archived_native):
         try:
             if not isinstance(item, dict):
                 raise ValueError("ARCHIVED_NATIVE_INPUT_HOLD")
-            native_receipts.append(inspect_archived_native(
-                item.get("id"), item.get("audit_bytes"), now))
+            receipt = inspect_archived_native(
+                item.get("id"), item.get("audit_bytes"), now)
+            record_id = receipt["candidate"]["_candidate"]["record_id"]
+            # Only validated SHA-pinned receipts can occupy the identity.
+            # The exported evidence list and the qualified count must agree.
+            if record_id in native_ids:
+                raise ValueError("ARCHIVED_NATIVE_DUPLICATE_ID_HOLD")
+            native_ids.add(record_id)
+            native_receipts.append(receipt)
         except (ValueError, KeyError, TypeError, OverflowError) as exc:
             rejected.append({"index": "native:" + str(index), "reason": str(exc)})
     # Raw HTML parsing is a real adapter capability, but caller-supplied

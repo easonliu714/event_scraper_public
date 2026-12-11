@@ -308,6 +308,27 @@ class MultiSourceBridge(unittest.TestCase):
             self.assertEqual(len(write_isolated(second, out, root)), 64)
             self.assertNotEqual(path.read_bytes(), out.read_bytes())
 
+    def test_duplicate_archived_receipt_counts_once_without_changing_lkg(self):
+        fixture_dir = Path(__file__).parent / "fixtures"
+        first = archived_inputs(fixture_dir)[0]
+        single = plan([fami_packet()], as_of=NOW, archived_native=[first])
+        for entries, expected_reason in (
+            ([first, dict(first)], "ARCHIVED_NATIVE_DUPLICATE_ID_HOLD"),
+            ([dict(first, audit_bytes=first["audit_bytes"] + b" "), first],
+             "ARCHIVED_NATIVE_AUDIT_SHA_HOLD"),
+        ):
+            with self.subTest(expected_reason=expected_reason):
+                report = plan([fami_packet()], as_of=NOW, archived_native=entries)
+                self.assertEqual(report["archived_native_receipt_qualified"], 1)
+                self.assertEqual(report["archived_native_receipts"],
+                                 single["archived_native_receipts"])
+                self.assertEqual(report["review_rows"], single["review_rows"])
+                self.assertEqual([r["reason"] for r in report["rejected"]],
+                                 [expected_reason])
+                self.assertEqual(report["native_get"], 0)
+                self.assertEqual(report["independently_accepted_fields"], 0)
+                self.assertEqual(report["published_delta"], 0)
+
     def test_persisted_snapshot_integrity_and_authority_fail_closed(self):
         fixture_dir = Path(__file__).parent / "fixtures"
         with tempfile.TemporaryDirectory() as d:
