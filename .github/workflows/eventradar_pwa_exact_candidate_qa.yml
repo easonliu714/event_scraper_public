@@ -5,6 +5,7 @@ on:
       - qa/eventradar-pwa-two-file-37f0ad0
     paths:
       - .github/workflows/eventradar_pwa_exact_candidate_qa.yml
+      - .eventradar-exact-qa/browser.cjs
 permissions:
   contents: read
 jobs:
@@ -28,8 +29,11 @@ jobs:
           evidence="$RUNNER_TEMP/eventradar-exact-evidence"
           wt="$RUNNER_TEMP/eventradar-exact-worktree"
           mkdir -p "$evidence"
+          previous=0f1a324a476fcaa9924cff4fa58f1d537c4df41e
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse HEAD^)" = "$previous"
+          test "$(git rev-parse HEAD^^)" = "$base"
+          test "$(git diff --name-only "$previous" HEAD | LC_ALL=C sort)" = "$(printf '%s\n' .eventradar-exact-qa/browser.cjs .github/workflows/eventradar_pwa_exact_candidate_qa.yml)"
           test "$(git rev-parse HEAD:docs)" = 20c37ea6986af0fc9548a16c3b65e4acdbc8b935
           test "$(git rev-parse HEAD:tests)" = eb10fae0a6d89c20b0efc03d336580c9342ab469
           expected="$(printf '%s\n' .github/workflows/eventradar_pwa_exact_candidate_qa.yml .eventradar-exact-qa/browser.cjs .eventradar-exact-qa/candidate.pack.b64 .eventradar-exact-qa/freshness.js | LC_ALL=C sort)"
@@ -59,7 +63,8 @@ jobs:
             node "tests/p30/$suite.js" | tee -a "$evidence/node_tests.txt"
           done
           cp "$qa/browser.cjs" "$RUNNER_TEMP/browser.cjs"
-          node "$RUNNER_TEMP/browser.cjs" "$wt/docs" | tee "$evidence/browser_smoke.txt"
+          node "$RUNNER_TEMP/browser.cjs" "$wt/docs" --legacy-loopback-probe | tee "$evidence/browser_resolver_negative.txt"
+          node "$RUNNER_TEMP/browser.cjs" "$wt/docs" --repaired | tee "$evidence/browser_smoke.txt"
           test -z "$(git diff --name-only)"
           (cd "$evidence" && sha256sum *.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4

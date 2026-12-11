@@ -7,7 +7,11 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 
 const root = process.argv[2];
-const chrome = process.env.CHROME_BIN || execFileSync('sh', ['-c', 'command -v google-chrome || command -v chromium'], {encoding:'utf8'}).trim();
+const mode = process.argv[3] || '--repaired';
+assert.ok(['--repaired','--legacy-loopback-probe','--preflight-only'].includes(mode));
+const resolverRules = mode === '--legacy-loopback-probe'
+  ? '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost'
+  : '--host-resolver-rules=EXCLUDE 127.0.0.1, EXCLUDE localhost, MAP * ~NOTFOUND';
 const expected = JSON.parse(fs.readFileSync(path.join(root,'data.json'),'utf8'));
 assert.equal(expected.length,1);
 const typing = { '/':'text/html; charset=utf-8', '/pwa-freshness.js':'application/javascript', '/data.json':'application/json', '/platform_status.json':'application/json', '/manifest.json':'application/manifest+json' };
@@ -26,14 +30,27 @@ const server=http.createServer((req,res)=>{
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,label){
   const stop=Date.now()+12000;
-  while(Date.now()<stop){ const x=await fn(); if(x) return x; await wait(60); }
+  while(Date.now()<stop) {
+    try { const x=await fn(); if(x) return x; }
+    catch (e) { if (!/Execution context was destroyed|Cannot find context with specified id/.test(e.message)) throw e; }
+    await wait(60);
+  }
   throw new Error('TIMEOUT '+label);
 }
 async function main(){
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const origin='http://127.0.0.1:'+server.address().port;
+  const preflight=await fetch(origin+'/');
+  assert.ok(preflight.ok,'exact candidate loopback server should respond before Chrome starts');
+  assert.equal(await preflight.text(),fs.readFileSync(path.join(root,'index.html'),'utf8'));
+  if (mode === '--preflight-only') {
+    console.log('PASS_LOOPBACK_EXACT_HTML_WITHOUT_CHROME');
+    server.close();
+    return;
+  }
+  const chrome = process.env.CHROME_BIN || execFileSync('sh', ['-c', 'command -v google-chrome || command -v chromium'], {encoding:'utf8'}).trim();
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'eventradar-chrome-'));
-  const proc=spawn(chrome, ['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--no-default-browser-check','--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
+  const proc=spawn(chrome, ['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--no-default-browser-check','--no-proxy-server',resolverRules,'--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+dir,'about:blank'],{stdio:'ignore'});
   let ws;
   try {
     const port=await until(()=>{try{return +fs.readFileSync(path.join(dir,'DevToolsActivePort'),'utf8').split('\n')[0];}catch{return null;}},'Chrome devtools');
@@ -50,6 +67,11 @@ async function main(){
     await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
     await call('Page.enable');
     const nav=await call('Page.navigate',{url:origin+'/'});
+    if (mode === '--legacy-loopback-probe') {
+      assert.equal(nav.errorText,'net::ERR_NAME_NOT_RESOLVED');
+      console.log('PASS_LEGACY_RULE_REPRODUCES_LOOPBACK_ERR_NAME_NOT_RESOLVED');
+      return;
+    }
     assert.equal(nav.errorText,undefined);
     await until(()=>run("document.querySelector('#pwa-freshness-detail')?.textContent.includes('HOLD（') && Boolean(document.querySelector('#event-list .card'))"),'frozen card and HOLD');
     assert.equal(await run("document.querySelectorAll('#event-list .card').length"),expected.length);
