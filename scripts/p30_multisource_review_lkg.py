@@ -1270,7 +1270,8 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
         raise ValueError("TAINEX_RESTART_PATH_HOLD")
 
     def read_receipt(path):
-        raw = path.read_bytes()
+        with path.open("rb") as stream:
+            raw = stream.read(8193)
         if not 0 < len(raw) <= 8192:
             raise ValueError("TAINEX_RESTART_JSON_SIZE_HOLD")
         obj = json.loads(raw.decode("utf-8", errors="strict"))
@@ -1322,10 +1323,13 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
                 incomplete.append(role)
                 terminal = True
                 continue
-            raw = body_path.read_bytes()
             cap = 65536 if role == "ROBOTS" else TAINEX_MAX_HTTP_BYTES
+            with body_path.open("rb") as stream:
+                raw = stream.read(cap + 2)
             receipt = read_receipt(receipt_path)
-            if (not 0 < len(raw) <= cap + 1
+            # Some HTTP denials legitimately carry an empty body. Its exact
+            # zero-byte receipt is terminal evidence, not an incomplete intent.
+            if (len(raw) > cap + 1
                     or receipt.get("kind") != "TAINEX_HTTP_UNVERIFIED_RECEIPT_V1"
                     or receipt.get("role") != role or receipt.get("url") != url
                     or type(receipt.get("http_status")) is not int
@@ -1345,7 +1349,7 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
             if receipt["http_status"] != 200:
                 terminal = True
                 continue
-            if len(raw) > cap or b"\x00" in raw:
+            if not 0 < len(raw) <= cap or b"\x00" in raw:
                 raise ValueError("TAINEX_RESTART_BODY_HOLD")
             media = receipt.get("content_type")
             if media not in (("text/plain",) if role == "ROBOTS" else

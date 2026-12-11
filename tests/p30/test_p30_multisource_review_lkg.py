@@ -1046,6 +1046,11 @@ class TaiNEXNativeP0Collector(unittest.TestCase):
              "HOLD_RAW_PAIR_IDENTITY", "RAW_DETAIL_EXACT_TITLE_HOLD"),
             ("rate-limit", 429, b"Rate limited",
              "NOT_EVALUATED", "NO_COMPLETE_HTTP_200_PAIR"),
+            ("empty-forbidden", 403, b"",
+             "NOT_EVALUATED", "NO_COMPLETE_HTTP_200_PAIR"),
+            ("empty-rate-limit", 429, b"",
+             "NOT_EVALUATED", "NO_COMPLETE_HTTP_200_PAIR"),
+            ("empty-success", 200, b"", None, None),
         )
         as_of = datetime.now(timezone.utc) - timedelta(minutes=1)
         for case, status, detail_body, decision, reason in cases:
@@ -1072,7 +1077,10 @@ class TaiNEXNativeP0Collector(unittest.TestCase):
 
                     with patch.object(bridge, "datetime", wraps=datetime) as clock:
                         clock.now.return_value = stamp
-                        if code == 200:
+                        if code == 200 and not body:
+                            with self.assertRaisesRegex(ValueError, "TAINEX_DETAIL_BODY_HOLD"):
+                                bridge._tainex_journal_get(attempt, role, url, offline_transport)
+                        elif code == 200:
                             bridge._tainex_journal_get(attempt, role, url, offline_transport)
                         else:
                             with self.assertRaisesRegex(
@@ -1081,9 +1089,19 @@ class TaiNEXNativeP0Collector(unittest.TestCase):
 
                 with patch.object(bridge, "_tainex_bounded_http_get",
                                   side_effect=AssertionError("Restart must never use HTTP")) as http:
+                    if case == "empty-success":
+                        with self.assertRaisesRegex(ValueError, "TAINEX_RESTART_BODY_HOLD"):
+                            bridge.verify_tainex_attempt_after_restart(directory, case)
+                        http.assert_not_called()
+                        self.assertEqual(len(transport_calls), 3)
+                        continue
                     receipt = bridge.verify_tainex_attempt_after_restart(directory, case)
                     http.assert_not_called()
                 self.assertEqual(len(transport_calls), 3)
+                if not detail_body:
+                    self.assertEqual(receipt["completed"][-1]["body_sha256"],
+                                     hashlib.sha256(b"").hexdigest())
+                    self.assertEqual(receipt["incomplete_roles"], [])
                 self.assertEqual([r["http_status"] for r in receipt["completed"]],
                                  [200, 200, status])
                 self.assertEqual(receipt["pair_identity"]["decision"], decision)
