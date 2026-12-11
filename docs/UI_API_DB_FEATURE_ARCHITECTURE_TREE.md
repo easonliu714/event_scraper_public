@@ -381,3 +381,10 @@ G01–05 不重做，36 scoped reader scan 原樣保留；候選未切換現行 
 固定 post-activation 快照：`83394f6a06b47b9a8fee0416e3d946cd349113ff`、CP 7590992204、Roadmap `f5313d1f59e0794a4c83190f22ca376ce7ea735a`、Architecture `ed77a218e54cf4b326436068f78a41e2e12b09d6`。本輪依該 CP 從遠端恢復，不重做設定或候選交易；下次先找本輪最後收訖，不用這個固定父覆蓋新 HEAD。
 
 10 項候選恢復檢查：當前收訖唯一；#8 SHA 與授權收訖一致；設定、detached、舊收訖、兩筆只讀稽核均正確區分；錯 HEAD、稽核文字即使帶正確 HEAD 兩個負例均不能當工程收訖；雙 `#gov04-bootstrap` 切片可讀。V2.0 L315–365 沿用原位及終止 LF。正式 Read/API/Schema／發佈及歷史個別 HOLD 照舊。唯有 [Roadmap](ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#gov04-bootstrap) 列恢復後的工作；本頁不是第二個 NEXT_ACTION。
+
+### GOV06｜成本基線及證據界線
+
+同一組正式路徑的 Git tree byte inventory：封存 `a9a0839` 雙檔共 3,345,907 bytes；現行 #8 `f9dee8e` 雙檔 3,371,867；本結算父候選 `3afd082` 雙檔 248,327（正式全檔的 7.36%，不等於語義覆蓋或應用程式實際讀取效益）。兩個短索引選讀為 2,657／2,802 字元。實際固定指令 V1.3→V2.0 是 7,977→5,963 scalars（−25.25%），14,887→11,619 bytes（−21.95%）。GOV04 七次成功選讀為 11,551／14,235；GOV05 九次為 17,963／24,709（字元／UTF-8 bytes）。不與 gzip、tokens、完整網路 response 或工具費用混算。
+
+- [Roadmap 的首窗核算](ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md) 是唯一工作續點。候選 13 個變更的父子與路徑各自驗證，沒有正式 Reader/API/Schema、外部動態 Reader、歷史 ZIP、KidsClub #265、#267 Terms／Android 的新證據；限定 PASS 與未驗分開。
+- 時序既有修正保留 05/06/07 工程實物、分開啟動歸因。未見平台逐輪唯一 ID、正式產品工程、新 Project 對話或實際故障樣本，不把候選驗收升級為正式長期可靠性驗收。只等待新實證，不更改 Writer、CI 或發佈設定。
