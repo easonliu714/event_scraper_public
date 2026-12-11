@@ -794,14 +794,18 @@
         // Publisher must independently confirm original body SHA, event ID,
         // general-price role and exact minimum BEFORE writing this receipt.
         if (ev && !ev._candidate && ev.published === true
-            && ev.formal_field_pass === true && isCandidateOfficialUrl(ev.url)
+            && ev.formal_field_pass === true && typeof ev.url === 'string'
             && typeof ev.price === 'string') {
+            // Matching two receipt strings is not sufficient: the canonical
+            // official DETAIL route must name the same nonempty activity ID.
+            const detail = /^https:\/\/tpac\.org\.taipei\/(?:program|event)\/([1-9][0-9]*)$/u.exec(ev.url);
             const proof = ev._formal_field_evidence && ev._formal_field_evidence.price;
             const priceMatch = /^NT\$\s*(\d{1,3}(?:,\d{3})*|\d{3,6})\s*起$/u.exec(ev.price.trim());
             const amount = priceMatch ? Number(priceMatch[1].replace(/,/g, '')) : NaN;
             const nativeHash = ev._publication && ev._publication.source_body_sha256
                 && ev._publication.source_body_sha256.detail;
-            if (proof && proof.accepted === true
+            if (detail && detail[0] === ev.url && detail[1] === ev.source_event_id
+                && proof && proof.accepted === true
                 && proof.decision === 'FIELD_ACCEPTED'
                 && proof.role === 'EVENT_GENERAL_ADMISSION_MIN_PRICE'
                 && proof.price_kind === 'GENERAL_NON_DISCOUNTED'

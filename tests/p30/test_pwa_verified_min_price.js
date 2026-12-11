@@ -73,6 +73,27 @@ for(const changedPrice of ["NT$0 起","NT$1000000 起",
     assert.equal(summary({...verified,price:changedPrice}),"票價詳官方資訊",
                  "no promo or malformed minimum: "+changedPrice);
 }
+// Formal field display requires the exact TPAC route and its own event ID.
+// Synthetic receipts change only test inputs; the formal feed stays frozen.
+function withIdentity(url, id) {
+    const row = badReceipt({source: url, source_url: url, event_id: id});
+    return {...row, url, source_event_id: id};
+}
+const exactRoute = "https://tpac.org.taipei/program/2040";
+const disconnected = [
+    ["missing event ID", exactRoute, undefined],
+    ["other event ID", exactRoute, "2072"],
+    ["number instead of ID text", exactRoute, 2040],
+    ["different host", "https://unrelated.invalid/program/2040", "2040"],
+    ["unrelated path", "https://tpac.org.taipei/ticket/2040", "2040"],
+    ["query-bearing route", exactRoute + "?other=1", "2040"],
+    ["trailing control character", exactRoute + "\n", "2040"]
+];
+assert.deepEqual(disconnected.filter(([,url,id]) =>
+    summary(withIdentity(url,id)) !== "票價詳官方資訊").map(([name]) => name), []);
+assert.equal(summary(withIdentity("https://tpac.org.taipei/event/2072", "2072")),
+    "NT$1,500 起（詳官方）", "canonical event namespace uses the same identity rule");
+
 const spoof={...verified,url:"https://tpac.org.taipei.evil.org/program/2040"};
 assert.equal(summary(spoof),"票價詳官方資訊");
 assert.equal(summary({...verified,_publication:{...verified._publication,
