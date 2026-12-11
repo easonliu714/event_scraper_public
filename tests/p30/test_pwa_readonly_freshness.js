@@ -14,6 +14,214 @@ const held = {
   reportDate: "2026-10-28",
   production: { eventFeedReleaseState: "HARD_HOLD_NO_PUBLICATION" }
 };
+
+// Fake timers exercise the actual deadline callback without 15s wall-clock waits.
+function makeClock() {
+  let serial = 0;
+  const timers = new Map();
+  return {
+    set(fn, ms) { const id = ++serial; timers.set(id, { fn, ms }); return id; },
+    clear(id) { timers.delete(id); },
+    count(ms) { return [...timers.values()].filter(timer => timer.ms === ms).length; },
+    fire(ms) {
+      for (const [id, timer] of [...timers]) {
+        if (timer.ms !== ms || !timers.delete(id)) continue;
+        timer.fn();
+      }
+    }
+  };
+}
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const response = body => ({ ok: true, status: 200, json: async () => body });
+function delayed() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function browserContext(clock, fetch) {
+  const events = new Map();
+  const nodes = new Map();
+  const saved = new Map();
+  const bind = (type, fn) => {
+    if (!events.has(type)) events.set(type, []);
+    events.get(type).push(fn);
+  };
+  const createNode = () => ({
+    innerHTML: "", textContent: "", value: "", style: {},
+    append() {}, replaceChildren() {}, addEventListener() {}, setAttribute() {}
+  });
+  const document = {
+    visibilityState: "visible",
+    addEventListener: (type, fn) => bind("document:" + type, fn),
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, createNode());
+      return nodes.get(id);
+    },
+    createElement: createNode,
+    createTextNode: textContent => ({ textContent })
+  };
+  const context = {
+    document, AbortController, URL, fetch, scrollY: 0,
+    setTimeout: clock.set, clearTimeout: clock.clear,
+    addEventListener: bind, Notification: { permission: "denied" },
+    localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+    console: { error() {} }
+  };
+  context.window = context;
+  vm.createContext(context);
+  return {
+    context, nodes,
+    emit: (type, event) => (events.get(type) || []).map(fn => fn(event))
+  };
+}
+
+async function testBoundedReads(html, js) {
+  // Both halves: pending headers and unresolved body; a late old result cannot win.
+  for (const [name, phase, opposite] of [
+    ["data.json", "headers", 200], ["data.json", "body", 429],
+    ["platform_status.json", "headers", 403], ["platform_status.json", "body", 200]
+  ]) {
+    const clock = makeClock();
+    const old = delayed();
+    const calls = [];
+    let release = false;
+    const ui = browserContext(clock, (url, options) => {
+      calls.push({ url, options });
+      assert.match(url, /^\.\/(data|platform_status)\.json\?read_only=\d+$/);
+      const data = url.startsWith("./data.") ? published : held;
+      if (release) return Promise.resolve(response(data));
+      if (!url.startsWith("./" + name + "?")) return Promise.resolve(opposite === 200 ?
+        response(data) : { ok: false, status: opposite });
+      if (phase === "headers") return old.promise;
+      return Promise.resolve({ ok: true, status: 200, json: () => old.promise });
+    });
+    vm.runInContext(js, ui.context);
+    const api = ui.context.EventRadarReadOnlyFreshness;
+    const first = api.refresh();
+    await flush();
+    assert.equal(api.refresh(), first);
+    assert.equal(calls.length, 2);
+    assert.equal(clock.count(15000), 1, "settled sibling removes its deadline");
+    clock.fire(15000);
+    assert.equal(await first, null);
+    const timed = calls.find(call => call.url.startsWith("./" + name + "?"));
+    assert.equal(timed.options.signal.aborted, true, "native fetch/body is aborted");
+    assert.match(ui.nodes.get("pwa-freshness-detail").textContent, /FAIL\/UNKNOWN/);
+    release = true;
+    assert.equal((await api.refresh()).state, "HOLD");
+    assert.equal(calls.length, 4);
+    assert.equal(clock.count(15000), 0, "successful reads clear deadline timers");
+    let lateBodyReads = 0;
+    old.resolve(phase === "headers" ? { ok: true, status: 200, json: async () => {
+      lateBodyReads++;
+      return [];
+    } } : []);
+    await flush();
+    assert.equal(lateBodyReads, 0, "late headers must not start reading a new body");
+    assert.match(ui.nodes.get("pwa-freshness-detail").textContent, /正式已發布 1 筆/);
+  }
+
+  const inline = [...html.matchAll(/<script>([^]*?)<\/script>/g)][0][1];
+  // Load the real inline app, then real deferred script. Startup, pull,
+  // BFCache and foreground must all join one formal read on timeout.
+  for (const phase of ["headers", "body"]) {
+    const clock = makeClock();
+    const old = delayed();
+    const formalCalls = [];
+    const otherCalls = [];
+    let current = "delay";
+    const item = { ...published[0], title: "Verified recovery card", platform: "Test fixture", type: "Test",
+      url: "https://example.invalid/event/verified" };
+    const ui = browserContext(clock, (url, options) => {
+      if (!url.startsWith("data.json?")) {
+        assert.match(url, /^\.\/(data|platform_status)\.json\?read_only=\d+$/);
+        otherCalls.push(url);
+        return Promise.resolve(response(url.startsWith("./data.") ? [item] : held));
+      }
+      formalCalls.push({ url, options });
+      assert.match(url, /^data\.json\?t=\d+$/);
+      assert.equal(options.cache, "no-store");
+      if (current === "delay") return phase === "headers" ? old.promise :
+        Promise.resolve({ ok: true, status: 200, json: () => old.promise });
+      if (current === "malformed") return Promise.resolve(response([null]));
+      if (current === "429" || current === "403") {
+        return Promise.resolve({ ok: false, status: Number(current) });
+      }
+      if (current === "transient") {
+        current = "ok";
+        return Promise.resolve({ ok: false, status: 503 });
+      }
+      return Promise.resolve(response([item]));
+    });
+    vm.runInContext(inline, ui.context);
+    const first = ui.context.init();  // joins real inline startup call
+    vm.runInContext(js, ui.context);
+    ui.emit("pageshow", { persisted: false });
+    ui.emit("pageshow", { persisted: true });
+    ui.emit("document:visibilitychange");
+    ui.nodes.get("pull-to-refresh").style.top = "60px";
+    const pull = ui.emit("touchend")[0];
+    await flush();
+    assert.equal(ui.context.init(), first, "all formal-card call sites share the pending promise");
+    assert.equal(formalCalls.length, 1, "startup, restore, foreground and pull do not overlap");
+    assert.equal(otherCalls.length, 2, "separate panel starts only one data/status pair");
+    assert.equal(clock.count(15000), 1, "formal startup still has its own absolute deadline");
+    clock.fire(15000);
+    await Promise.all([first, pull]);
+    clock.fire(500);
+    assert.equal(formalCalls[0].options.signal.aborted, true);
+    assert.equal(ui.nodes.get("pull-to-refresh").style.top, "-50px");
+    assert.match(ui.nodes.get("event-list").innerHTML, /連線不穩/);
+    current = "ok";
+    await ui.context.init();
+    assert.equal(formalCalls.length, 2);
+    assert.match(ui.nodes.get("event-list").innerHTML, /Verified recovery card/);
+    let lateBodyReads = 0;
+    old.resolve(phase === "headers" ? { ok: true, status: 200, json: async () => {
+      lateBodyReads++;
+      return [];
+    } } : []);
+    await flush();
+    assert.equal(lateBodyReads, 0, "aborted formal headers must not start reading a new body");
+    assert.match(ui.nodes.get("event-list").innerHTML, /Verified recovery card/);
+    // Terminal statuses and malformed bodies do not cause additional reads or erase valid cards.
+    for (const terminal of ["403", "429", "malformed"]) {
+      current = terminal;
+      const before = formalCalls.length;
+      await ui.context.init();
+      assert.equal(formalCalls.length, before + 1);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Verified recovery card/);
+      assert.match(ui.nodes.get("update-time").textContent, /暫未能重新讀取/);
+    }
+    // A transient response retains the same guard and absolute deadline over backoff.
+    current = "transient";
+    const retried = ui.context.init();
+    await flush();
+    assert.equal(ui.context.init(), retried);
+    assert.equal(clock.count(15000), 1);
+    assert.equal(clock.count(1000), 1);
+    const before = formalCalls.length;
+    clock.fire(1000);
+    await retried;
+    assert.equal(formalCalls.length, before + 1);
+    assert.equal(clock.count(15000), 0);
+    assert.doesNotMatch(ui.nodes.get("update-time").textContent, /暫未能重新讀取/);
+    // If the overall deadline hits during retry backoff, no late request is sent.
+    current = "transient";
+    const expiring = ui.context.init();
+    await flush();
+    const beforeExpiry = formalCalls.length;
+    clock.fire(15000);
+    await expiring;
+    clock.fire(1000);
+    await flush();
+    assert.equal(formalCalls.length, beforeExpiry);
+  }
+  console.log("PASS PUB_OD_02_HEADER_BODY_DEADLINE_LATE_RESULT_READONLY_RECOVERY");
+  console.log("PASS PUB_OD_02_FORMAL_INIT_STARTUP_PULL_BFCACHE_RESUME_AND_RETRY_DEADLINE");
+}
+
 async function main() {
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
@@ -138,6 +346,7 @@ async function main() {
   };
   vm.runInNewContext(js, {
     window: fakeWindow, document: fakeDocument,
+    AbortController, setTimeout, clearTimeout,
     fetch: async url => {
       statusReads += 1;
       return { ok: true, status: 200, json: async () =>
@@ -161,6 +370,7 @@ async function main() {
   assert.ok(statusReads >= 4, "read-only status/data remain refreshed");
   assert.doesNotMatch(js, /repository_dispatch|workflow_dispatch|api\\.github\\.com|Authorization\\s*:|github_pat_|ghp_/);
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
-  console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_20_ASSERTION_GROUPS");
+  await testBoundedReads(html, js);
+  console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

@@ -480,15 +480,15 @@
         renderList(); renderPagination();
     }
 
-    async function init() {
-        checkNotifyStatus();
-        
-        // 重試機制 (解決 CDN 延遲)
-        const maxRetries = 3;
-        let attempt = 0;
-        let success = false;
+    // UI budget for the entire same-origin read, including retries and body.
+    // A page resume or pull must not extend it by starting another refresh.
+    const FORMAL_REFRESH_LIMIT_MS = 15000;
+    let formalInitPending = null;
+    let hasLoadedFormalFeed = false;
 
-        while (attempt < maxRetries && !success) {
+    async function readFormalEvents(signal) {
+        // Retain up to 3 attempts for transient CDN/connection errors.
+        for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
             try {
                 const timestamp = Date.now();
                 const res = await fetch(`data.json?t=${timestamp}`, {
@@ -497,42 +497,82 @@
                         'Cache-Control': 'no-cache, no-store, must-revalidate',
                         'Pragma': 'no-cache',
                         'Expires': '0'
-                    }
+                    },
+                    signal
                 });
-
-                if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-                
-                allEvents = await res.json();
-                allEvents.sort((a,b) => new Date(b.scraped_at) - new Date(a.scraped_at));
-                
-                const latestTime = allEvents[0]?.scraped_at;
-                const lastKnownTime = localStorage.getItem('lastDataTime');
-                if (latestTime && latestTime !== lastKnownTime) {
-                    localStorage.setItem('lastDataTime', latestTime);
-                    checkAndNotifyNewFavs();
+                if (signal.aborted) break;
+                if (!res.ok) {
+                    const error = new Error(`HTTP error! status: ${res.status}`);
+                    error.terminal = res.status >= 400 && res.status < 500;
+                    throw error;
                 }
-
-                document.getElementById('update-time').textContent = `更新於: ${new Date(allEvents[0]?.scraped_at).toLocaleString()}`;
-                
-                document.getElementById('event-list').innerHTML = ''; 
-                renderChips();
-                applyFilters();
-                success = true;
-
-            } catch(e) {
-                console.error(`Attempt ${attempt + 1} failed:`, e);
-                attempt++;
-                if (attempt < maxRetries) {
-                    await new Promise(r => setTimeout(r, 1000));
-                } else {
-                    document.getElementById('event-list').innerHTML = `
-                        <div style="text-align:center; padding:40px; color:#ff6b6b;">
-                            <div style="font-size:3rem; margin-bottom:10px;">📡</div>
-                            <div>連線不穩或資料更新中</div>
-                            <div style="font-size:0.8rem; opacity:0.7; margin-top:5px;">請嘗試下拉頁面重新整理</div>
-                        </div>`;
+                const events = await res.json();
+                if (signal.aborted) break;
+                if (!Array.isArray(events) || events.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+                    const error = new Error('FORMAL_FEED_SCHEMA');
+                    error.terminal = true;
+                    throw error;
                 }
+                return events;
+            } catch (error) {
+                if (signal.aborted || error?.terminal || attempt === 2) throw error;
+                await new Promise(resolve => setTimeout(resolve, 1000));
             }
+        }
+        throw new Error('FORMAL_FEED_DEADLINE');
+    }
+
+    function init() {
+        if (formalInitPending) return formalInitPending;
+        formalInitPending = Promise.resolve().then(() => initFormalFeedOnce())
+            .finally(() => { formalInitPending = null; });
+        return formalInitPending;
+    }
+
+    async function initFormalFeedOnce() {
+        const controller = new AbortController();
+        let timer;
+        const deadline = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                reject(new Error('FORMAL_FEED_DEADLINE'));
+                controller.abort();
+            }, FORMAL_REFRESH_LIMIT_MS);
+        });
+        try {
+            checkNotifyStatus();
+            const events = await Promise.race([readFormalEvents(controller.signal), deadline]);
+            allEvents = events.sort((a,b) => new Date(b.scraped_at) - new Date(a.scraped_at));
+            const latestTime = allEvents[0]?.scraped_at;
+            const lastKnownTime = localStorage.getItem('lastDataTime');
+            if (latestTime && latestTime !== lastKnownTime) {
+                localStorage.setItem('lastDataTime', latestTime);
+                checkAndNotifyNewFavs();
+            }
+
+            document.getElementById('update-time').textContent = latestTime
+                ? `更新於: ${new Date(latestTime).toLocaleString()}`
+                : '無活動更新時間';
+            document.getElementById('event-list').innerHTML = '';
+            renderChips();
+            applyFilters();
+            hasLoadedFormalFeed = true;
+        } catch (error) {
+            console.error('Formal event refresh failed:', error);
+            if (hasLoadedFormalFeed) {
+                const latestTime = allEvents[0]?.scraped_at;
+                document.getElementById('update-time').textContent = latestTime
+                    ? `更新於: ${new Date(latestTime).toLocaleString()}（暫未能重新讀取）`
+                    : '暫未能重新讀取';
+                return;
+            }
+            document.getElementById('event-list').innerHTML = `
+                <div style="text-align:center; padding:40px; color:#ff6b6b;">
+                    <div style="font-size:3rem; margin-bottom:10px;">📡</div>
+                    <div>連線不穩或資料更新中</div>
+                    <div style="font-size:0.8rem; opacity:0.7; margin-top:5px;">請嘗試下拉頁面重新整理</div>
+                </div>`;
+        } finally {
+            clearTimeout(timer);
         }
     }
 

@@ -72,14 +72,34 @@
     if (name !== "data.json" && name !== "platform_status.json") {
       throw new Error("READONLY_PATH_HOLD");
     }
-    const response = await fetch("./" + name + "?read_only=" + Date.now(), {
-      cache: "no-store", headers: { "Cache-Control": "no-cache" }
-    });
-    if (response.status === 403 || response.status === 429) {
-      throw new Error("READONLY_HTTP_" + response.status + "_HOLD");
+    // Bound the entire static JSON read, including body consumption. This is
+    // a provisional UI responsiveness budget, not a source quota or CI timeout.
+    // Cancel the browser request before releasing the pair; never auto-retry.
+    const controller = new AbortController();
+    let timer;
+    try {
+      const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error("READONLY_DEADLINE_HOLD"));
+        }, 15000);
+      });
+      const read = async () => {
+        const response = await fetch("./" + name + "?read_only=" + Date.now(), {
+          cache: "no-store", headers: { "Cache-Control": "no-cache" },
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) throw new Error("READONLY_DEADLINE_HOLD");
+        if (response.status === 403 || response.status === 429) {
+          throw new Error("READONLY_HTTP_" + response.status + "_HOLD");
+        }
+        if (!response.ok) throw new Error("READONLY_HTTP_FAILURE");
+        return await response.json();
+      };
+      return await Promise.race([read(), deadline]);
+    } finally {
+      clearTimeout(timer);
     }
-    if (!response.ok) throw new Error("READONLY_HTTP_FAILURE");
-    return response.json();
   }
   let pending = null;
   function refresh() {
