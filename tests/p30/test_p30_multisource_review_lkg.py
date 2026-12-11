@@ -380,6 +380,38 @@ class RawPairIdentityAdapter(unittest.TestCase):
         self.assertEqual(result["review_rows"], [])
         self.assertFalse(result["commit_permitted"])
 
+    def test_declared_list_base_cannot_misbind_a_relative_event_edge(self):
+        for source in ("tainex", "famiticket"):
+            mod = REGISTRY[source]["module"]
+            pair = raw_pair_packet(source)
+            origin, path = mod.DETAIL.split("/", 3)[2:]
+            for base, href, expected in (
+                ("https://unrelated.invalid/", "/" + path, False),
+                ("https://" + origin + "/another/", path, False),
+                (mod.LIST, "/" + path, True),
+                ("https://unrelated.invalid/", mod.DETAIL, True),
+                (None, "/" + path, True),
+            ):
+                with self.subTest(source=source, base=base, href=href):
+                    markup = ('<base href="' + base + '">' if base else "")
+                    markup += '<a href="' + href + '">' + mod.TITLE + '</a>'
+                    pair["list_html_b64"] = base64.b64encode(
+                        markup.encode("utf-8")).decode("ascii")
+                    report = plan([], as_of=NOW, raw_pairs=[pair])
+                    self.assertEqual(report["raw_pair_identity_parsed_unattested"], int(expected))
+                    self.assertEqual(report["review_rows"], [])
+                    self.assertEqual(report["independently_accepted_fields"], 0)
+                    self.assertEqual(report["native_get"], 0)
+
+    def test_tainex_detail_selector_respects_same_list_base_boundary(self):
+        from scripts.p30_multisource_review_lkg import _tainex_select_list_detail
+
+        ambiguous = b'<base href="https://unrelated.invalid/"><a href="/event/691">Event</a>'
+        with self.assertRaisesRegex(ValueError, "TAINEX_LIST_NO_CANONICAL_EVENT_HOLD"):
+            _tainex_select_list_detail(ambiguous, tainex.LIST)
+        absolute = ambiguous.replace(b'/event/691"', tainex.DETAIL.encode() + b'"')
+        self.assertEqual(_tainex_select_list_detail(absolute, tainex.LIST), tainex.DETAIL)
+
     def test_cross_source_wrong_link_and_detail_title_fail_closed(self):
         p = raw_pair_packet("tainex")
         other = REGISTRY["famiticket"]["module"].DETAIL

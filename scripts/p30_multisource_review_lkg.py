@@ -196,6 +196,7 @@ class _RawPairHTML(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.links, self.headings, self.stack = [], [], []
         self.blocked_stack = []
+        self.declared_bases = []
 
     @classmethod
     def _not_visible(cls, tag, attrs):
@@ -215,6 +216,8 @@ class _RawPairHTML(HTMLParser):
         )
 
     def handle_starttag(self, tag, attrs):
+        if tag == "base":
+            self.declared_bases.extend(value for name, value in attrs if name == "href")
         if self.blocked_stack:
             # Track EVERY non-void descendant while a hidden parent is open.
             # Otherwise an inner </div> can expose forged LIST/DETAIL identity.
@@ -253,6 +256,16 @@ class _RawPairHTML(HTMLParser):
                     self.headings.append(value)
                 break
 
+    def list_link_url(self, listing_url, href):
+        """Do not infer relative event edges under an unverified document base."""
+        if not isinstance(href, str):
+            return None
+        if self.declared_bases and self.declared_bases != [listing_url]:
+            # A different or ambiguous base may change what a relative edge
+            # identifies. Explicit HTTPS edges still pass the existing exact
+            # source host and event namespace checks.
+            return href if href.startswith("https://") else None
+        return urljoin(listing_url, href)
 
 
 def _raw_source_detail_id(spec, detail_url):
@@ -324,7 +337,7 @@ def inspect_raw_pair(packet, as_of):
         parsed.append(p)
     exact_links = [
         label for href, label in parsed[0].links
-        if isinstance(href, str) and urljoin(list_url, href) == detail_url
+        if parsed[0].list_link_url(list_url, href) == detail_url
     ]
     # Title is derived from the actual supplied LIST bytes, never from
     # caller metadata or the frozen historical single-event constants.
@@ -1124,9 +1137,7 @@ def _tainex_select_list_detail(raw, listing_url):
         raise ValueError("TAINEX_LIST_UTF8_HOLD") from exc
     choices, seen = [], set()
     for href, title in parser.links:
-        if not isinstance(href, str):
-            continue
-        candidate = urljoin(listing_url, href)
+        candidate = parser.list_link_url(listing_url, href)
         try:
             _raw_source_detail_id(REGISTRY["tainex"], candidate)
         except (ValueError, TypeError):
