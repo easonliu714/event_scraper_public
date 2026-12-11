@@ -995,6 +995,68 @@ class TaiNEXNativeP0Collector(unittest.TestCase):
 
 
 
+    def test_restart_rechecks_retained_list_detail_identity_without_network(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as bridge
+
+        cases = (
+            ("matching", 200, b"<h1>Fixture exhibition</h1>",
+             "REVIEW_RAW_PAIR_IDENTITY_ONLY", None),
+            ("wrong-title", 200, b"<h1>Another fixture exhibition</h1>",
+             "HOLD_RAW_PAIR_IDENTITY", "RAW_DETAIL_EXACT_TITLE_HOLD"),
+            ("rate-limit", 429, b"Rate limited",
+             "NOT_EVALUATED", "NO_COMPLETE_HTTP_200_PAIR"),
+        )
+        as_of = datetime.now(timezone.utc) - timedelta(minutes=1)
+        for case, status, detail_body, decision, reason in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                attempt = bridge._tainex_attempt_directory(directory, case)
+                list_url = REGISTRY["tainex"]["module"].LIST
+                detail_url = list_url + "/692"
+                transactions = (
+                    ("ROBOTS", bridge.TAINEX_ROBOTS, 200, "text/plain",
+                     b"User-agent: *\nDisallow:\n"),
+                    ("LIST", list_url, 200, "text/html",
+                     b'<a href="/event/692">Fixture exhibition</a>'),
+                    ("DETAIL", detail_url, status, "text/html", detail_body),
+                )
+                transport_calls = []
+                for index, (role, url, code, media, body) in enumerate(transactions):
+                    stamp = as_of + timedelta(seconds=11 * index)
+
+                    def offline_transport(requested):
+                        self.assertEqual(requested, url)
+                        transport_calls.append(requested)
+                        return {"url": requested, "status": code, "content_type": media,
+                                "body": body, "observed_at": stamp.isoformat()}
+
+                    with patch.object(bridge, "datetime", wraps=datetime) as clock:
+                        clock.now.return_value = stamp
+                        if code == 200:
+                            bridge._tainex_journal_get(attempt, role, url, offline_transport)
+                        else:
+                            with self.assertRaisesRegex(
+                                    ValueError, "TAINEX_DETAIL_HTTP_STATUS_HOLD"):
+                                bridge._tainex_journal_get(attempt, role, url, offline_transport)
+
+                with patch.object(bridge, "_tainex_bounded_http_get",
+                                  side_effect=AssertionError("Restart must never use HTTP")) as http:
+                    receipt = bridge.verify_tainex_attempt_after_restart(directory, case)
+                    http.assert_not_called()
+                self.assertEqual(len(transport_calls), 3)
+                self.assertEqual([r["http_status"] for r in receipt["completed"]],
+                                 [200, 200, status])
+                self.assertEqual(receipt["pair_identity"]["decision"], decision)
+                self.assertEqual(receipt["pair_identity"]["reason"], reason)
+                self.assertEqual(receipt["pair_identity"].get("source_event_id"),
+                                 "692" if case == "matching" else None)
+                self.assertEqual(receipt["native_get_replayed"], 0)
+                self.assertEqual(receipt["accepted_fields"], 0)
+                for flag in ("claim_consumption_verified", "native_http_attested",
+                             "source_ready", "published", "commit_permitted"):
+                    self.assertFalse(receipt[flag])
+
     def test_real_process_exit_and_fresh_restart_audit_never_replays_get(self):
         """Actual os._exit after fsynced intent; no simulated exception or HTTP."""
         import os
@@ -1026,6 +1088,7 @@ class TaiNEXNativeP0Collector(unittest.TestCase):
                 directory, "real-process-exit")
             self.assertEqual(audit["completed"], [])
             self.assertEqual(audit["incomplete_roles"], ["ROBOTS"])
+            self.assertEqual(audit["pair_identity"]["decision"], "NOT_EVALUATED")
             self.assertEqual(audit["native_get_replayed"], 0)
             self.assertFalse(audit["source_ready"])
             self.assertFalse(audit["native_http_attested"])

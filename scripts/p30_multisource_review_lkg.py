@@ -1245,7 +1245,8 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
 
     This is a local filesystem integrity check, not proof of GitHub Claim,
     native HTTP origin, cross-host retention, accepted FIELD or publication.
-    Incomplete intents and denied HTTP responses are terminal for this ID.
+    Re-parse an intact HTTP 200 LIST/DETAIL pair for local identity evidence;
+    incomplete intents and denied HTTP responses are terminal for this ID.
     """
     if not isinstance(archive_id, str) or re.fullmatch(
             r"[a-z0-9][a-z0-9_-]{0,63}", archive_id, re.ASCII) is None:
@@ -1269,6 +1270,8 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
 
     expected, completed, incomplete = set(), [], []
     prior_seen, delay, selected = None, 10, None
+    list_body = None
+    pair_identity = {"decision": "NOT_EVALUATED", "reason": "NO_COMPLETE_HTTP_200_PAIR"}
     terminal = False
     try:
         for role in ("ROBOTS", "LIST", "DETAIL"):
@@ -1345,6 +1348,22 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
                     raw, REGISTRY["tainex"]["module"].LIST)
                 delay = max(delay, _tainex_robots_delay(
                     (target / "robots.body").read_bytes(), selected))
+                list_body = raw
+            elif role == "DETAIL" and list_body is not None:
+                packet = {
+                    "source": "tainex", "list_url": REGISTRY["tainex"]["module"].LIST,
+                    "detail_url": url, "observed_at": seen.isoformat(),
+                    "list_html_b64": base64.b64encode(list_body).decode("ascii"),
+                    "detail_html_b64": base64.b64encode(raw).decode("ascii"),
+                }
+                try:
+                    identity = inspect_raw_pair(packet, datetime.now(timezone.utc))
+                except ValueError as exc:
+                    # Transport can succeed while identity remains on HOLD.
+                    pair_identity = {"decision": "HOLD_RAW_PAIR_IDENTITY", "reason": str(exc)}
+                else:
+                    pair_identity = {"decision": identity["decision"], "reason": None,
+                                     "source_event_id": identity["source_event_id"]}
         if not expected or {p.name for p in target.iterdir()} != expected:
             raise ValueError("TAINEX_RESTART_MEMBER_SET_HOLD")
     except (OSError, UnicodeError, TypeError, KeyError, json.JSONDecodeError) as exc:
@@ -1352,6 +1371,7 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
     return {
         "decision": "HOLD_RESTART_READONLY_NO_SOURCE_AUTHORITY",
         "completed": completed, "incomplete_roles": incomplete,
+        "pair_identity": pair_identity,
         "native_get_replayed": 0, "claim_consumption_verified": False,
         "independent_cross_host_verified": False,
         "native_http_attested": False, "accepted_fields": 0,
