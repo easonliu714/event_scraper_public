@@ -100,6 +100,13 @@
     </div>
 </header>
 
+<!-- PUB-OD-02: formal feed remains the existing data.json; this panel is read-only.
+     No token, public dispatch, crawler GET or publication permission is present. -->
+<section id="pwa-freshness" aria-label="正式資料新鮮度與發布狀態" style="padding:10px 16px;background:#16202c;border-bottom:1px solid #36485b;font-size:.78rem;line-height:1.65;color:#d4e7ff">
+  <strong>正式資料新鮮度（只讀；不會觸發更新工作）</strong>
+  <div id="pwa-freshness-detail" role="status" aria-live="polite" style="white-space:pre-line">正在讀取正式資料及發布狀態；無可信 Gateway 前不會自動啟動 Publisher。</div>
+</section>
+
 <div class="filter-section">
     <!-- 來源分組僅影響首頁篩選呈現，不改變活動來源身分、正式資料或發布狀態。 -->
     <div class="filter-block" aria-labelledby="ticket-source-label">
@@ -214,8 +221,27 @@
     
     // [修改] 增加 regions 篩選器
     const filters = { platforms: new Set(), status: new Set(), types: new Set(), regions: new Set() };
-    let myKeywords = JSON.parse(localStorage.getItem('myKeywords') || '[]');
-    let readEvents = JSON.parse(localStorage.getItem('readEvents') || '[]');
+    // Preferences are optional; storage policy, quota or old invalid data
+    // must not prevent the read-only formal feed from reaching the cards.
+    function readLocalPreference(key) {
+        try { return window.localStorage.getItem(key); }
+        catch (_) { return null; }
+    }
+
+    function saveLocalPreference(key, value) {
+        try { window.localStorage.setItem(key, value); return true; }
+        catch (_) { return false; }
+    }
+
+    function readLocalStringList(key) {
+        try {
+            const value = JSON.parse(readLocalPreference(key));
+            return Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
+        } catch (_) { return []; }
+    }
+
+    let myKeywords = readLocalStringList('myKeywords');
+    let readEvents = readLocalStringList('readEvents');
 
     // 下拉更新邏輯 (保持不變)
     let touchStartY = 0;
@@ -473,15 +499,15 @@
         renderList(); renderPagination();
     }
 
-    async function init() {
-        checkNotifyStatus();
-        
-        // 重試機制 (解決 CDN 延遲)
-        const maxRetries = 3;
-        let attempt = 0;
-        let success = false;
+    // UI budget for the entire same-origin read, including retries and body.
+    // A page resume or pull must not extend it by starting another refresh.
+    const FORMAL_REFRESH_LIMIT_MS = 15000;
+    let formalInitPending = null;
+    let hasLoadedFormalFeed = false;
 
-        while (attempt < maxRetries && !success) {
+    async function readFormalEvents(signal) {
+        // Retain up to 3 attempts for transient CDN/connection errors.
+        for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
             try {
                 const timestamp = Date.now();
                 const res = await fetch(`data.json?t=${timestamp}`, {
@@ -490,54 +516,99 @@
                         'Cache-Control': 'no-cache, no-store, must-revalidate',
                         'Pragma': 'no-cache',
                         'Expires': '0'
-                    }
+                    },
+                    signal
                 });
-
-                if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
-                
-                allEvents = await res.json();
-                allEvents.sort((a,b) => new Date(b.scraped_at) - new Date(a.scraped_at));
-                
-                const latestTime = allEvents[0]?.scraped_at;
-                const lastKnownTime = localStorage.getItem('lastDataTime');
-                if (latestTime && latestTime !== lastKnownTime) {
-                    localStorage.setItem('lastDataTime', latestTime);
-                    checkAndNotifyNewFavs();
+                if (signal.aborted) break;
+                if (!res.ok) {
+                    const error = new Error(`HTTP error! status: ${res.status}`);
+                    error.terminal = res.status >= 400 && res.status < 500;
+                    throw error;
                 }
-
-                document.getElementById('update-time').textContent = `更新於: ${new Date(allEvents[0]?.scraped_at).toLocaleString()}`;
-                
-                document.getElementById('event-list').innerHTML = ''; 
-                renderChips();
-                applyFilters();
-                success = true;
-
-            } catch(e) {
-                console.error(`Attempt ${attempt + 1} failed:`, e);
-                attempt++;
-                if (attempt < maxRetries) {
-                    await new Promise(r => setTimeout(r, 1000));
-                } else {
-                    document.getElementById('event-list').innerHTML = `
-                        <div style="text-align:center; padding:40px; color:#ff6b6b;">
-                            <div style="font-size:3rem; margin-bottom:10px;">📡</div>
-                            <div>連線不穩或資料更新中</div>
-                            <div style="font-size:0.8rem; opacity:0.7; margin-top:5px;">請嘗試下拉頁面重新整理</div>
-                        </div>`;
+                const events = await res.json();
+                if (signal.aborted) break;
+                if (!Array.isArray(events) || events.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+                    const error = new Error('FORMAL_FEED_SCHEMA');
+                    error.terminal = true;
+                    throw error;
                 }
+                return events;
+            } catch (error) {
+                if (signal.aborted || error?.terminal || attempt === 2) throw error;
+                await new Promise(resolve => setTimeout(resolve, 1000));
             }
+        }
+        throw new Error('FORMAL_FEED_DEADLINE');
+    }
+
+    function init() {
+        if (formalInitPending) return formalInitPending;
+        formalInitPending = Promise.resolve().then(() => initFormalFeedOnce())
+            .finally(() => { formalInitPending = null; });
+        return formalInitPending;
+    }
+
+    async function initFormalFeedOnce() {
+        const controller = new AbortController();
+        let timer;
+        const deadline = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                reject(new Error('FORMAL_FEED_DEADLINE'));
+                controller.abort();
+            }, FORMAL_REFRESH_LIMIT_MS);
+        });
+        try {
+            checkNotifyStatus();
+            const events = await Promise.race([readFormalEvents(controller.signal), deadline]);
+            allEvents = events.sort((a,b) => new Date(b.scraped_at) - new Date(a.scraped_at));
+            const latestTime = allEvents[0]?.scraped_at;
+            const lastKnownTime = readLocalPreference('lastDataTime');
+            // As before, do not notify unless the deduplication marker was saved.
+            if (latestTime && latestTime !== lastKnownTime
+                && saveLocalPreference('lastDataTime', latestTime)) {
+                checkAndNotifyNewFavs();
+            }
+
+            document.getElementById('update-time').textContent = latestTime
+                ? `更新於: ${new Date(latestTime).toLocaleString()}`
+                : '無活動更新時間';
+            document.getElementById('event-list').innerHTML = '';
+            renderChips();
+            applyFilters();
+            hasLoadedFormalFeed = true;
+        } catch (error) {
+            console.error('Formal event refresh failed:', error);
+            if (hasLoadedFormalFeed) {
+                const latestTime = allEvents[0]?.scraped_at;
+                document.getElementById('update-time').textContent = latestTime
+                    ? `更新於: ${new Date(latestTime).toLocaleString()}（暫未能重新讀取）`
+                    : '暫未能重新讀取';
+                return;
+            }
+            document.getElementById('event-list').innerHTML = `
+                <div style="text-align:center; padding:40px; color:#ff6b6b;">
+                    <div style="font-size:3rem; margin-bottom:10px;">📡</div>
+                    <div>連線不穩或資料更新中</div>
+                    <div style="font-size:0.8rem; opacity:0.7; margin-top:5px;">請嘗試下拉頁面重新整理</div>
+                </div>`;
+        } finally {
+            clearTimeout(timer);
         }
     }
 
     function checkAndNotifyNewFavs() {
-        if (Notification.permission !== "granted") return;
+        if (window.Notification?.permission !== "granted") return;
         const newFavs = allEvents.filter(e => !readEvents.includes(e.url) && checkIsFav(e.title));
         if (newFavs.length > 0) {
-            new Notification("📡 活動雷達：發現關注活動！", {
-                body: `發現 ${newFavs.length} 筆新的關注活動，點擊查看！`,
-                icon: 'icons/icon-192.png',
-                tag: 'fav-event-alert'
-            });
+            try {
+                new window.Notification("📡 活動雷達：發現關注活動！", {
+                    body: `發現 ${newFavs.length} 筆新的關注活動，點擊查看！`,
+                    icon: 'icons/icon-192.png',
+                    tag: 'fav-event-alert'
+                });
+            } catch (_) {
+                // Optional browser delivery must not block formal card rendering.
+            }
         }
     }
 
@@ -547,7 +618,7 @@
         const currentUrls = allEvents.map(e => e.url);
         const uniqueReads = new Set([...readEvents, ...currentUrls]);
         readEvents = Array.from(uniqueReads);
-        localStorage.setItem('readEvents', JSON.stringify(readEvents));
+        saveLocalPreference('readEvents', JSON.stringify(readEvents));
         updateStatusCounts();
         renderList();
     }
@@ -909,7 +980,7 @@
         
         if(!readEvents.includes(url)) { 
             readEvents.push(url); 
-            localStorage.setItem('readEvents', JSON.stringify(readEvents)); 
+            saveLocalPreference('readEvents', JSON.stringify(readEvents)); 
             updateStatusCounts(); 
         }
 
@@ -954,23 +1025,28 @@
     function closeModal() { document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open')); }
     function openSettings() { renderKeywords(); checkNotifyStatus(); document.getElementById('settings-modal').classList.add('open'); }
     function renderKeywords() { document.getElementById('keywords-tags').innerHTML = myKeywords.map((k, i) => `<div class="tag">${k} <span onclick="removeKeyword(${i})" style="cursor:pointer; color:#f87171">×</span></div>`).join(''); }
-    function removeKeyword(i) { myKeywords.splice(i, 1); renderKeywords(); localStorage.setItem('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); }
-    document.getElementById('keyword-input').onkeypress = (e) => { if(e.key === 'Enter') { const val = e.target.value.trim(); if(val && !myKeywords.includes(val)) { myKeywords.push(val); e.target.value = ''; renderKeywords(); localStorage.setItem('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); } } };
+    function removeKeyword(i) { myKeywords.splice(i, 1); renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); }
+    document.getElementById('keyword-input').onkeypress = (e) => { if(e.key === 'Enter') { const val = e.target.value.trim(); if(val && !myKeywords.includes(val)) { myKeywords.push(val); e.target.value = ''; renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); } } };
     
     function requestNotifyPermission() { 
-        Notification.requestPermission().then(p => {
+        if (typeof window.Notification?.requestPermission !== 'function') {
+            checkNotifyStatus();
+            return;
+        }
+        window.Notification.requestPermission().then(p => {
             alert(p === "granted" ? "✅ 通知已開啟" : "🚫 通知被拒絕");
             checkNotifyStatus();
         }); 
     }
     
     function checkNotifyStatus() {
-        const p = Notification.permission;
+        const p = window.Notification?.permission;
         const statusMap = { 'default': '未詢問', 'granted': '✅ 已開啟', 'denied': '🚫 已封鎖' };
-        document.getElementById('notify-status').textContent = `狀態: ${statusMap[p] || p}`;
+        document.getElementById('notify-status').textContent = `狀態: ${statusMap[p] || '此瀏覽器不支援通知'}`;
     }
 
     init();
 </script>
+<script src="pwa-freshness.js" defer></script>
 </body>
 </html>

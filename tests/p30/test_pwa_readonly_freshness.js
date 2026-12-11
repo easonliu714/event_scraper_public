@@ -1,0 +1,475 @@
+// PUB-OD-02: deterministic static PWA read-only contract; no source GET/dispatch.
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { summarize, renderSummary, refresh } = require("../../docs/pwa-freshness.js");
+
+const published = [{
+  title: "source verified sample", source_event_id: "2040", published: true,
+  scraped_at: "2026-11-08T21:15:54+08:00"
+}];
+const held = {
+  reportDate: "2026-10-28",
+  production: { eventFeedReleaseState: "HARD_HOLD_NO_PUBLICATION" }
+};
+
+// Fake timers exercise the actual deadline callback without 15s wall-clock waits.
+function makeClock() {
+  let serial = 0;
+  const timers = new Map();
+  return {
+    set(fn, ms) { const id = ++serial; timers.set(id, { fn, ms }); return id; },
+    clear(id) { timers.delete(id); },
+    count(ms) { return [...timers.values()].filter(timer => timer.ms === ms).length; },
+    fire(ms) {
+      for (const [id, timer] of [...timers]) {
+        if (timer.ms !== ms || !timers.delete(id)) continue;
+        timer.fn();
+      }
+    }
+  };
+}
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const response = body => ({ ok: true, status: 200, json: async () => body });
+function delayed() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function browserContext(clock, fetch) {
+  const events = new Map();
+  const nodes = new Map();
+  const saved = new Map();
+  const bind = (type, fn) => {
+    if (!events.has(type)) events.set(type, []);
+    events.get(type).push(fn);
+  };
+  const createNode = () => ({
+    innerHTML: "", textContent: "", value: "", style: {},
+    append() {}, replaceChildren() {}, addEventListener() {}, setAttribute() {}
+  });
+  const document = {
+    visibilityState: "visible",
+    addEventListener: (type, fn) => bind("document:" + type, fn),
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, createNode());
+      return nodes.get(id);
+    },
+    createElement: createNode,
+    createTextNode: textContent => ({ textContent })
+  };
+  const context = {
+    document, AbortController, URL, fetch, scrollY: 0,
+    setTimeout: clock.set, clearTimeout: clock.clear,
+    addEventListener: bind, Notification: { permission: "denied" },
+    localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+    console: { error() {} }
+  };
+  context.window = context;
+  vm.createContext(context);
+  return {
+    context, nodes,
+    emit: (type, event) => (events.get(type) || []).map(fn => fn(event))
+  };
+}
+
+async function testBoundedReads(html, js) {
+  // Both halves: pending headers and unresolved body; a late old result cannot win.
+  for (const [name, phase, opposite] of [
+    ["data.json", "headers", 200], ["data.json", "body", 429],
+    ["platform_status.json", "headers", 403], ["platform_status.json", "body", 200]
+  ]) {
+    const clock = makeClock();
+    const old = delayed();
+    const calls = [];
+    let release = false;
+    const ui = browserContext(clock, (url, options) => {
+      calls.push({ url, options });
+      assert.match(url, /^\.\/(data|platform_status)\.json\?read_only=\d+$/);
+      const data = url.startsWith("./data.") ? published : held;
+      if (release) return Promise.resolve(response(data));
+      if (!url.startsWith("./" + name + "?")) return Promise.resolve(opposite === 200 ?
+        response(data) : { ok: false, status: opposite });
+      if (phase === "headers") return old.promise;
+      return Promise.resolve({ ok: true, status: 200, json: () => old.promise });
+    });
+    vm.runInContext(js, ui.context);
+    const api = ui.context.EventRadarReadOnlyFreshness;
+    const first = api.refresh();
+    await flush();
+    assert.equal(api.refresh(), first);
+    assert.equal(calls.length, 2);
+    assert.equal(clock.count(15000), 1, "settled sibling removes its deadline");
+    clock.fire(15000);
+    assert.equal(await first, null);
+    const timed = calls.find(call => call.url.startsWith("./" + name + "?"));
+    assert.equal(timed.options.signal.aborted, true, "native fetch/body is aborted");
+    assert.match(ui.nodes.get("pwa-freshness-detail").textContent, /FAIL\/UNKNOWN/);
+    release = true;
+    assert.equal((await api.refresh()).state, "HOLD");
+    assert.equal(calls.length, 4);
+    assert.equal(clock.count(15000), 0, "successful reads clear deadline timers");
+    let lateBodyReads = 0;
+    old.resolve(phase === "headers" ? { ok: true, status: 200, json: async () => {
+      lateBodyReads++;
+      return [];
+    } } : []);
+    await flush();
+    assert.equal(lateBodyReads, 0, "late headers must not start reading a new body");
+    assert.match(ui.nodes.get("pwa-freshness-detail").textContent, /正式已發布 1 筆/);
+  }
+
+  const inline = [...html.matchAll(/<script>([^]*?)<\/script>/g)][0][1];
+  // Load the real inline app, then real deferred script. Startup, pull,
+  // BFCache and foreground must all join one formal read on timeout.
+  for (const phase of ["headers", "body"]) {
+    const clock = makeClock();
+    const old = delayed();
+    const formalCalls = [];
+    const otherCalls = [];
+    let current = "delay";
+    const item = { ...published[0], title: "Verified recovery card", platform: "Test fixture", type: "Test",
+      url: "https://example.invalid/event/verified" };
+    const ui = browserContext(clock, (url, options) => {
+      if (!url.startsWith("data.json?")) {
+        assert.match(url, /^\.\/(data|platform_status)\.json\?read_only=\d+$/);
+        otherCalls.push(url);
+        return Promise.resolve(response(url.startsWith("./data.") ? [item] : held));
+      }
+      formalCalls.push({ url, options });
+      assert.match(url, /^data\.json\?t=\d+$/);
+      assert.equal(options.cache, "no-store");
+      if (current === "delay") return phase === "headers" ? old.promise :
+        Promise.resolve({ ok: true, status: 200, json: () => old.promise });
+      if (current === "malformed") return Promise.resolve(response([null]));
+      if (current === "429" || current === "403") {
+        return Promise.resolve({ ok: false, status: Number(current) });
+      }
+      if (current === "transient") {
+        current = "ok";
+        return Promise.resolve({ ok: false, status: 503 });
+      }
+      return Promise.resolve(response([item]));
+    });
+    vm.runInContext(inline, ui.context);
+    const first = ui.context.init();  // joins real inline startup call
+    vm.runInContext(js, ui.context);
+    ui.emit("pageshow", { persisted: false });
+    ui.emit("pageshow", { persisted: true });
+    ui.emit("document:visibilitychange");
+    ui.nodes.get("pull-to-refresh").style.top = "60px";
+    const pull = ui.emit("touchend")[0];
+    await flush();
+    assert.equal(ui.context.init(), first, "all formal-card call sites share the pending promise");
+    assert.equal(formalCalls.length, 1, "startup, restore, foreground and pull do not overlap");
+    assert.equal(otherCalls.length, 2, "separate panel starts only one data/status pair");
+    assert.equal(clock.count(15000), 1, "formal startup still has its own absolute deadline");
+    clock.fire(15000);
+    await Promise.all([first, pull]);
+    clock.fire(500);
+    assert.equal(formalCalls[0].options.signal.aborted, true);
+    assert.equal(ui.nodes.get("pull-to-refresh").style.top, "-50px");
+    assert.match(ui.nodes.get("event-list").innerHTML, /連線不穩/);
+    current = "ok";
+    await ui.context.init();
+    assert.equal(formalCalls.length, 2);
+    assert.match(ui.nodes.get("event-list").innerHTML, /Verified recovery card/);
+    let lateBodyReads = 0;
+    old.resolve(phase === "headers" ? { ok: true, status: 200, json: async () => {
+      lateBodyReads++;
+      return [];
+    } } : []);
+    await flush();
+    assert.equal(lateBodyReads, 0, "aborted formal headers must not start reading a new body");
+    assert.match(ui.nodes.get("event-list").innerHTML, /Verified recovery card/);
+    // Terminal statuses and malformed bodies do not cause additional reads or erase valid cards.
+    for (const terminal of ["403", "429", "malformed"]) {
+      current = terminal;
+      const before = formalCalls.length;
+      await ui.context.init();
+      assert.equal(formalCalls.length, before + 1);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Verified recovery card/);
+      assert.match(ui.nodes.get("update-time").textContent, /暫未能重新讀取/);
+    }
+    // A transient response retains the same guard and absolute deadline over backoff.
+    current = "transient";
+    const retried = ui.context.init();
+    await flush();
+    assert.equal(ui.context.init(), retried);
+    assert.equal(clock.count(15000), 1);
+    assert.equal(clock.count(1000), 1);
+    const before = formalCalls.length;
+    clock.fire(1000);
+    await retried;
+    assert.equal(formalCalls.length, before + 1);
+    assert.equal(clock.count(15000), 0);
+    assert.doesNotMatch(ui.nodes.get("update-time").textContent, /暫未能重新讀取/);
+    // If the overall deadline hits during retry backoff, no late request is sent.
+    current = "transient";
+    const expiring = ui.context.init();
+    await flush();
+    const beforeExpiry = formalCalls.length;
+    clock.fire(15000);
+    await expiring;
+    clock.fire(1000);
+    await flush();
+    assert.equal(formalCalls.length, beforeExpiry);
+  }
+  console.log("PASS PUB_OD_02_HEADER_BODY_DEADLINE_LATE_RESULT_READONLY_RECOVERY");
+  console.log("PASS PUB_OD_02_FORMAL_INIT_STARTUP_PULL_BFCACHE_RESUME_AND_RETRY_DEADLINE");
+}
+
+async function testLocalPreferenceIsolation(html) {
+  const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
+  const modes = ["blocked", "corrupt JSON", "non-list", "mixed-list", "quota", "normal"];
+  const failed = [];
+  for (const mode of modes) {
+    const title = "Fixture activity";
+    const row = { ...published[0], title };
+    const values = mode === "corrupt JSON" ? { myKeywords: "{", readEvents: "[" } :
+      mode === "non-list" ? { myKeywords: "null", readEvents: "{}" } :
+      mode === "mixed-list" ? { myKeywords: '[3, "fixture"]', readEvents: '[null]' } : {};
+    let calls = 0;
+    let alerts = 0;
+    const clock = makeClock();
+    const ui = browserContext(clock, async url => {
+      calls++;
+      assert.match(url, /^data\.json\?t=\d+$/);
+      return { ok: true, status: 200, json: async () => [row] };
+    });
+    ui.context.Notification = function () { alerts++; };
+    ui.context.Notification.permission = "granted";
+    const storage = {
+      getItem: key => values[key] ?? null,
+      setItem(key, value) {
+        if (mode === "quota") throw new Error("QuotaExceededError");
+        values[key] = value;
+      }
+    };
+    if (mode === "blocked") {
+      Object.defineProperty(ui.context, "localStorage", {
+        get() { throw new Error("SecurityError"); }
+      });
+    } else {
+      ui.context.localStorage = storage;
+      if (mode === "quota" || mode === "normal") values.myKeywords = '["fixture"]';
+    }
+    try {
+      vm.runInContext(inline, ui.context);
+      await ui.context.init();
+      assert.equal(calls, 1);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Fixture activity/);
+      assert.match(ui.nodes.get("update-time").textContent, /更新於/);
+      await ui.context.init();
+      assert.equal(calls, 2);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Fixture activity/);
+      assert.equal(alerts, mode === "normal" || mode === "mixed-list" ? 1 : 0);
+    } catch (error) {
+      failed.push(mode + ": " + error.message.split("\n")[0]);
+    }
+  }
+  assert.deepEqual(failed, []);
+  console.log("PASS PUB_OD_02_LOCAL_SETTINGS_FAILURES_DO_NOT_BLOCK_FORMAL_CARDS");
+}
+
+async function testOptionalNotificationIsolation(html) {
+  const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
+  const missed = [];
+  for (const mode of ["unsupported", "constructor rejected", "normal granted"]) {
+    let reads = 0;
+    let deliveries = 0;
+    const clock = makeClock();
+    const ui = browserContext(clock, async url => {
+      assert.match(url, /^data\.json\?t=\d+$/);
+      reads++;
+      return { ok: true, status: 200, json: async () =>
+        [{ ...published[0], title: "Optional alert fixture" }] };
+    });
+    ui.context.localStorage.setItem("myKeywords", '["optional"]');
+    if (mode === "unsupported") delete ui.context.Notification;
+    else {
+      ui.context.Notification = function () {
+        deliveries++;
+        if (mode === "constructor rejected") throw new TypeError("Unavailable in this context");
+      };
+      ui.context.Notification.permission = "granted";
+    }
+    try {
+      vm.runInContext(inline, ui.context);
+      await ui.context.init();
+      assert.equal(reads, 1);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Optional alert fixture/);
+      await ui.context.init();
+      assert.equal(reads, 2);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Optional alert fixture/);
+      assert.match(ui.nodes.get("update-time").textContent, /更新於/);
+      assert.doesNotMatch(ui.nodes.get("update-time").textContent, /暫未能重新讀取/);
+      assert.equal(deliveries, mode === "unsupported" ? 0 : 1);
+      if (mode === "unsupported") {
+        assert.match(ui.nodes.get("notify-status").textContent, /不支援/);
+      }
+    } catch (error) {
+      missed.push(mode + ": " + error.message.split("\n")[0]);
+    }
+  }
+  assert.deepEqual(missed, []);
+  console.log("PASS PUB_OD_02_OPTIONAL_NOTIFICATION_DOES_NOT_BLOCK_FORMAL_CARDS");
+}
+
+async function main() {
+  // The legacy platform report date is NOT last_success or last_attempt.
+  const base = summarize(published, held);
+  assert.equal(base.state, "HOLD");
+  assert.equal(base.publishedCount, 1);
+  assert.equal(base.lastObserved, published[0].scraped_at);
+  assert.equal(base.lastVerified, null);
+  assert.equal(base.lastSuccess, null);
+  assert.equal(base.lastAttempt, null);
+  assert.equal(base.counts.added, null);
+  assert.equal(base.ttlAuthority, "NOT_AVAILABLE_NO_TRUSTED_GATEWAY");
+  const panel = { textContent: "" };
+  renderSummary(base, panel);
+  assert.match(panel.textContent, /正式已發布 1 筆/);
+  assert.match(panel.textContent, /最後實際驗證：未提供/);
+  assert.match(panel.textContent, /全域 TTL：尚無可信 Gateway 判定/);
+  assert.match(panel.textContent, /HOLD/);
+
+  // A future telemetry receipt may be displayed but never authorizes dispatch.
+  const telemetry = {
+    publisherStatus: {
+      state: "RUNNING", last_success: "2026-11-10T07:00:00Z",
+      last_attempt: "2026-11-10T09:00:00Z",
+      last_verified_at: "2026-11-10T08:30:00Z",
+      counts: { added: 2, changed: 1, retained: 7, rejected: 3 }
+    }
+  };
+  const future = summarize(published, telemetry);
+  assert.equal(future.state, "RUNNING");
+  assert.deepEqual(future.counts, { added: 2, changed: 1, retained: 7, rejected: 3 });
+  assert.equal(summarize(published, { ...telemetry, ...held }).state, "HOLD");
+  assert.equal(summarize(published, {
+    publisherStatus: { state: "SUCCESS", last_success: "2026-11-10" }
+  }).lastSuccess, null);
+  assert.equal(summarize([{ published: true, scraped_at: "bad" }], held).lastObserved, null);
+  assert.equal(summarize([{ published: false }, { published: true }], held).publishedCount, 1);
+  assert.throws(() => summarize({}, held), /READONLY_SCHEMA_HOLD/);
+  assert.throws(() => summarize([], []), /READONLY_SCHEMA_HOLD/);
+
+  // Runtime reads exactly two same-origin published JSON files, no runner calls.
+  const calls = [];
+  global.document = {
+    getElementById(id) { return id === "pwa-freshness-detail" ? panel : null; }
+  };
+  global.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (url.startsWith("./data.json?")) return { ok: true, status: 200, json: async () => published };
+    if (url.startsWith("./platform_status.json?")) return { ok: true, status: 200, json: async () => held };
+    throw new Error("UNEXPECTED_NETWORK_TARGET");
+  };
+  const loaded = await refresh();
+  assert.equal(loaded.state, "HOLD");
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(x => x.options.cache === "no-store"));
+  assert.ok(calls.every(x => /^\.\/(data|platform_status)\.json\?read_only=\d+$/.test(x.url)));
+
+  calls.length = 0;
+  global.fetch = async url => {
+    calls.push(url);
+    return { ok: false, status: 429 };
+  };
+  assert.equal(await refresh(), null);
+  assert.equal(calls.length, 2);
+  assert.match(panel.textContent, /FAIL\/UNKNOWN/);
+
+  // One failed response must not release the single-flight guard while the
+  // other response or its JSON body is outstanding. Exercise either side.
+  for (const failedName of ["data", "platform_status"]) {
+    calls.length = 0;
+    let finishSibling;
+    const slowBody = new Promise(resolve => { finishSibling = resolve; });
+    global.fetch = async url => {
+      calls.push(url);
+      if (url.startsWith("./" + failedName + ".json?")) {
+        return { ok: false, status: 429 };
+      }
+      return { ok: true, status: 200, json: () => slowBody };
+    };
+    const first = refresh();
+    await new Promise(resolve => setImmediate(resolve));
+    const joined = refresh();
+    assert.equal(joined, first, "failed half must not release in-flight pair");
+    assert.equal(calls.length, 2, "no second request pair while sibling is pending");
+    finishSibling(failedName === "data" ? held : published);
+    assert.equal(await first, null);
+    assert.match(panel.textContent, /FAIL\/UNKNOWN/);
+    // A fully settled failure must permit a fresh successful user refresh.
+    calls.length = 0;
+    global.fetch = async url => {
+      calls.push(url);
+      return { ok: true, status: 200, json: async () =>
+        url.startsWith("./data.json?") ? published : held };
+    };
+    assert.equal((await refresh()).state, "HOLD");
+    assert.equal(calls.length, 2);
+    assert.match(panel.textContent, /正式已發布 1 筆/);
+  }
+  console.log("PASS PUB_OD_02_ASYMMETRIC_FAILURE_SINGLE_FLIGHT_RECOVERY");
+
+  const html = fs.readFileSync(path.join(__dirname, "../../docs/index.html"), "utf8");
+  const js = fs.readFileSync(path.join(__dirname, "../../docs/pwa-freshness.js"), "utf8");
+  assert.equal((html.match(/id="pwa-freshness-detail"/g) || []).length, 1);
+  assert.equal((html.match(/src="pwa-freshness\.js"/g) || []).length, 1);
+  assert.match(html, /await init\(\)/); // existing pull-to-refresh still fetches formal data.
+  assert.match(html, /fetch\(`data\.json\?t=\$\{timestamp\}`/);
+  assert.doesNotMatch(js, /repository_dispatch|workflow_dispatch|api\.github\.com|Authorization\s*:|github_pat_|ghp_/);
+  assert.doesNotMatch(js, /tpac\.org|tainex\.com|famiticket\.com/);
+  // Reopening a cached PWA must refresh the real event cards as well as
+  // the status panel. Initial pageshow must not duplicate inline init().
+  const lifecycle = {};
+  const lifecyclePanel = { textContent: "" };
+  const fakeDocument = {
+    visibilityState: "visible",
+    getElementById(id) { return id === "pwa-freshness-detail" ? lifecyclePanel : null; },
+    addEventListener(name, callback) { lifecycle[name] = callback; }
+  };
+  let cardReads = 0;
+  let statusReads = 0;
+  const fakeWindow = {
+    init: async () => { cardReads += 1; },
+    addEventListener(name, callback) { lifecycle[name] = callback; }
+  };
+  vm.runInNewContext(js, {
+    window: fakeWindow, document: fakeDocument,
+    AbortController, setTimeout, clearTimeout,
+    fetch: async url => {
+      statusReads += 1;
+      return { ok: true, status: 200, json: async () =>
+        url.startsWith("./data.json?") ? published : held };
+    }
+  }, { filename: "docs/pwa-freshness.js" });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  lifecycle.pageshow({ persisted: false });
+  await settled();
+  assert.equal(cardReads, 0, "initial load already calls init()");
+  lifecycle.pageshow({ persisted: true });
+  await settled();
+  assert.equal(cardReads, 1, "BFCache restore refreshes event cards");
+  lifecycle.visibilitychange();
+  await settled();
+  assert.equal(cardReads, 2, "foreground resume refreshes event cards");
+  fakeDocument.visibilityState = "hidden";
+  lifecycle.visibilitychange();
+  await settled();
+  assert.equal(cardReads, 2, "background transition does not refresh cards");
+  assert.ok(statusReads >= 4, "read-only status/data remain refreshed");
+  assert.doesNotMatch(js, /repository_dispatch|workflow_dispatch|api\\.github\\.com|Authorization\\s*:|github_pat_|ghp_/);
+  console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
+  await testBoundedReads(html, js);
+  await testLocalPreferenceIsolation(html);
+  await testOptionalNotificationIsolation(html);
+  console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
+}
+main().catch(err => { console.error(err); process.exitCode = 1; });
