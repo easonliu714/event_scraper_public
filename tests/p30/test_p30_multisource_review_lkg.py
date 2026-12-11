@@ -1114,6 +1114,54 @@ class TaiNEXNativeP0Collector(unittest.TestCase):
                              "source_ready", "published", "commit_permitted"):
                     self.assertFalse(receipt[flag])
 
+    def test_restart_rejects_ambiguous_or_noncanonical_journal_values(self):
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as bridge
+
+        cases = (
+            ("boolean-count", "receipt", {"body_bytes": False}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("float-count", "receipt", {"body_bytes": 0.0}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("informational-status", "receipt", {"http_status": 103}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("out-of-range-status", "receipt", {"http_status": 600}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("duplicate-count", "receipt", {}, '"body_bytes": 1,',
+             "TAINEX_RESTART_JSON_SCHEMA_HOLD"),
+            ("duplicate-role", "intent", {}, '"role": "LIST",',
+             "TAINEX_RESTART_JSON_SCHEMA_HOLD"),
+            ("non-json-constant", "receipt", {}, '"extra": NaN,',
+             "TAINEX_RESTART_JSON_SCHEMA_HOLD"),
+        )
+        for name, member, updates, prefix, reason in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                attempt = bridge._tainex_attempt_directory(directory, name)
+
+                def offline_denial(url):
+                    return {"url": url, "status": 429, "content_type": "text/plain",
+                            "body": b"", "observed_at": datetime.now(timezone.utc).isoformat()}
+
+                with self.assertRaisesRegex(ValueError, "TAINEX_ROBOTS_HTTP_STATUS_HOLD"):
+                    bridge._tainex_journal_get(attempt, "ROBOTS", bridge.TAINEX_ROBOTS,
+                                               offline_denial)
+                audit = bridge.verify_tainex_attempt_after_restart(directory, name)
+                self.assertEqual([r["http_status"] for r in audit["completed"]], [429])
+                self.assertEqual(audit["native_get_replayed"], 0)
+                journal = attempt / ("robots." + member + ".json")
+                obj = json.loads(journal.read_text("utf-8"))
+                obj.update(updates)
+                raw = json.dumps(obj)
+                if prefix is not None:
+                    raw = "{" + prefix + raw[1:]
+                journal.write_text(raw + "\n", encoding="utf-8")
+
+                with patch.object(bridge, "_tainex_bounded_http_get",
+                                  side_effect=AssertionError("Restart must never use HTTP")) as http:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        bridge.verify_tainex_attempt_after_restart(directory, name)
+                    http.assert_not_called()
+
     def test_real_process_exit_and_fresh_restart_audit_never_replays_get(self):
         """Actual os._exit after fsynced intent; no simulated exception or HTTP."""
         import os

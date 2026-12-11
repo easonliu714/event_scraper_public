@@ -1269,12 +1269,25 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
             or not target.is_dir() or not target.resolve().is_relative_to(root)):
         raise ValueError("TAINEX_RESTART_PATH_HOLD")
 
+    def reject_non_json_constant(_):
+        raise ValueError("TAINEX_RESTART_JSON_SCHEMA_HOLD")
+
+    def unique_json_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("TAINEX_RESTART_JSON_SCHEMA_HOLD")
+            result[key] = value
+        return result
+
     def read_receipt(path):
         with path.open("rb") as stream:
             raw = stream.read(8193)
         if not 0 < len(raw) <= 8192:
             raise ValueError("TAINEX_RESTART_JSON_SIZE_HOLD")
-        obj = json.loads(raw.decode("utf-8", errors="strict"))
+        obj = json.loads(raw.decode("utf-8", errors="strict"),
+                         object_pairs_hook=unique_json_object,
+                         parse_constant=reject_non_json_constant)
         if not isinstance(obj, dict):
             raise ValueError("TAINEX_RESTART_JSON_SCHEMA_HOLD")
         return obj
@@ -1329,11 +1342,14 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
             receipt = read_receipt(receipt_path)
             # Some HTTP denials legitimately carry an empty body. Its exact
             # zero-byte receipt is terminal evidence, not an incomplete intent.
+            # A final response is not informational; booleans and floats are
+            # not byte counts even when Python compares them equal to zero.
+            status, count = receipt.get("http_status"), receipt.get("body_bytes")
             if (len(raw) > cap + 1
                     or receipt.get("kind") != "TAINEX_HTTP_UNVERIFIED_RECEIPT_V1"
                     or receipt.get("role") != role or receipt.get("url") != url
-                    or type(receipt.get("http_status")) is not int
-                    or receipt.get("body_bytes") != len(raw)
+                    or type(status) is not int or not 200 <= status <= 599
+                    or type(count) is not int or count != len(raw)
                     or receipt.get("body_sha256") != hashlib.sha256(raw).hexdigest()
                     or receipt.get("native_source_accepted") is not False
                     or receipt.get("published") is not False):
@@ -1380,7 +1396,8 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
                                      "source_event_id": identity["source_event_id"]}
         if not expected or {p.name for p in target.iterdir()} != expected:
             raise ValueError("TAINEX_RESTART_MEMBER_SET_HOLD")
-    except (OSError, UnicodeError, TypeError, KeyError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeError, TypeError, KeyError, RecursionError,
+            json.JSONDecodeError) as exc:
         raise ValueError("TAINEX_RESTART_UNREADABLE_HOLD") from exc
     return {
         "decision": "HOLD_RESTART_READONLY_NO_SOURCE_AUTHORITY",
