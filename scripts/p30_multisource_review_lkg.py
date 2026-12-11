@@ -518,16 +518,26 @@ def plan(packets, *, previous=None, as_of, archived_native=None, raw_pairs=None)
         raw_pairs = []
     if not isinstance(raw_pairs, list) or len(raw_pairs) > 20:
         raise ValueError("RAW_PAIR_INPUT_CAP_HOLD")
-    raw_pair_reviews, raw_seen = [], set()
+    raw_pair_reviews, raw_groups, raw_rejected = [], {}, {}
     for index, pair in enumerate(raw_pairs):
         try:
             parsed_pair = inspect_raw_pair(pair, now)
-            if parsed_pair["record_id"] in raw_seen:
-                raise ValueError("RAW_PAIR_DUPLICATE_ID_HOLD")
-            raw_seen.add(parsed_pair["record_id"])
-            raw_pair_reviews.append(parsed_pair)
+            raw_groups.setdefault(parsed_pair["record_id"], []).append((index, parsed_pair))
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
-            rejected.append({"index": "raw:" + str(index), "reason": str(exc)})
+            raw_rejected[index] = str(exc)
+    for group in raw_groups.values():
+        first = group[0][1]
+        # Identical receipts deduplicate as before. If any body hash, title
+        # or claimed observation differs, do not choose evidence by arrival.
+        if any(parsed != first for _, parsed in group[1:]):
+            for index, _ in group:
+                raw_rejected[index] = "RAW_PAIR_CONFLICTING_ID_HOLD"
+            continue
+        raw_pair_reviews.append(first)
+        for index, _ in group[1:]:
+            raw_rejected[index] = "RAW_PAIR_DUPLICATE_ID_HOLD"
+    rejected.extend({"index": "raw:" + str(index), "reason": reason}
+                    for index, reason in sorted(raw_rejected.items()))
     candidates, quality = build_candidate_dataset(
         [r["candidate"] for r in receipts + native_receipts])
     if quality["rejectedRows"]:

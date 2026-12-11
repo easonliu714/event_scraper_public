@@ -519,6 +519,45 @@ class RawPairIdentityAdapter(unittest.TestCase):
         self.assertFalse(result["commit_permitted"])
 
 
+    def test_conflicting_raw_pairs_are_held_in_any_order_without_changing_lkg(self):
+        prior = plan([tainex_packet(), fami_packet()], as_of=NOW)["review_rows"]
+        for source, unaffected_source in (("tainex", "famiticket"),
+                                          ("famiticket", "tainex")):
+            first = raw_pair_packet(source)
+            conflict = dict(first)
+            # The other copy is still a valid same-ID/title pair, but it
+            # disagrees about the exact DETAIL evidence retained for this ID.
+            altered_body = base64.b64decode(first["detail_html_b64"]) + b"<p>Other evidence</p>"
+            conflict["detail_html_b64"] = base64.b64encode(altered_body).decode("ascii")
+            self.assertEqual(inspect_raw_pair(first, NOW)["record_id"],
+                             inspect_raw_pair(conflict, NOW)["record_id"])
+            unaffected = raw_pair_packet(unaffected_source)
+            identical = plan([], previous=prior, as_of=NOW,
+                             raw_pairs=[first, unaffected, dict(first)])
+            self.assertEqual(identical["raw_pair_reviews_unattested"],
+                             [inspect_raw_pair(first, NOW), inspect_raw_pair(unaffected, NOW)])
+            self.assertEqual(identical["rejected"],
+                             [{"index": "raw:2", "reason": "RAW_PAIR_DUPLICATE_ID_HOLD"}])
+            self.assertEqual(identical["review_rows"], prior)
+            for group in ((first, dict(first), conflict), (conflict, first, dict(first))):
+                with self.subTest(source=source, reversed=group[0] is conflict):
+                    result = plan([], previous=prior, as_of=NOW,
+                                  raw_pairs=[group[0], unaffected, *group[1:]])
+                    self.assertEqual(result["raw_pair_reviews_unattested"],
+                                     [inspect_raw_pair(unaffected, NOW)])
+                    self.assertEqual(result["raw_pair_identity_parsed_unattested"], 1)
+                    self.assertEqual(result["rejected"], [
+                        {"index": f"raw:{i}", "reason": "RAW_PAIR_CONFLICTING_ID_HOLD"}
+                        for i in (0, 2, 3)
+                    ])
+                    self.assertEqual(result["review_rows"], prior)
+                    self.assertEqual(result["retained_lkg"], 2)
+                    for field in ("new_review", "changed_review", "native_get",
+                                  "independently_accepted_fields", "published_delta"):
+                        self.assertEqual(result[field], 0)
+                    self.assertFalse(result["commit_permitted"])
+
+
 class IsolatedRawByteRetention(unittest.TestCase):
     """Actual disk byte retention, not native HTTP/field attestation."""
 
