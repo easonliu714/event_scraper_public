@@ -275,6 +275,50 @@ async function testLocalPreferenceIsolation(html) {
   console.log("PASS PUB_OD_02_LOCAL_SETTINGS_FAILURES_DO_NOT_BLOCK_FORMAL_CARDS");
 }
 
+async function testOptionalNotificationIsolation(html) {
+  const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
+  const missed = [];
+  for (const mode of ["unsupported", "constructor rejected", "normal granted"]) {
+    let reads = 0;
+    let deliveries = 0;
+    const clock = makeClock();
+    const ui = browserContext(clock, async url => {
+      assert.match(url, /^data\.json\?t=\d+$/);
+      reads++;
+      return { ok: true, status: 200, json: async () =>
+        [{ ...published[0], title: "Optional alert fixture" }] };
+    });
+    ui.context.localStorage.setItem("myKeywords", '["optional"]');
+    if (mode === "unsupported") delete ui.context.Notification;
+    else {
+      ui.context.Notification = function () {
+        deliveries++;
+        if (mode === "constructor rejected") throw new TypeError("Unavailable in this context");
+      };
+      ui.context.Notification.permission = "granted";
+    }
+    try {
+      vm.runInContext(inline, ui.context);
+      await ui.context.init();
+      assert.equal(reads, 1);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Optional alert fixture/);
+      await ui.context.init();
+      assert.equal(reads, 2);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Optional alert fixture/);
+      assert.match(ui.nodes.get("update-time").textContent, /更新於/);
+      assert.doesNotMatch(ui.nodes.get("update-time").textContent, /暫未能重新讀取/);
+      assert.equal(deliveries, mode === "unsupported" ? 0 : 1);
+      if (mode === "unsupported") {
+        assert.match(ui.nodes.get("notify-status").textContent, /不支援/);
+      }
+    } catch (error) {
+      missed.push(mode + ": " + error.message.split("\n")[0]);
+    }
+  }
+  assert.deepEqual(missed, []);
+  console.log("PASS PUB_OD_02_OPTIONAL_NOTIFICATION_DOES_NOT_BLOCK_FORMAL_CARDS");
+}
+
 async function main() {
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
@@ -425,6 +469,7 @@ async function main() {
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
+  await testOptionalNotificationIsolation(html);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

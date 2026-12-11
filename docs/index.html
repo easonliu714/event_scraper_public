@@ -597,14 +597,18 @@
     }
 
     function checkAndNotifyNewFavs() {
-        if (Notification.permission !== "granted") return;
+        if (window.Notification?.permission !== "granted") return;
         const newFavs = allEvents.filter(e => !readEvents.includes(e.url) && checkIsFav(e.title));
         if (newFavs.length > 0) {
-            new Notification("📡 活動雷達：發現關注活動！", {
-                body: `發現 ${newFavs.length} 筆新的關注活動，點擊查看！`,
-                icon: 'icons/icon-192.png',
-                tag: 'fav-event-alert'
-            });
+            try {
+                new window.Notification("📡 活動雷達：發現關注活動！", {
+                    body: `發現 ${newFavs.length} 筆新的關注活動，點擊查看！`,
+                    icon: 'icons/icon-192.png',
+                    tag: 'fav-event-alert'
+                });
+            } catch (_) {
+                // Optional browser delivery must not block formal card rendering.
+            }
         }
     }
 
@@ -1025,16 +1029,20 @@
     document.getElementById('keyword-input').onkeypress = (e) => { if(e.key === 'Enter') { const val = e.target.value.trim(); if(val && !myKeywords.includes(val)) { myKeywords.push(val); e.target.value = ''; renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); } } };
     
     function requestNotifyPermission() { 
-        Notification.requestPermission().then(p => {
+        if (typeof window.Notification?.requestPermission !== 'function') {
+            checkNotifyStatus();
+            return;
+        }
+        window.Notification.requestPermission().then(p => {
             alert(p === "granted" ? "✅ 通知已開啟" : "🚫 通知被拒絕");
             checkNotifyStatus();
         }); 
     }
     
     function checkNotifyStatus() {
-        const p = Notification.permission;
+        const p = window.Notification?.permission;
         const statusMap = { 'default': '未詢問', 'granted': '✅ 已開啟', 'denied': '🚫 已封鎖' };
-        document.getElementById('notify-status').textContent = `狀態: ${statusMap[p] || p}`;
+        document.getElementById('notify-status').textContent = `狀態: ${statusMap[p] || '此瀏覽器不支援通知'}`;
     }
 
     init();
