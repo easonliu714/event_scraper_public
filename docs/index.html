@@ -221,8 +221,27 @@
     
     // [修改] 增加 regions 篩選器
     const filters = { platforms: new Set(), status: new Set(), types: new Set(), regions: new Set() };
-    let myKeywords = JSON.parse(localStorage.getItem('myKeywords') || '[]');
-    let readEvents = JSON.parse(localStorage.getItem('readEvents') || '[]');
+    // Preferences are optional; storage policy, quota or old invalid data
+    // must not prevent the read-only formal feed from reaching the cards.
+    function readLocalPreference(key) {
+        try { return window.localStorage.getItem(key); }
+        catch (_) { return null; }
+    }
+
+    function saveLocalPreference(key, value) {
+        try { window.localStorage.setItem(key, value); return true; }
+        catch (_) { return false; }
+    }
+
+    function readLocalStringList(key) {
+        try {
+            const value = JSON.parse(readLocalPreference(key));
+            return Array.isArray(value) ? value.filter(item => typeof item === 'string') : [];
+        } catch (_) { return []; }
+    }
+
+    let myKeywords = readLocalStringList('myKeywords');
+    let readEvents = readLocalStringList('readEvents');
 
     // 下拉更新邏輯 (保持不變)
     let touchStartY = 0;
@@ -543,9 +562,10 @@
             const events = await Promise.race([readFormalEvents(controller.signal), deadline]);
             allEvents = events.sort((a,b) => new Date(b.scraped_at) - new Date(a.scraped_at));
             const latestTime = allEvents[0]?.scraped_at;
-            const lastKnownTime = localStorage.getItem('lastDataTime');
-            if (latestTime && latestTime !== lastKnownTime) {
-                localStorage.setItem('lastDataTime', latestTime);
+            const lastKnownTime = readLocalPreference('lastDataTime');
+            // As before, do not notify unless the deduplication marker was saved.
+            if (latestTime && latestTime !== lastKnownTime
+                && saveLocalPreference('lastDataTime', latestTime)) {
                 checkAndNotifyNewFavs();
             }
 
@@ -594,7 +614,7 @@
         const currentUrls = allEvents.map(e => e.url);
         const uniqueReads = new Set([...readEvents, ...currentUrls]);
         readEvents = Array.from(uniqueReads);
-        localStorage.setItem('readEvents', JSON.stringify(readEvents));
+        saveLocalPreference('readEvents', JSON.stringify(readEvents));
         updateStatusCounts();
         renderList();
     }
@@ -956,7 +976,7 @@
         
         if(!readEvents.includes(url)) { 
             readEvents.push(url); 
-            localStorage.setItem('readEvents', JSON.stringify(readEvents)); 
+            saveLocalPreference('readEvents', JSON.stringify(readEvents)); 
             updateStatusCounts(); 
         }
 
@@ -1001,8 +1021,8 @@
     function closeModal() { document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open')); }
     function openSettings() { renderKeywords(); checkNotifyStatus(); document.getElementById('settings-modal').classList.add('open'); }
     function renderKeywords() { document.getElementById('keywords-tags').innerHTML = myKeywords.map((k, i) => `<div class="tag">${k} <span onclick="removeKeyword(${i})" style="cursor:pointer; color:#f87171">×</span></div>`).join(''); }
-    function removeKeyword(i) { myKeywords.splice(i, 1); renderKeywords(); localStorage.setItem('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); }
-    document.getElementById('keyword-input').onkeypress = (e) => { if(e.key === 'Enter') { const val = e.target.value.trim(); if(val && !myKeywords.includes(val)) { myKeywords.push(val); e.target.value = ''; renderKeywords(); localStorage.setItem('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); } } };
+    function removeKeyword(i) { myKeywords.splice(i, 1); renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); }
+    document.getElementById('keyword-input').onkeypress = (e) => { if(e.key === 'Enter') { const val = e.target.value.trim(); if(val && !myKeywords.includes(val)) { myKeywords.push(val); e.target.value = ''; renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); } } };
     
     function requestNotifyPermission() { 
         Notification.requestPermission().then(p => {

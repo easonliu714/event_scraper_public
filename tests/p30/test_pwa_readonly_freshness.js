@@ -222,6 +222,59 @@ async function testBoundedReads(html, js) {
   console.log("PASS PUB_OD_02_FORMAL_INIT_STARTUP_PULL_BFCACHE_RESUME_AND_RETRY_DEADLINE");
 }
 
+async function testLocalPreferenceIsolation(html) {
+  const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
+  const modes = ["blocked", "corrupt JSON", "non-list", "mixed-list", "quota", "normal"];
+  const failed = [];
+  for (const mode of modes) {
+    const title = "Fixture activity";
+    const row = { ...published[0], title };
+    const values = mode === "corrupt JSON" ? { myKeywords: "{", readEvents: "[" } :
+      mode === "non-list" ? { myKeywords: "null", readEvents: "{}" } :
+      mode === "mixed-list" ? { myKeywords: '[3, "fixture"]', readEvents: '[null]' } : {};
+    let calls = 0;
+    let alerts = 0;
+    const clock = makeClock();
+    const ui = browserContext(clock, async url => {
+      calls++;
+      assert.match(url, /^data\.json\?t=\d+$/);
+      return { ok: true, status: 200, json: async () => [row] };
+    });
+    ui.context.Notification = function () { alerts++; };
+    ui.context.Notification.permission = "granted";
+    const storage = {
+      getItem: key => values[key] ?? null,
+      setItem(key, value) {
+        if (mode === "quota") throw new Error("QuotaExceededError");
+        values[key] = value;
+      }
+    };
+    if (mode === "blocked") {
+      Object.defineProperty(ui.context, "localStorage", {
+        get() { throw new Error("SecurityError"); }
+      });
+    } else {
+      ui.context.localStorage = storage;
+      if (mode === "quota" || mode === "normal") values.myKeywords = '["fixture"]';
+    }
+    try {
+      vm.runInContext(inline, ui.context);
+      await ui.context.init();
+      assert.equal(calls, 1);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Fixture activity/);
+      assert.match(ui.nodes.get("update-time").textContent, /更新於/);
+      await ui.context.init();
+      assert.equal(calls, 2);
+      assert.match(ui.nodes.get("event-list").innerHTML, /Fixture activity/);
+      assert.equal(alerts, mode === "normal" || mode === "mixed-list" ? 1 : 0);
+    } catch (error) {
+      failed.push(mode + ": " + error.message.split("\n")[0]);
+    }
+  }
+  assert.deepEqual(failed, []);
+  console.log("PASS PUB_OD_02_LOCAL_SETTINGS_FAILURES_DO_NOT_BLOCK_FORMAL_CARDS");
+}
+
 async function main() {
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
@@ -371,6 +424,7 @@ async function main() {
   assert.doesNotMatch(js, /repository_dispatch|workflow_dispatch|api\\.github\\.com|Authorization\\s*:|github_pat_|ghp_/);
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
   await testBoundedReads(html, js);
+  await testLocalPreferenceIsolation(html);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });
