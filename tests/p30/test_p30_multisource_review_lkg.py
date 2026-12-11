@@ -329,6 +329,29 @@ class MultiSourceBridge(unittest.TestCase):
                 self.assertEqual(report["independently_accepted_fields"], 0)
                 self.assertEqual(report["published_delta"], 0)
 
+    def test_oversized_snapshot_cannot_replace_recoverable_prior(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path = root / "_isolated_review" / "multi" / "plan.json"
+            result = plan([tainex_packet()], as_of=NOW)
+            digest = write_isolated(result, path, root)
+            original = path.read_bytes()
+            # Byte limit, not a Unicode-character limit. Keep the established
+            # last-known-good file usable when diagnostics exceed the budget.
+            oversized = {**result, "diagnostic": "測" * 3_333_334}
+            with self.assertRaisesRegex(ValueError, "ISOLATED_SNAPSHOT_SIZE_HOLD"):
+                write_isolated(oversized, path, root)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(load_previous_snapshot(path, digest, root),
+                             result["review_rows"])
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+            raw = (json.dumps(oversized, ensure_ascii=False) + "\n").encode("utf-8")
+            path2 = path.with_name("legacy-oversize.json")
+            path2.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "PRIOR_SNAPSHOT_SIZE_HOLD"):
+                load_previous_snapshot(path2, hashlib.sha256(raw).hexdigest(), root)
+
     def test_persisted_snapshot_integrity_and_authority_fail_closed(self):
         fixture_dir = Path(__file__).parent / "fixtures"
         with tempfile.TemporaryDirectory() as d:

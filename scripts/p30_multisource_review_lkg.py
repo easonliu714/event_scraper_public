@@ -658,6 +658,9 @@ def _isolated_snapshot_path(path, repo_root, *, boundary_error):
     return target
 
 
+_ISOLATED_SNAPSHOT_MAX_BYTES = 10_000_000
+
+
 def write_isolated(plan_data, out, repo_root):
     """Atomic local artifact only; explicitly NOT a cross-host CAS/claim."""
     import os
@@ -666,9 +669,12 @@ def write_isolated(plan_data, out, repo_root):
         out, repo_root, boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
     if plan_data.get("commit_permitted") is not False:
         raise ValueError("PUBLICATION_AUTHORITY_HOLD")
-    target.parent.mkdir(parents=True, exist_ok=True)
     data = (json.dumps(plan_data, ensure_ascii=False, indent=2, sort_keys=True)
             + "\n").encode("utf-8")
+    if len(data) > _ISOLATED_SNAPSHOT_MAX_BYTES:
+        # Never replace the last usable snapshot with one restart cannot load.
+        raise ValueError("ISOLATED_SNAPSHOT_SIZE_HOLD")
+    target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".review-", dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -691,11 +697,14 @@ def load_previous_snapshot(path, expected_sha256, repo_root):
             or any(c not in "0123456789abcdef" for c in expected_sha256)):
         raise ValueError("PRIOR_SNAPSHOT_SHA_FORMAT_HOLD")
     try:
-        if target.stat().st_size > 10_000_000:
+        if target.stat().st_size > _ISOLATED_SNAPSHOT_MAX_BYTES:
             raise ValueError("PRIOR_SNAPSHOT_SIZE_HOLD")
-        raw = target.read_bytes()
+        with target.open("rb") as stream:
+            raw = stream.read(_ISOLATED_SNAPSHOT_MAX_BYTES + 1)
     except OSError as exc:
         raise ValueError("PRIOR_SNAPSHOT_UNREADABLE_HOLD") from exc
+    if len(raw) > _ISOLATED_SNAPSHOT_MAX_BYTES:
+        raise ValueError("PRIOR_SNAPSHOT_SIZE_HOLD")
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise ValueError("PRIOR_SNAPSHOT_SHA_MISMATCH_HOLD")
     try:
