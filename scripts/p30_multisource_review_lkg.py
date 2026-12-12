@@ -1588,6 +1588,9 @@ def main():
                            help="Render a pinned board as isolated offline HTML; no hosting")
     open_data.add_argument("--open-data-activation-rehearsal", action="store_true",
                            help="Verify an offline signed readback packet; never activate or send HTTP")
+    open_data.add_argument("--open-data-manifest-rehearsal", action="store_true",
+                           help="Validate a pinned Open Data registry offline; never activate or send HTTP")
+    ap.add_argument("--registry-sha256", default=None, help="Independently supplied exact registry SHA256")
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
     ap.add_argument("--input", type=Path, required=True)
@@ -1601,6 +1604,23 @@ def main():
     args = ap.parse_args()
     if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940):
         ap.error("--open-data-list-only requires an Open Data adapter")
+    if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
+        ap.error("--registry-sha256 requires the registry rehearsal")
+    if args.open_data_manifest_rehearsal:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_REGISTRY_PRIOR_FLAGS_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_REGISTRY_INPUT_OUTPUT_COLLISION_HOLD")
+        registry, aliases = validate_government_open_data_registry(
+            _tourism_read(args.input, 262144), args.registry_sha256)
+        result = {"decision":"REGISTRY_REHEARSAL_NOT_ACTIVE","pilot_active":False,
+                  "accepted_candidates":len(registry),"alias_count":len(aliases),
+                  "datasets":sorted(registry),"registry_sha256":args.registry_sha256,
+                  "native_get":0,"source_claims":0,"published_delta":0,
+                  "commit_permitted":False,"release_state":HOLD}
+        write_isolated(result,args.output,Path.cwd())
+        print(json.dumps(result,sort_keys=True))
+        return 0
     if args.open_data_activation_rehearsal:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
             raise ValueError("OD_ACTIVATION_PRIOR_FLAGS_HOLD")
@@ -3007,6 +3027,97 @@ class FirstCapturePlan:
 
     def identity_hash(self):
         return _gov_od_hash([self.dataset, self.manifest_sha256, self.minimum_interval, self.stages()])
+
+
+_OD_REGISTRY_KIND = "EVENTRADAR_GOV_OD_LIST_REGISTRY_V1"
+_OD_PAGING = {"page","pageindex","limit","pagesize","page_size","size","offset","top","skip"}
+_OD_SIZES = {"limit","pagesize","page_size","size","top"}
+_OD_TERMS = "https://data.gov.tw/license"
+
+
+def validate_government_open_data_registry(raw, expected_sha256):
+    """Offline LIST-only projection of an independently pinned registry.
+
+    Exact catalogue identity is stable over host, publisher slug and version
+    edits. Aliases are additional deny/dedup keys, never a new grant. Digests
+    identify offline policy evidence; authenticity, alias completeness and
+    source ownership still need an independent authority. No live provider.
+    """
+    _gov_od_require(isinstance(raw,bytes) and 0 < len(raw) <= 262144
+                    and _gov_od_digest(expected_sha256)
+                    and hashlib.sha256(raw).hexdigest()==expected_sha256,
+                    "OD_REGISTRY_PIN_HOLD")
+    doc = _ce_json(raw)
+    _gov_od_require(isinstance(doc,dict) and set(doc)=={"kind","entries"}
+                    and doc["kind"]==_OD_REGISTRY_KIND and isinstance(doc["entries"],list)
+                    and 0 < len(doc["entries"]) <= 128, "OD_REGISTRY_SCHEMA_HOLD")
+    plans, aliases, endpoints = {}, {}, set()
+    schema = {"catalogue_id","catalogue_url","publisher_key","attribution","license_url",
+              "catalogue_evidence_sha256","retention_terms_sha256","schema_evidence_sha256",
+              "list_url","format","list_kind","max_rows","max_bytes","minimum_interval","aliases"}
+    for entry in doc["entries"]:
+        _gov_od_require(isinstance(entry,dict) and set(entry)==schema,"OD_REGISTRY_ENTRY_HOLD")
+        number=entry["catalogue_id"]
+        _gov_od_require(isinstance(number,str) and re.fullmatch(r"[1-9][0-9]{0,11}",number,re.ASCII)
+                        and entry["catalogue_url"]==f"https://data.gov.tw/dataset/{number}",
+                        "OD_REGISTRY_CATALOGUE_HOLD")
+        stable=f"data.gov.tw:{number}"
+        publisher=entry["publisher_key"]
+        _gov_od_require(isinstance(publisher,str) and re.fullmatch(r"[a-z][a-z0-9-]{1,63}",publisher)
+                        and _ce_safe_text(entry["attribution"],128)==entry["attribution"]
+                        and isinstance(entry["attribution"],str) and entry["license_url"]==_OD_TERMS
+                        and all(_gov_od_digest(entry[k]) for k in ("catalogue_evidence_sha256",
+                              "retention_terms_sha256","schema_evidence_sha256")),
+                        "OD_REGISTRY_LICENSE_OR_ATTRIBUTION_HOLD")
+        alias=entry["aliases"]
+        _gov_od_require(isinstance(alias,list) and len(alias)<=32
+                        and all(isinstance(v,str) and _gov_od_DATASET.fullmatch(v) for v in alias),
+                        "OD_REGISTRY_ALIAS_HOLD")
+        names=[stable,number,f"{publisher}:{number}",*alias]
+        _gov_od_require(len(names)==len(set(names)) and all(n not in aliases for n in names)
+                        and not any(k.lstrip("0") in BLOCKED_DATASETS for n in names+[publisher]
+                                    for k in re.split(r"[._:-]",n))
+                        and not any("tainex" in re.sub(r"[._:-]", "", n)
+                                    for n in names+[publisher]), "OD_REGISTRY_ALIAS_HOLD")
+        endpoint=entry["list_url"]
+        _gov_od_host(endpoint)
+        parts=urlsplit(endpoint)
+        _gov_od_require(re.fullmatch(r"/[A-Za-z0-9._~/-]{1,511}",parts.path,re.ASCII)
+                        and all(s not in {"",".",".."} for s in parts.path[1:].split("/"))
+                        and parts.path!="/robots.txt"
+                        and "#" not in endpoint and not endpoint.endswith("?"),
+                        "OD_REGISTRY_START_URL_HOLD")
+        _gov_od_require(type(entry["max_bytes"]) is int and 0 < entry["max_bytes"] <= 4*1024**2
+                        and isinstance(entry["format"],str) and entry["format"] in {"CSV","XML","JSON"},
+                        "OD_REGISTRY_PAYLOAD_BOUNDS_HOLD")
+        if entry["list_kind"]=="API_FIRST_PAGE":
+            q={}
+            for segment in parts.query.split("&"):
+                match=re.fullmatch(r"([A-Za-z_]{1,24})=([0-9]{1,3})",segment,re.ASCII)
+                _gov_od_require(match is not None,"OD_REGISTRY_QUERY_HOLD")
+                key,value=match.group(1).lower(),int(match.group(2))
+                _gov_od_require(key in _OD_PAGING and key not in q,"OD_REGISTRY_QUERY_HOLD")
+                q[key]=value
+            sizes=_OD_SIZES & q.keys()
+            _gov_od_require(len(sizes)==1 and type(entry["max_rows"]) is int
+                            and 0 < q[next(iter(sizes))] <= entry["max_rows"] <= 100
+                            and all(v==0 if k in {"offset","skip"} else v in {0,1}
+                                    for k,v in q.items() if k not in sizes)
+                            and len(q)-len(sizes)<=1, "OD_REGISTRY_FIRST_PAGE_HOLD")
+        else:
+            _gov_od_require(entry["list_kind"]=="SINGLE_DOWNLOAD" and "?" not in endpoint
+                            and entry["max_rows"] is None,"OD_REGISTRY_DOWNLOAD_HOLD")
+        # One exact download or API family cannot be divided into multiple
+        # first acquisitions by changing pagination parameters or their order.
+        identity=(parts.netloc,parts.path)
+        _gov_od_require(identity not in endpoints,"OD_REGISTRY_SHARED_PAYLOAD_HOLD")
+        endpoints.add(identity)
+        plan=FirstCapturePlan(stable,_gov_od_hash(entry),endpoint,
+                              minimum_interval=entry["minimum_interval"])
+        plan.stages()
+        plans[stable]=plan
+        aliases.update({n:stable for n in names})
+    return plans, aliases
 
 
 class GovOpenDataLedger:

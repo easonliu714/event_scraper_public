@@ -2593,5 +2593,101 @@ class OpenDataActivationReadbackTest(unittest.TestCase):
                 self.assertEqual(target.read_bytes(),prior)
 
 
+class GovOpenDataRegistryTest(unittest.TestCase):
+    @staticmethod
+    def entry(**changes):
+        entry={"catalogue_id":"161234","catalogue_url":"https://data.gov.tw/dataset/161234",
+               "publisher_key":"city-test","attribution":"測試機關","license_url":"https://data.gov.tw/license",
+               "catalogue_evidence_sha256":"1"*64,"retention_terms_sha256":"2"*64,
+               "schema_evidence_sha256":"3"*64,
+               "list_url":"https://fixture.gov.tw/api/v1/events?page=0&limit=100","format":"JSON",
+               "list_kind":"API_FIRST_PAGE","max_rows":100,"max_bytes":50000,"minimum_interval":15,
+               "aliases":["catalogue:city-culture"]}
+        entry.update(changes)
+        return entry
+
+    @staticmethod
+    def packet(*entries):
+        raw=json.dumps({"kind":"EVENTRADAR_GOV_OD_LIST_REGISTRY_V1","entries":entries},
+                       ensure_ascii=False).encode()
+        return raw, hashlib.sha256(raw).hexdigest()
+
+    def verify(self,*entries):
+        from scripts.p30_multisource_review_lkg import validate_government_open_data_registry
+        return validate_government_open_data_registry(*self.packet(*entries))
+
+    def test_alias_and_changed_endpoint_keep_catalogue_consumption_key(self):
+        first, aliases=self.verify(self.entry())
+        canonical=aliases["catalogue:city-culture"]
+        p=first[canonical]
+        self.assertEqual(canonical,"data.gov.tw:161234")
+        self.assertEqual(p.stages()[1],("LIST","https://fixture.gov.tw/api/v1/events?page=0&limit=100"))
+        self.assertIsNone(p.detail_prefix)
+        later,_=self.verify(self.entry(publisher_key="renamed-agency",
+                                      list_url="https://new.fixture.gov.tw/events?page=1&limit=50"))
+        q=later[canonical]
+        self.assertNotEqual(p.manifest_sha256,q.manifest_sha256)
+        with tempfile.TemporaryDirectory() as path:
+            with GovOpenDataLedger(path,ACT,bootstrap_offline=True) as ledger:
+                ledger.claim_pending(plan=p,seq=0,clock=C(0))
+                ledger.leave_receipt(dataset=p.dataset,seq=0,clock=C(0),receipt_sha256=RECEIPT,proceed=False)
+                with self.assertRaisesRegex(ValueError,"OD_CONSUMED_DATASET"):
+                    ledger.claim_pending(plan=q,seq=0,clock=C(DAY))
+
+    def test_blocked_alias_overlap_or_split_budget_rejected(self):
+        a=self.entry()
+        b=self.entry(catalogue_id="161987",catalogue_url="https://data.gov.tw/dataset/161987",
+                     aliases=["catalogue:second"],list_url="https://fixture.gov.tw/api/v1/events?limit=25")
+        for history in ("other:7778","other:000123038","museum:tai-nex"):
+            with self.assertRaisesRegex(ValueError,"OD_REGISTRY_ALIAS"):
+                self.verify(self.entry(aliases=[history]))
+        with self.assertRaisesRegex(ValueError,"OD_REGISTRY_SHARED_PAYLOAD"):
+            self.verify(a,b)
+        b["list_url"]="https://fixture.gov.tw/api/v2/events?limit=25"
+        b["aliases"]=a["aliases"]
+        with self.assertRaisesRegex(ValueError,"OD_REGISTRY_ALIAS"):
+            self.verify(a,b)
+        with self.assertRaisesRegex(ValueError,"OD_ORIGIN"):
+            self.verify(self.entry(list_url="https://data.ntpc.gov.tw/events?limit=50"))
+
+    def test_refuses_ambiguous_first_page_or_unlicensed_metadata(self):
+        for query in ("page=2&limit=80","limit=101","limit=50&LIMIT=40","offset=1&limit=50",
+                      "token=123&limit=50","page=0&limit=50&offset=0","limit=50&top=50"):
+            with self.subTest(query=query):
+                with self.assertRaisesRegex(ValueError,"OD_REGISTRY_(QUERY|FIRST_PAGE)"):
+                    self.verify(self.entry(list_url="https://fixture.gov.tw/events?"+query))
+        for changes in ({"license_url":"https://fixture.gov.tw/about"},
+                        {"attribution":"foo@example.invalid"}, {"retention_terms_sha256":"unknown"}):
+            with self.assertRaisesRegex(ValueError,"OD_REGISTRY_LICENSE"):
+                self.verify(self.entry(**changes))
+        with self.assertRaisesRegex(ValueError,"OD_REGISTRY_START_URL"):
+            self.verify(self.entry(list_url="https://fixture.gov.tw/%2e%2e/events?limit=50"))
+        self.verify(self.entry(list_url="https://fixture.gov.tw/files/events.json",
+                               list_kind="SINGLE_DOWNLOAD",max_rows=None))
+
+    def test_cli_pinned_registry_cannot_activate_or_replace_receipt_on_bad_pin(self):
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path)
+            raw,pin=self.packet(self.entry())
+            (root/"registry.json").write_bytes(raw)
+            output=root/"_isolated_review/admission.json"
+            command=[sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                     "--open-data-manifest-rehearsal","--input","registry.json","--output",str(output),
+                     "--registry-sha256"]
+            env=dict(os.environ,PYTHONPATH=os.pathsep.join([str(Path(__file__).resolve().parents[2]),
+                                                           os.environ.get("PYTHONPATH","")]))
+            ok=subprocess.run(command+[pin],cwd=root,env=env,capture_output=True,text=True,timeout=10)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            prior=output.read_bytes()
+            result=json.loads(prior)
+            self.assertEqual(result["decision"],"REGISTRY_REHEARSAL_NOT_ACTIVE")
+            self.assertEqual(result["native_get"],0)
+            self.assertNotIn("fixture.gov.tw",prior.decode())
+            bad=subprocess.run(command+["e"*64],cwd=root,env=env,capture_output=True,text=True,timeout=10)
+            self.assertNotEqual(bad.returncode,0)
+            self.assertIn("OD_REGISTRY_PIN_HOLD",bad.stderr)
+            self.assertEqual(output.read_bytes(),prior)
+
+
 if __name__ == "__main__":
     unittest.main()
