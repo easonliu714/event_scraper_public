@@ -2689,5 +2689,59 @@ class GovOpenDataRegistryTest(unittest.TestCase):
             self.assertEqual(output.read_bytes(),prior)
 
 
+class GovOpenDataLocalCASTest(unittest.TestCase):
+    def test_real_two_process_siblings_only_one_ref_winner_and_stale_retry_rejected(self):
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path)
+            sandbox=root/"_od_cas_rehearsal"
+            sandbox.mkdir(mode=0o700)
+            repo=sandbox/"pilot-proof.git"
+            subprocess.run(["/usr/bin/git","init","--bare","--object-format=sha1",str(repo)],
+                           capture_output=True,check=True,timeout=10)
+            repo.chmod(0o700)
+            env=dict(os.environ,PYTHONPATH=os.pathsep.join([str(Path(__file__).resolve().parents[2]),
+                                                           os.environ.get("PYTHONPATH","")]))
+            def cmd(label, expected, stamp):
+                i=root/(label+".json")
+                i.write_text(json.dumps({"kind":"EVENTRADAR_GOV_OD_LOCAL_CAS_REHEARSAL_V1",
+                    "ledger":repo.name,"expected":expected,"receipt_sha256":stamp*64,
+                    "intent_nonce_sha256":hashlib.sha256(label.encode()).hexdigest()}))
+                out=root/"_isolated_review"/(label+".json")
+                return [sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                        "--open-data-cas-rehearsal","--input",str(i),"--output",str(out)]
+            genesis=subprocess.run(cmd("genesis","0"*40,"a"),env=env,cwd=root,
+                                   capture_output=True,text=True,timeout=12)
+            self.assertEqual(genesis.returncode,0,genesis.stderr)
+            parent=json.loads(genesis.stdout)["readback"]
+            commands=[cmd("worker-a",parent,"b"),cmd("worker-b",parent,"c")]
+            children=[subprocess.Popen(a,env=env,cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                                       text=True) for a in commands]
+            results=[]
+            for child in children:
+                out,err=child.communicate(timeout=15)
+                self.assertEqual(child.returncode,0,err)
+                results.append(json.loads(out))
+            wins=[r for r in results if r["decision"]=="LOCAL_CAS_COMMIT_READBACK_ONLY"]
+            losses=[r for r in results if r["decision"]=="LOCAL_CAS_NO_OWNERSHIP_HOLD"]
+            self.assertEqual((len(wins),len(losses)),(1,1))
+            self.assertNotEqual(wins[0]["candidate"],losses[0]["candidate"])
+            self.assertIn(losses[0]["readback"], {parent,wins[0]["candidate"]})
+            self.assertTrue(all(not r["pilot_active"] and r["native_get"]==r["source_claims"]==0 for r in results))
+            fresh=subprocess.run(["/usr/bin/git","--git-dir="+str(repo),"rev-list","--parents",
+                                  "--max-count=1","refs/eventradar/rehearsal/government-open-data"],
+                                  capture_output=True,check=True,text=True,timeout=10)
+            self.assertEqual(fresh.stdout.split(),[wins[0]["candidate"],parent])
+            stale=subprocess.run(cmd("stale",parent,"d"),env=env,cwd=root,
+                                capture_output=True,text=True,timeout=12)
+            self.assertEqual(stale.returncode,0,stale.stderr)
+            self.assertEqual(json.loads(stale.stdout)["decision"],"LOCAL_CAS_NO_OWNERSHIP_HOLD")
+            self.assertEqual(json.loads(stale.stdout)["readback"],wins[0]["candidate"])
+            repo.chmod(0o755)
+            unsafe=subprocess.run(cmd("unsafe",parent,"e"),env=env,cwd=root,
+                                 capture_output=True,text=True,timeout=12)
+            self.assertNotEqual(unsafe.returncode,0)
+            self.assertIn("OD_CAS_PRIVATE_REPO_HOLD",unsafe.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

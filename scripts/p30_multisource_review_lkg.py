@@ -1590,6 +1590,8 @@ def main():
                            help="Verify an offline signed readback packet; never activate or send HTTP")
     open_data.add_argument("--open-data-manifest-rehearsal", action="store_true",
                            help="Validate a pinned Open Data registry offline; never activate or send HTTP")
+    open_data.add_argument("--open-data-cas-rehearsal", action="store_true",
+                           help="Commit a simulated receipt in a private local Git test ledger only")
     ap.add_argument("--registry-sha256", default=None, help="Independently supplied exact registry SHA256")
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
@@ -1606,6 +1608,16 @@ def main():
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
         ap.error("--registry-sha256 requires the registry rehearsal")
+    if args.open_data_cas_rehearsal:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_CAS_PRIOR_FLAGS_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_CAS_INPUT_OUTPUT_COLLISION_HOLD")
+        target=_isolated_snapshot_path(args.output,Path.cwd(),boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+        result=_government_open_data_cas_file(args.input,Path.cwd())
+        write_isolated(result,target,Path.cwd())
+        print(json.dumps(result,sort_keys=True))
+        return 0
     if args.open_data_manifest_rehearsal:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
             raise ValueError("OD_REGISTRY_PRIOR_FLAGS_HOLD")
@@ -3416,6 +3428,104 @@ def bind_government_open_data_list_robots_rehearsal(*, ledger, plan, clock, repl
                          proceed=proceed, retry_after_upper=retry,
                          observed_min_gap=result["spacing_seconds"] if proceed else None)
     return {**result, "pilot_active": False, "production_authority": False}
+
+
+_OD_CAS_REF="refs/eventradar/rehearsal/government-open-data"
+_OD_CAS_ZERO="0"*40
+_OD_CAS_SHA=re.compile(r"[0-9a-f]{40}",re.ASCII)
+
+
+def _gov_od_cas_git(repo, *argv, body=b"", tolerate_mismatch=False):
+    # Fixed local Git binary/arguments. Disable inherited configs, replacement
+    # objects, hooks, and all Git transports. This is not a remote driver.
+    import subprocess
+    env={"PATH":"/usr/bin:/bin","HOME":"/dev/null","XDG_CONFIG_HOME":"/dev/null",
+         "LC_ALL":"C","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null",
+         "GIT_NO_REPLACE_OBJECTS":"1","GIT_ALLOW_PROTOCOL":"","GIT_TERMINAL_PROMPT":"0",
+         "GIT_AUTHOR_NAME":"EventRadar Rehearsal","GIT_AUTHOR_EMAIL":"offline@example.invalid",
+         "GIT_COMMITTER_NAME":"EventRadar Rehearsal","GIT_COMMITTER_EMAIL":"offline@example.invalid"}
+    try:
+        proc=subprocess.run(["/usr/bin/git","--git-dir="+str(repo),"-c","core.hooksPath=/dev/null",
+                             "-c","core.fsync=committed,loose-object,reference",
+                             "-c","core.fsyncMethod=fsync","-c","commit.gpgsign=false",*argv],
+                            cwd=repo,env=env,input=body,capture_output=True,timeout=8)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise ValueError("OD_CAS_UNKNOWN_READBACK_ONLY_HOLD") from exc
+    if tolerate_mismatch:
+        return proc.returncode==0
+    _gov_od_require(proc.returncode==0 and len(proc.stdout)<=16384,"OD_CAS_GIT_READBACK_HOLD")
+    return proc.stdout
+
+
+def _government_open_data_cas_file(path, root):
+    """Drive a real local Git CAS against one isolated test ref; no grants."""
+    packet=_ce_json(_tourism_read(path,8192))
+    _gov_od_require(isinstance(packet,dict) and set(packet)=={
+        "kind","ledger","expected","receipt_sha256","intent_nonce_sha256"},
+        "OD_CAS_PACKET_HOLD")
+    name=packet["ledger"]
+    old=packet["expected"]
+    _gov_od_require(packet["kind"]=="EVENTRADAR_GOV_OD_LOCAL_CAS_REHEARSAL_V1"
+                    and isinstance(name,str) and re.fullmatch(r"[a-z][a-z0-9-]{0,47}\.git",name,re.ASCII)
+                    and isinstance(old,str) and _OD_CAS_SHA.fullmatch(old)
+                    and _gov_od_digest(packet["receipt_sha256"]) and _gov_od_digest(packet["intent_nonce_sha256"]),
+                    "OD_CAS_PACKET_HOLD")
+    sandbox=root/"_od_cas_rehearsal"
+    repo=sandbox/name
+    _gov_od_require(not sandbox.is_symlink() and not repo.is_symlink() and repo.is_dir()
+                    and repo.resolve(strict=True)==repo and repo.stat().st_uid==os.getuid()
+                    and stat.S_IMODE(repo.stat().st_mode)==0o700,
+                    "OD_CAS_PRIVATE_REPO_HOLD")
+    for component in ("objects","refs","config","HEAD"):
+        x=repo/component
+        _gov_od_require(x.exists() and not x.is_symlink(),"OD_CAS_PRIVATE_REPO_HOLD")
+    # Accept only a freshly initialized test repository's fixed bare config,
+    # never a repository linked to an existing remote, hook or object store.
+    config=_tourism_read(repo/"config",1024)
+    _gov_od_require(re.fullmatch(rb"\[core\]\n\trepositoryformatversion = 0\n"
+                                 rb"\tfilemode = (?:true|false)\n\tbare = true\n",config)
+                    and not any(os.path.lexists(repo/x) for x in
+                                ("commondir","objects/info/alternates","objects/info/http-alternates"))
+                    and all(not (repo/x).is_symlink() for x in
+                            ("refs/eventradar","refs/eventradar/rehearsal",_OD_CAS_REF,"packed-refs")),
+                    "OD_CAS_TEST_REPO_CONFIG_HOLD")
+    _gov_od_require(_gov_od_cas_git(repo,"rev-parse","--is-bare-repository","--show-object-format")
+                    ==b"true\nsha1\n","OD_CAS_PRIVATE_REPO_HOLD")
+    # This implementation is deliberately a disposable proof of expected-head
+    # transaction semantics, not the authoritative SQLite journal or a lease.
+    def verify(commit, expected_record=None):
+        line=_gov_od_cas_git(repo,"rev-list","--max-count=1","--parents",commit).decode("ascii").strip().split()
+        _gov_od_require(len(line) in {1,2} and line[0]==commit,"OD_CAS_PARENT_HOLD")
+        previous=_OD_CAS_ZERO if len(line)==1 else line[1]
+        blob=_gov_od_cas_git(repo,"show",commit+":rehearsal.json")
+        x=_ce_json(blob)
+        _gov_od_require(isinstance(x,dict) and set(x)=={"kind","expected","receipt_sha256","intent_nonce_sha256"}
+                        and x["kind"]==packet["kind"] and x["expected"]==previous
+                        and _gov_od_digest(x["receipt_sha256"]) and _gov_od_digest(x["intent_nonce_sha256"])
+                        and (expected_record is None or x==expected_record),"OD_CAS_RECEIPT_READBACK_HOLD")
+    if old!=_OD_CAS_ZERO:
+        verify(old)
+    record={k:v for k,v in packet.items() if k!="ledger"}
+    body=(json.dumps(record,sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
+    blob=_gov_od_cas_git(repo,"hash-object","-w","--stdin",body=body).strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(blob),"OD_CAS_OBJECT_HOLD")
+    tree=_gov_od_cas_git(repo,"mktree",body=f"100644 blob {blob}\trehearsal.json\n".encode("ascii")).strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(tree),"OD_CAS_OBJECT_HOLD")
+    parents=("-p",old) if old!=_OD_CAS_ZERO else ()
+    candidate=_gov_od_cas_git(repo,"commit-tree",tree,*parents,body=b"Offline CAS rehearsal only\n").strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(candidate),"OD_CAS_OBJECT_HOLD")
+    verify(candidate,record)
+    won=_gov_od_cas_git(repo,"update-ref","--no-deref",_OD_CAS_REF,candidate,old,tolerate_mismatch=True)
+    head=_gov_od_cas_git(repo,"show-ref","--verify","--hash",_OD_CAS_REF).strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(head),"OD_CAS_REF_READBACK_HOLD")
+    verify(head,record if won else None)
+    # A moving ref after an otherwise successful write is uncertain. Don’t
+    # retry or advertise ownership. A loser only reports the observed head.
+    _gov_od_require(not won or head==candidate,"OD_CAS_UNKNOWN_READBACK_ONLY_HOLD")
+    return {"decision":"LOCAL_CAS_COMMIT_READBACK_ONLY" if won else "LOCAL_CAS_NO_OWNERSHIP_HOLD",
+            "candidate":candidate,"readback":head,"expected":old,"pilot_active":False,
+            "native_get":0,"source_claims":0,"published_delta":0,"commit_permitted":False,
+            "release_state":HOLD}
 
 
 _GOV_OD_ACTIVATION_KIND="EVENTRADAR_GOV_OD_ACTIVATION_V1"
