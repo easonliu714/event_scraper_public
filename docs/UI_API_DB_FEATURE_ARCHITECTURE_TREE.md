@@ -10318,3 +10318,9 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 
 - 唯一 Writer 自主產品輪次，名義 11:02:40 UTC；觀測 service last_run_time 11:01:59 UTC 不推為此時槽實際執行時刻，Run ID null。[#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7650438742) exact `600b2f34ad3698c54502c9097f729d0d1c730791` 僅既有 Source/Test。[CI 48966595908](https://github.com/easonliu714/event_scraper_public/actions/runs/48966595908) SUCCESS，Artifact 16613740546 CRC／成員 SHA 已讀回，歷史 REVIEW 4→4。133 項阻網測試含實際 CLI 產出及拒絕變造。
 - 認 SHA 的候選看板轉成隔離 HTML：醒目標為未發布、區分疑似重複與正式合併，可展開各來源顯名，維持場次／票價未知、DETAIL HOLD；無遠端資源、腳本或正式 PWA 變更。合成預覽已生成，實際瀏覽器版面及 Android 尚未驗收。NEXT：先驗證受保護共用權威、可信 UTC、白名單與實際入口，再取獨立來源、做拿到真實候選後的實機驗收。試行未起算，無來源 GET／Claim、正式資料、部署或發布；NEVER_RERUN／HARD_HOLD_NO_PUBLICATION。
+
+
+### 2026-12-12 20:02 Asia/Taipei｜政府 Open Data 啟用雙簽章與讀回契約
+
+- 唯一 Writer 自主輪次，名義 12:02:40 UTC；service last_run_time 12:00:53 UTC 不能歸因此時槽，Run ID null。[#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7651241674) exact `6649a59d79c4ae97bcc950c56387abe7d29af0a7` 只改既有 Source/Test。[CI 48971942354](https://github.com/easonliu714/event_scraper_public/actions/runs/48971942354) SUCCESS，Artifact 16615817257 CRC／成員 SHA 獨立讀回，歷史 REVIEW 4→4；135 項阻網測試含實際 CLI。
+- 離線 Ed25519 驗證要求分離簽署者、讀回對應指定的帳本身分與版本，拒絕換鍵、錯版和逾時；90 天僅為模擬，真實生效與到期仍為 null。NEXT：綁定受保護正式簽署／時鐘權威、共用 Ledger、白名單和實際入口，真實獨立驗收前不出站。#7778/#123038 不重送，TaiNEX HOLD，無正式資料或部署發布。
