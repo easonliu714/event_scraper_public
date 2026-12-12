@@ -2304,5 +2304,95 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
             self.assertIn("CE_FILE_OR_DETAIL_HOLD",self.run_cli(root,"--previous-sha256",digest).stderr)
 
 
+class OpenDataReviewBoardCLI(unittest.TestCase):
+    stamp="2026-12-12T10:00:00+00:00"
+
+    def packets(self, *, second=False, venue="示範展覽室"):
+        from scripts import p30_multisource_review_lkg as src
+        x=NTPC123038Candidate()._inputs()
+        ntpc=src._ntpc_candidate_review(**{k:v for k,v in x.items() if not k.startswith("detail")},
+                                        detail_hold="NOT_ATTEMPTED")
+        ce=CultureExpress151940FileOnlyTest()
+        row=ce.row("board-1",Venue=venue,StartDate="2026-12-01",EndDate="2026-12-30")
+        more=[row,dict(row,ID="board-2")] if second else [row]
+        raw=json.dumps(more,ensure_ascii=False).encode()
+        taipei=src.cultureexpress_151940_list_review(raw=raw,list_sha256=hashlib.sha256(raw).hexdigest(),
+                 catalogue=ce.catalogue,observed_at=src.utc(self.stamp),as_of=src.utc(self.stamp))
+        return ntpc,taipei
+
+    def stage(self, root, docs, now=None):
+        iso=root/"_isolated_review"
+        iso.mkdir(exist_ok=True)
+        entries=[]
+        for j,doc in enumerate(docs):
+            path=iso/f"source-{j}.json"
+            blob=json.dumps(doc,ensure_ascii=False).encode()
+            path.write_bytes(blob)
+            entries.append({"file":path.name,"sha256":hashlib.sha256(blob).hexdigest()})
+        (root/"board-input.json").write_text(json.dumps({"as_of":now or self.stamp,"snapshots":entries}))
+        return iso/"board.json",entries
+
+    def run_board(self, root, *flags):
+        repo=Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--open-data-review-board","--input","board-input.json","--output","_isolated_review/board.json",*flags],
+                cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=6)
+
+    def test_review_only_groups_two_sources_without_identity_merge(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest,entries=self.stage(root,self.packets())
+            r=self.run_board(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            report=json.loads(r.stdout)
+            board=json.loads(dest.read_text())
+            self.assertEqual(report["coverage"],{"sources":2,"input_rows":2,"expired_rows":0,"display_cards":1,
+                                                  "possible_duplicate_groups":1,"retained_source_rows":2})
+            self.assertEqual(board["identity_merges"],0)
+            card,=board["cards"]
+            self.assertEqual(card["group_decision"],"POSSIBLE_DUPLICATE_REVIEW")
+            self.assertEqual([m["source_id"] for m in card["members"]],["NTPC123038","TAIPEI151940"])
+            self.assertTrue(all(m["attribution"] and m["license"] for m in card["members"]))
+            self.assertEqual((card["price"],card["showtimes"],card["detail"]),("UNKNOWN","UNKNOWN","HOLD"))
+            self.assertEqual([i["snapshot_sha256"] for i in board["inputs"]],[e["sha256"] for e in entries])
+
+    def test_same_publisher_collision_or_distinct_place_stays_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n,opts,expected,count in (("a",{"second":True},"AMBIGUOUS_RETAIN_SEPARATE",3),
+                                         ("b",{"venue":"不同場館"},"SINGLE",2)):
+                root=Path(d)/n
+                root.mkdir()
+                dest,_=self.stage(root,self.packets(**opts))
+                r=self.run_board(root)
+                self.assertEqual(r.returncode,0,r.stderr)
+                board=json.loads(dest.read_text())
+                self.assertEqual(len(board["cards"]),count)
+                self.assertEqual({c["group_decision"] for c in board["cards"]},{expected})
+                self.assertEqual(board["coverage"]["retained_source_rows"],count)
+
+    def test_tampered_snapshot_and_missing_source_leave_board_lkg_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packets=self.packets()
+            dest,entries=self.stage(root,packets)
+            r=self.run_board(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            first=dest.read_bytes()
+            sha=json.loads(r.stdout)["isolated_sha256"]
+            self.assertEqual(self.run_board(root,"--previous-sha256",sha).returncode,0)
+            (root/"_isolated_review"/entries[0]["file"]).write_text("{}")
+            self.assertNotEqual(self.run_board(root,"--previous-sha256",sha).returncode,0)
+            self.assertEqual(dest.read_bytes(),first)
+            self.stage(root,packets[1:],"2026-12-12T10:01:00+00:00")
+            self.assertIn("MISSING_SOURCE_RETAIN_LKG",self.run_board(root,"--previous-sha256",sha).stderr)
+            self.assertEqual(dest.read_bytes(),first)
+            tampered=copy.deepcopy(packets[1])
+            tampered["review_rows"][0]["_candidate"]["published"]=True
+            self.stage(root,[packets[0],tampered],"2026-12-12T10:02:00+00:00")
+            self.assertIn("ROW_BINDING_HOLD",self.run_board(root,"--previous-sha256",sha).stderr)
+            self.assertEqual(dest.read_bytes(),first)
+
+
 if __name__ == "__main__":
     unittest.main()

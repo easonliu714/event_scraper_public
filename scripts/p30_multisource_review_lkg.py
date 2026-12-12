@@ -1278,6 +1278,166 @@ def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha
     return candidate,write_isolated(candidate,output,Path.cwd())
 
 
+_OD_BOARD_KIND = "EVENTRADAR_OPEN_DATA_REVIEW_BOARD_V1"
+
+
+def _od_board_catalogues():
+    return {
+        _CE_KIND: ("TAIPEI151940", _CE_CATALOGUE, _CE_ID, "臺北市政府文化局｜文化快遞"),
+        "EVENTRADAR_NTPC_123038_ISOLATED_REVIEW_V1":
+            ("NTPC123038",_NTPC_CATALOGUE,_NTPC_ID,"新北市政府研究發展考核委員會｜近期活動"),
+        "EVENTRADAR_TOURISM_7778_ISOLATED_REVIEW_V1":
+            ("TOURISM7778",_TOURISM_7778,_TOURISM_ID,"交通部觀光署｜活動觀光資訊資料庫"),
+    }
+
+
+def _od_board_row(row, source, today):
+    code,catalogue,identity,attribution=source
+    if not isinstance(row,dict) or not isinstance(row.get("_candidate"),dict):
+        raise ValueError("OD_BOARD_ROW_SCHEMA_HOLD")
+    rc=row["_candidate"]
+    source_id=rc.get("source_event_id")
+    title=_ce_safe_text(row.get("title"), 240)
+    place=_ce_safe_text(row.get("location"), 240)
+    if (not isinstance(source_id,str) or not identity.fullmatch(source_id) or not title or not place
+            or rc.get("record_id")!=code+":"+source_id or rc.get("platform_id")!=code
+            or rc.get("scope")!="CANDIDATE_PREVIEW_ONLY" or rc.get("decision")!="REVIEW_WITH_HOLD"
+            or rc.get("evidence_mode")!="LIST_ONLY" or rc.get("detail_decision")!="HOLD"
+            or rc.get("formal_field_pass") is not False or rc.get("published") is not False
+            or rc.get("showtimes_verified") is not False
+            or row.get("url")!=catalogue or not isinstance(rc.get("field_evidence"),dict)
+            or any(rc["field_evidence"].get(x)!="LIST_ONLY" for x in ("SourceID","Title","Location","Period"))
+            or any(rc["field_evidence"].get(x)!="UNKNOWN" for x in ("Price","Showtimes"))):
+        raise ValueError("OD_BOARD_ROW_BINDING_HOLD")
+    precision=rc.get("period_precision")
+    if precision=="LIST_CALENDAR_DAYS_ONLY" and code!="TOURISM7778":
+        start,end=(_ce_day(rc.get(k)) for k in ("period_start_date","period_end_date"))
+        end_local=end
+    elif precision=="LIST_TIMESTAMP_PERIOD_ONLY" and code=="TOURISM7778":
+        start,end=(utc(rc.get(k)) for k in ("period_start_at","period_end_at"))
+        end_local=end.astimezone(_TOURISM_TZ).date()
+    else:
+        raise ValueError("OD_BOARD_PERIOD_PRECISION_HOLD")
+    if end<start:
+        raise ValueError("OD_BOARD_PERIOD_ORDER_HOLD")
+    member={"record_id":rc["record_id"],"source_event_id":source_id,"source_id":code,
+            "catalogue":catalogue,"attribution":attribution,"license":_TOURISM_LICENSE}
+    if end_local<today:
+        return member,None,None
+    # Normalize only Unicode composition, case and whitespace; don't drop symbols
+    # or words, fuzzy-match, or equate date-only periods with exact timestamps.
+    from unicodedata import normalize
+    def label(x): return " ".join(normalize("NFC",x).split()).casefold()
+    key=(label(title),label(place),precision,start.isoformat(),end.isoformat())
+    return member,key,{"title":title,"location":place,"period_start":key[3],"period_end":key[4],
+                       "period_precision":precision,"price":"UNKNOWN","showtimes":"UNKNOWN",
+                       "detail":"HOLD","release_state":HOLD}
+
+
+def _build_open_data_review_board(inputs, as_of):
+    sources=_od_board_catalogues()
+    if not isinstance(as_of,datetime) or as_of.utcoffset() is None or not 1<=len(inputs)<=len(sources):
+        raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
+    today=as_of.astimezone(_TOURISM_TZ).date()
+    groups,seen,source_ids,digests={},set(),set(),[]
+    expired=0
+    for raw,digest in inputs:
+        _tourism_match_hash(raw,digest)
+        document=_ce_json(raw)
+        if not isinstance(document,dict):
+            raise ValueError("OD_BOARD_SNAPSHOT_SCHEMA_HOLD")
+        kind=document.get("kind")
+        source=sources.get(kind) if isinstance(kind,str) else None
+        if (source is None or source[0] in source_ids or document.get("catalogue")!=source[1]
+                or document.get("evidence_mode")!="LIST_ONLY" or document.get("detail_decision")!="HOLD"
+                or document.get("detail_sha256") is not None or document.get("release_state")!=HOLD
+                or document.get("commit_permitted") is not False or document.get("source_ready") is not False
+                or document.get("formal_data_mutated") is not False or document.get("decision")!="REVIEW_ONLY"
+                or any(type(document.get(k)) is not int or document[k]!=0
+                       for k in ("native_get","published_delta","independently_accepted_fields"))
+                or document.get("input_authority")!="PRESERVED_FILES_UNATTESTED_ACQUISITION"
+                or not re.fullmatch(r"[0-9a-f]{64}",str(document.get("list_sha256")))):
+            raise ValueError("OD_BOARD_SNAPSHOT_BINDING_HOLD")
+        rows=document.get("review_rows")
+        if not isinstance(rows,list) or not 1<=len(rows)<=_CE_MAX_ROWS or len(seen)+len(rows)>_CE_MAX_ROWS:
+            raise ValueError("OD_BOARD_ROW_CAP_HOLD")
+        source_ids.add(source[0])
+        digests.append({"source_id":source[0],"snapshot_sha256":digest,"list_sha256":document["list_sha256"]})
+        for row in rows:
+            member,key,card=_od_board_row(row,source,today)
+            if member["record_id"] in seen:
+                raise ValueError("OD_BOARD_DUPLICATE_RECORD_ID_HOLD")
+            seen.add(member["record_id"])
+            if key is None:
+                expired+=1
+            else:
+                groups.setdefault(key,[]).append((member,card))
+    if not groups:
+        raise ValueError("OD_BOARD_NO_CURRENT_ROWS_RETAIN_LKG_HOLD")
+    cards=[]
+    for key, observations in sorted(groups.items()):
+        obs=sorted(observations,key=lambda v:v[0]["record_id"])
+        nsrc=len({m["source_id"] for m,_ in obs})
+        if nsrc==len(obs) and nsrc>1:
+            # A display cluster, not formal identity, not FIELD promotion.
+            cards.append({**obs[0][1],"group_decision":"POSSIBLE_DUPLICATE_REVIEW",
+                          "group_id":_gov_od_hash(key),"members":[m for m,_ in obs]})
+        else:
+            # Repeated IDs from one publisher can represent simultaneous events.
+            for member,card in obs:
+                cards.append({**card,"group_decision":"AMBIGUOUS_RETAIN_SEPARATE" if len(obs)>1 else "SINGLE",
+                              "group_id":_gov_od_hash([key,member["record_id"]]),"members":[member]})
+    return {"kind":_OD_BOARD_KIND,"decision":"REVIEW_ONLY","evidence_scope":"FILE_ONLY_UNATTESTED",
+            "as_of":as_of.astimezone(timezone.utc).isoformat(),"inputs":sorted(digests,key=lambda d:d["source_id"]),
+            "cards":cards,"coverage":{"sources":len(source_ids),"input_rows":len(seen),"expired_rows":expired,
+             "display_cards":len(cards),"possible_duplicate_groups":sum(c["group_decision"]=="POSSIBLE_DUPLICATE_REVIEW" for c in cards),
+             "retained_source_rows":sum(len(c["members"]) for c in cards)},
+            "commit_permitted":False,"release_state":HOLD,"native_get":0,"published_delta":0,
+            "identity_merges":0,"independently_accepted_fields":0}
+
+
+def _open_data_review_board_file(manifest, output, previous_sha256):
+    root=Path.cwd()
+    if not isinstance(manifest,dict) or set(manifest)!={"as_of","snapshots"}:
+        raise ValueError("OD_BOARD_MANIFEST_SCHEMA_HOLD")
+    pairs=manifest["snapshots"]
+    if not isinstance(pairs,list) or not 1<=len(pairs)<=3:
+        raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
+    target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    inputs=[]
+    for pair in pairs:
+        if not isinstance(pair,dict) or set(pair)!={"file","sha256"}:
+            raise ValueError("OD_BOARD_MANIFEST_SCHEMA_HOLD")
+        name=pair["file"]
+        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json",name):
+            raise ValueError("OD_BOARD_INPUT_PATH_HOLD")
+        path=root / "_isolated_review" / name
+        if path.is_symlink() or path==target or (target.exists() and path.is_file() and target.samefile(path)):
+            raise ValueError("OD_BOARD_INPUT_OUTPUT_COLLISION_HOLD")
+        inputs.append((_tourism_read(path,_ISOLATED_SNAPSHOT_MAX_BYTES),pair["sha256"]))
+        if sum(len(raw) for raw,_ in inputs)>_ISOLATED_SNAPSHOT_MAX_BYTES:
+            raise ValueError("OD_BOARD_TOTAL_BYTES_HOLD")
+    result=_build_open_data_review_board(inputs,utc(manifest["as_of"]))
+    if target.exists():
+        old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
+        _tourism_match_hash(old,previous_sha256)
+        prior=_ce_json(old)
+        if (not isinstance(prior,dict) or prior.get("kind")!=_OD_BOARD_KIND
+                or prior.get("commit_permitted") is not False or prior.get("release_state")!=HOLD
+                or prior.get("identity_merges")!=0):
+            raise ValueError("OD_BOARD_PRIOR_BINDING_HOLD")
+        if result==prior:
+            return result,previous_sha256
+        prior_source_ids={row["source_id"] for row in prior["inputs"]}
+        new_source_ids={row["source_id"] for row in result["inputs"]}
+        # Don't erase a missing source on refresh or accept a stale replay.
+        if not prior_source_ids<=new_source_ids or utc(result["as_of"])<=utc(prior["as_of"]):
+            raise ValueError("OD_BOARD_NON_ADVANCING_OR_MISSING_SOURCE_RETAIN_LKG_HOLD")
+    elif previous_sha256 is not None:
+        raise ValueError("OD_BOARD_PINNED_SNAPSHOT_MISSING_HOLD")
+    return result,write_isolated(result,output,root)
+
+
 def main():
     ap = argparse.ArgumentParser()
     open_data = ap.add_mutually_exclusive_group()
@@ -1285,6 +1445,8 @@ def main():
     open_data.add_argument("--ntpc-123038", action="store_true", help="Offline preserved New Taipei CSV and same-ID detail")
     open_data.add_argument("--taipei-151940", action="store_true",
                            help="Offline Culture Express JSON LIST_ONLY files; no HTTP")
+    open_data.add_argument("--open-data-review-board", action="store_true",
+                           help="File-only cross-source candidate grouping; no identity merge")
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
     ap.add_argument("--input", type=Path, required=True)
@@ -1299,6 +1461,15 @@ def main():
     if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940):
         ap.error("--open-data-list-only requires an Open Data adapter")
     source = json.loads(args.input.read_text(encoding="utf-8"))
+    if args.open_data_review_board:
+        if args.previous_plan is not None or args.tainex_native_audits_dir is not None:
+            raise ValueError("OD_BOARD_PRIOR_PATH_MODE_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_BOARD_MANIFEST_OUTPUT_COLLISION_HOLD")
+        result,digest=_open_data_review_board_file(source,args.output,args.previous_sha256)
+        print(json.dumps({"decision":result["decision"],"coverage":result["coverage"],
+                          "isolated_sha256":digest,"identity_merges":0,"native_get":0,"published_delta":0},sort_keys=True))
+        return 0
     if args.taipei_151940:
         if args.previous_plan is not None or args.tainex_native_audits_dir is not None:
             raise ValueError("CE_CROSS_SOURCE_SNAPSHOT_HOLD")
