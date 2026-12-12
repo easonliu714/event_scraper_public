@@ -10272,3 +10272,10 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 - A1 非來源首次建立競爭 PASS：兩端原件綁定，201/精確碰撞 422，同 UTC 屏障與 868.275 毫秒客戶端重疊，遠端 ref 獨立讀回 winner `ceb1d533ff88e57b686734b535db7131462c85d0`。[Run 48917784556](https://github.com/easonliu714/event_scraper_public/actions/runs/48917784556)，[Job 150449022806](https://github.com/easonliu714/event_scraper_public/actions/runs/48917784556/job/150449022806)，[Runner 原始 Artifact 16592700827](https://github.com/easonliu714/event_scraper_public/actions/runs/48917784556/artifacts/16592700827)，ZIP SHA256 `2662b12684e34a51b39fb30e4929962facd778c7e143da3a8cecb986b95128a4`；手機原件私存，完整兩端讀回保留。這是非來源防重，非真實服務同時排程或正式取證許可。
 - A2 [Draft exact](https://github.com/easonliu714/event_scraper_public/commit/6fa3c1d66266a0c8fe61eb5e4538e76e97dcfe36)：私有根綁唯一候選 Termux、獨立 Dot 只讀驗證；歷史／時鐘先驗，六小時從最近實際／可能出站而非預約或上次成功算。持久化 intent 同交易消耗不重送；同機只読回，異機只核原件雜湊，不可接手執行。現行入口保留 live provider 未配及註冊禁用，既有 producer/PWA/Publisher 不受影響。
 - NEXT_ACTION：一個非來源實機與獨立讀回驗收，再以權威 Terms/授權、LAST_ATTEMPT 或保守 bootstrap 接合可信 live provider；無來源請求、正式來源 Claim 或發布。HARD_HOLD_NO_PUBLICATION。
+
+
+## 2026-12-12 Asia/Taipei｜G02 TaiNEX A2 裝置只讀驗收及網路路徑隔離
+
+- [A2 裝置只讀驗收](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7642581825)：指定 Android Termux 原始收據 SHA256 `f275aa360666cb202e471692a6455bdd8eff912e0845af681708e43d5ec25b5d`，對既有 A2 精確版本獨立讀回。PENDING intent 落盤、模擬授權消耗、重啟拒絕重送；真實 GET/Claim 為 0；不等同實際六小時或線上准入。
+- [#247 路徑安全修補](https://github.com/easonliu714/event_scraper_public/commit/a490f005cd38939c89b6a4cda60859cc58de8c42) 檢出未經驗證的環境代理時，在取得 live provider 前停止；原生 transport 再檢查，不使用隱式代理，不繞過已配置代理。[工程 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7644087557)。[Exact CI 48929048943](https://github.com/easonliu714/event_scraper_public/actions/runs/48929048943) SUCCESS，Job 150486526418，88/88 本機阻網驗證及三項 CI 回歸通過；Artifact 16596503702 ZIP SHA256 `d2fc8e840958a44aac3301a44d69786b81561fc03afa28e5a24ae70dcee0ae69`、CRC、2/2 manifest 獨立比對，四筆歷史 REVIEW 保留。
+- Owner 同意保守隔離的六小時起算，仍須查清舊執行者並實證全段零出站、可信時鐘、適用 Terms／原件留存、有效未消耗 grant 與可信正式 Claim provider，現在沒有可驗證的起點。既有條件式最多三次 GET 不擴張；release flags 維持 false。OWNER_DIRECT，無自主時槽績效、來源發布、main、正式資料或 Golden 變更。
