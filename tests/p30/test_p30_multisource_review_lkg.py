@@ -1538,5 +1538,86 @@ class Tourism7778Candidate(unittest.TestCase):
                                        as_of=src.utc(later), **flags)
 
 
+class NTPC123038Candidate(unittest.TestCase):
+    IDS = "a" * 32
+
+    def _inputs(self, *, author="新北市立圖書館", active_end="12/30/2026"):
+        import csv
+        import hashlib
+        import io
+        from scripts import p30_multisource_review_lkg as src
+
+        out = io.StringIO(newline="")
+        row = {"id":self.IDS, "title":"合成展覽", "activeDate":"12/01/2026",
+               "activeEndDate":active_end, "className":"藝文休閒", "author":author,
+               "place":"示範展覽室", "address":"新北市板橋區測試路1號",
+               "aboutUrl":src._NTPC_DETAIL+self.IDS, "modifiedDate":"2026-12-01",
+               "people1Mail":"unused@example.invalid"}
+        writer = csv.DictWriter(out, list(row))
+        writer.writeheader()
+        writer.writerow(row)
+        listing = out.getvalue().encode()
+        detail = ("<main><h1>合成展覽</h1><dl><dt>活動地址</dt>"
+                  "<dd>新北市板橋區測試路1號</dd></dl></main>").encode()
+        return {"listing":listing,"detail":detail,"list_url":src._NTPC_LIST+"?page=0&size=100",
+                "detail_url":row["aboutUrl"],"event_id":self.IDS,"list_sha256":hashlib.sha256(listing).hexdigest(),
+                "detail_sha256":hashlib.sha256(detail).hexdigest(),"as_of":src.utc("2026-12-12T15:00:00+08:00")}
+
+    def test_ntpc_file_only_cli_builds_attributed_preview_and_readback(self):
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+
+        inp = self._inputs()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            listing, detail = inp.pop("listing"), inp.pop("detail")
+            (root / "list.csv").write_bytes(listing)
+            (root / "detail.html").write_bytes(detail)
+            inp.update(list_file="list.csv",detail_file="detail.html",as_of=inp["as_of"].isoformat())
+            source = root / "input.json"
+            source.write_text(json.dumps(inp), encoding="utf-8")
+            dest = root / "_isolated_review" / "ntpc.json"
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with patch("sys.argv",["bridge","--ntpc-123038","--input",str(source),"--output",str(dest)]), (
+                        contextlib.redirect_stdout(io.StringIO())):
+                    self.assertEqual(src.main(),0)
+            finally:
+                os.chdir(previous_cwd)
+            payload = dest.read_text(encoding="utf-8")
+        result = json.loads(payload)
+        self.assertNotIn("unused@example.invalid",payload)
+        self.assertIn("研究發展考核委員會",result["attribution"])
+        self.assertFalse(result["source_ready"])
+        self.assertEqual((result["native_get"],result["published_delta"]),(0,0))
+        row, = result["review_rows"]
+        self.assertEqual(row["_candidate"]["source_event_id"],self.IDS)
+        self.assertEqual(row["_candidate"]["period_end_date"],"2026-12-30")
+        self.assertEqual(row["_candidate"]["field_evidence"]["Period"],"LIST_ONLY")
+        self.assertEqual((row["date"],row["price"]),("未確認","未確認"))
+
+    def test_ntpc_does_not_admit_test_office_expired_or_unbound_rows(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        for args, reason in [({"author":"測試機關"},"REQUIRED_FIELDS"),
+                             ({"active_end":"12/10/2026"},"DATE_RANGE")]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
+                src._ntpc_candidate_review(**self._inputs(**args))
+        inp = self._inputs()
+        inp["detail_url"] = src._NTPC_DETAIL + "b"*32
+        with self.assertRaisesRegex(ValueError,"SOURCE_URL"):
+            src._ntpc_candidate_review(**inp)
+        inp = self._inputs()
+        import hashlib
+        inp["detail"] = b"<aside hidden>" + inp["detail"] + b"</aside>"
+        inp["detail_sha256"] = hashlib.sha256(inp["detail"]).hexdigest()
+        with self.assertRaisesRegex(ValueError,"DETAIL_TITLE"):
+            src._ntpc_candidate_review(**inp)
+
+
 if __name__ == "__main__":
     unittest.main()

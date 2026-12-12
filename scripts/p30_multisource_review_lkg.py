@@ -893,7 +893,112 @@ def tourism_7778_review(*, listing, detail, event_id, detail_url, as_of,
     }
 
 
-def _tourism_file_review(source, manifest_path):
+# Documented government CSV distribution + publisher's separately linked
+# detail. This path cannot fetch; the preview catalogue is not a raw LIST.
+_NTPC_LIST = "https://data.ntpc.gov.tw/api/datasets/029e3fc2-1927-4534-8702-da7323be969b/csv"
+_NTPC_CATALOGUE = "https://data.gov.tw/dataset/123038"
+_NTPC_DETAIL = "https://www.ntpc.gov.tw/ch/home.jsp?id=31&dataserno="
+_NTPC_SITE_LICENSE = "https://www.ntpc.gov.tw/ch/home.jsp?id=a1e9c949d23835d7"
+_NTPC_ID = re.compile(r"[0-9a-f]{32}")
+_NTPC_HEADERS = frozenset({"id", "title", "activeDate", "activeEndDate", "className",
+                           "author", "place", "address", "aboutUrl", "modifiedDate"})
+
+
+def _ntpc_day(v):
+    if isinstance(v, str):
+        v = v.strip()
+        for rx, fmt in [(r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d"),
+                        (r"\d{1,2}/\d{1,2}/\d{4}", "%m/%d/%Y")]:
+            if re.fullmatch(rx, v):
+                return datetime.strptime(v, fmt).date()
+    raise ValueError("NTPC_DATE_HOLD")
+
+
+def _ntpc_candidate_review(*, listing, detail, list_url, detail_url, event_id,
+                           list_sha256, detail_sha256, as_of):
+    import csv
+    import io
+
+    if (not isinstance(listing, bytes) or not 0 < len(listing) <= _TOURISM_LIST_CAP
+            or not isinstance(detail, bytes) or not 0 < len(detail) <= _TOURISM_DETAIL_CAP):
+        raise ValueError("NTPC_ORIGINAL_SIZE_HOLD")
+    if not isinstance(event_id, str) or not _NTPC_ID.fullmatch(event_id):
+        raise ValueError("NTPC_ID_FORMAT_HOLD")
+    # The OAS defaults are page 0, size 100. Only an explicitly qualified first
+    # page is accepted; never claim this gives coverage of the entire dataset.
+    if list_url != _NTPC_LIST + "?page=0&size=100" or detail_url != _NTPC_DETAIL + event_id:
+        raise ValueError("NTPC_SOURCE_URL_HOLD")
+    _tourism_match_hash(listing, list_sha256)
+    _tourism_match_hash(detail, detail_sha256)
+    try:
+        csv_rows = csv.DictReader(io.StringIO(listing.decode("utf-8-sig", "strict")), strict=True)
+        headers = csv_rows.fieldnames or []
+        if len(headers) != len(set(headers)) or not _NTPC_HEADERS <= set(headers):
+            raise ValueError("NTPC_CSV_SCHEMA_HOLD")
+        rows = list(csv_rows)
+    except (UnicodeError, csv.Error) as exc:
+        raise ValueError("NTPC_CSV_PARSE_HOLD") from exc
+    if not 0 < len(rows) <= 100 or any(None in row or any(v is None for v in row.values()) for row in rows):
+        raise ValueError("NTPC_CSV_ROWS_HOLD")
+    matches = [row for row in rows if row["id"] == event_id]
+    if len(matches) != 1 or matches[0]["aboutUrl"].strip() != detail_url:
+        raise ValueError("NTPC_LIST_DETAIL_IDENTITY_HOLD")
+    row = matches[0]
+    title, address, venue, category, author = (
+        " ".join(row[key].split()) for key in ("title","address","place","className","author"))
+    if not all(0 < len(v) <= 300 for v in (title,address,venue,category,author)) or author == "測試機關":
+        raise ValueError("NTPC_REQUIRED_FIELDS_HOLD")
+    start, end, modified = (_ntpc_day(row[key]) for key in ("activeDate","activeEndDate","modifiedDate"))
+    if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+        raise ValueError("NTPC_REVIEW_CLOCK_HOLD")
+    today = as_of.astimezone(_TOURISM_TZ).date()
+    if end < max(start, today) or modified > today:
+        raise ValueError("NTPC_EVENT_DATE_RANGE_HOLD")
+    p = _TourismDetail()
+    p.feed(detail.decode("utf-8-sig", "strict"))
+    p.close()
+    if title not in p.first_level:
+        raise ValueError("NTPC_DETAIL_TITLE_HOLD")
+    visible = " ".join(" ".join(p.visible).split())
+    venue_re = r"\s*".join(re.escape(c) for c in venue if not c.isspace())
+    address_re = r"\s*".join(re.escape(c) for c in address if not c.isspace())
+    matched_place = bool(re.search(r"(?:活動場地|活動地點|場地)\s*[:：]?\s*" + venue_re, visible))
+    matched_address = bool(re.search(r"(?:活動地址|活動地點|地址)\s*[:：]?\s*" + address_re, visible))
+    if not (matched_place or matched_address):
+        raise ValueError("NTPC_DETAIL_LOCATION_HOLD")
+
+    # Date-only API fields are not event times and a missing price is not free.
+    # Detail location confirms either venue or address, not both. Do not copy
+    # contact details, images, descriptions, linked downloads or third-party material.
+    return {
+        "kind":"EVENTRADAR_NTPC_123038_ISOLATED_REVIEW_V1", "decision":"REVIEW_ONLY",
+        "release_state":HOLD, "source_ready":False, "commit_permitted":False,
+        "formal_data_mutated":False, "native_get":0, "published_delta":0,
+        "independently_accepted_fields":0, "input_authority":"PRESERVED_FILES_UNATTESTED_ACQUISITION",
+        "catalogue":_NTPC_CATALOGUE, "license":_TOURISM_LICENSE, "detail_license":_NTPC_SITE_LICENSE,
+        "attribution":"資料來源：新北市政府研究發展考核委員會，政府近期活動",
+        "list_url":list_url, "list_sha256":list_sha256, "detail_sha256":detail_sha256,
+        "list_page_rows":len(rows), "list_source_updated_at":
+          datetime.combine(modified, datetime.min.time(), tzinfo=_TOURISM_TZ).isoformat(),
+        "review_rows":[{
+            "title":title, "location":address if matched_address else venue, "date":"未確認",
+            "price":"未確認", "type":"活動", "url":detail_url, "platform":"新北市政府開放資料",
+            "_candidate":{
+                "record_id":"NTPC123038:"+event_id, "source_event_id":event_id,
+                "platform_id":"NTPC123038", "scope":"CANDIDATE_PREVIEW_ONLY",
+                "decision":"REVIEW_WITH_HOLD","formal_field_pass":False,"published":False,
+                "period_start_date":start.isoformat(), "period_end_date":end.isoformat(),
+                "period_precision":"LIST_CALENDAR_DAYS_ONLY", "showtimes_verified":False,
+                "source_category":category,
+                "field_evidence":{"Title":"LIST_DETAIL_TITLE_MATCH",
+                    "Location":"LIST_DETAIL_ADDRESS_MATCH" if matched_address else "LIST_DETAIL_VENUE_MATCH",
+                    "Period":"LIST_ONLY","Price":"HOLD","Category":"LIST_ONLY"},
+            },
+        }],
+    }
+
+
+def _open_data_file_review(source, manifest_path, *, municipal=False):
     names = ("list_file", "detail_file")
     if not all(isinstance(source.get(name), str) and source[name] for name in names):
         raise ValueError("TOURISM_ORIGINAL_FILE_REQUIRED")
@@ -909,10 +1014,12 @@ def _tourism_file_review(source, manifest_path):
         inputs.append(actual)
     listing = _tourism_read(inputs[0], _TOURISM_LIST_CAP)
     detail = _tourism_read(inputs[1], _TOURISM_DETAIL_CAP)
-    return tourism_7778_review(
+    collector = _ntpc_candidate_review if municipal else tourism_7778_review
+    extra = {"list_url": source["list_url"]} if municipal else {}
+    return collector(
         listing=listing, detail=detail, event_id=source["event_id"],
         detail_url=source["detail_url"], as_of=utc(source["as_of"]),
-        list_sha256=source["list_sha256"], detail_sha256=source["detail_sha256"])
+        list_sha256=source["list_sha256"], detail_sha256=source["detail_sha256"], **extra)
 
 
 def _write_tourism_lkg(result, output, root, expected_sha256):
@@ -945,7 +1052,9 @@ def _write_tourism_lkg(result, output, root, expected_sha256):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tourism-7778", action="store_true", help="Offline preserved Tourism LIST/DETAIL files only")
+    open_data = ap.add_mutually_exclusive_group()
+    open_data.add_argument("--tourism-7778", action="store_true", help="Offline preserved Tourism LIST/DETAIL files only")
+    open_data.add_argument("--ntpc-123038", action="store_true", help="Offline preserved New Taipei CSV and same-ID detail")
     ap.add_argument("--input", type=Path, required=True)
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--tainex-native-audits-dir", type=Path, default=None,
@@ -956,10 +1065,10 @@ def main():
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
     source = json.loads(args.input.read_text(encoding="utf-8"))
-    if args.tourism_7778:
+    if args.tourism_7778 or args.ntpc_123038:
         if any((args.previous_plan, args.tainex_native_audits_dir)):
             raise ValueError("TOURISM_CROSS_SOURCE_SNAPSHOT_HOLD")
-        result = _tourism_file_review(source, args.input)
+        result = _open_data_file_review(source, args.input, municipal=args.ntpc_123038)
         digest = _write_tourism_lkg(result, args.output, Path.cwd(), args.previous_sha256)
         print(json.dumps({"decision": result["decision"], "review_rows": 1,
                           "isolated_sha256": digest, "native_get": 0, "published_delta": 0},
