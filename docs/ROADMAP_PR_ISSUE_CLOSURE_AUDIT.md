@@ -5560,3 +5560,8 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 
 - [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7655171965) exact `458003a27f48fa3f597eeca06d5c3450cebb64d0` 只改既有 Source/Test；143 項阻網測試 PASS。[自然 CI 48995053455](https://github.com/easonliu714/event_scraper_public/actions/runs/48995053455) SUCCESS，Artifact 16625442829 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
 - 時鐘回執綁單次挑戰、用途、啟用 ID 及帳本版本，簽署角色分離，以總延遲保守擴張 UTC 範圍。過期、錯版及換鍵拒絕，不覆蓋舊收據。正式持久帳本權限、可信 UTC 與獨立簽章身分未配置，90 天尚未起算。NEXT：限定正式權威的候選載體、隔離與非來源驗收。#7778/#123038 不重送，TaiNEX HOLD，無新來源活動、部署或發布。
+
+### 2026-12-13 01:02 台北｜Open Data 候選版本差異
+
+- [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7656157603) exact `d78234baaa8243b0f042ebbad3102f3da93318c4` 只改既有 Source/Test；145 項阻網測試 PASS。[自然 CI 49001639684](https://github.com/easonliu714/event_scraper_public/actions/runs/49001639684) SUCCESS，Artifact 16628386668 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
+- 離線 Diff 以來源／活動鍵區分新增、欄位修訂、展示分組、已過期、未觀察。歷史版不改寫；摘要錯誤、缺來源或舊時間不提交。測試例新增 1、場地改 1、展示分組改 1，不計真活動。NEXT：候選預覽整合差異與實機材料；正式帳本、可信 UTC 及獨立簽章等候可驗證載體，90 天未起算。#7778/#123038 不重送，TaiNEX HOLD；無新原件、部署或發布。
