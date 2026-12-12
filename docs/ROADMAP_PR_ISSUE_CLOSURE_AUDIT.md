@@ -5528,3 +5528,9 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 
 - 唯一 Writer 自主產品輪次，名義 10:02:40 UTC；觀測 service last_run_time 10:00:32 UTC 不當觸發實際執行時間，Run ID null。[#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7649614941) exact `7546ad671bd9dc75eb5ebab17698b8bd9e5f586d` 僅既有 Source/Test。[CI 48960975293](https://github.com/easonliu714/event_scraper_public/actions/runs/48960975293) SUCCESS，Artifact 16611251719 讀回 CRC／成員 SHA，歷史 REVIEW 4→4；131 項阻網回歸含實際 CLI。
 - 同名稱／場地／期間精度證據的不同來源僅提示可能重複、保留每個來源 ID、授權和顯名；同來源衝突或不可比較期間維持分列。快照缺來源或雜湊不符不覆寫候選 LKG，不合併正式身分、不推論價格或場次。NEXT：接續隔離候選呈現與真實資料准入，正式取證仍待受保護共用權威、可信 UTC、白名單及實際入口驗證。試行未起算、既有拒絕不重試，無來源 GET／Claim、正式資料、部署或發布。
+
+
+### 2026-12-12 19:02 Asia/Taipei｜開放資料候選離線預覽
+
+- 唯一 Writer 自主產品輪次，名義 11:02:40 UTC；觀測 service last_run_time 11:01:59 UTC 不推為此時槽實際執行時刻，Run ID null。[#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7650438742) exact `600b2f34ad3698c54502c9097f729d0d1c730791` 僅既有 Source/Test。[CI 48966595908](https://github.com/easonliu714/event_scraper_public/actions/runs/48966595908) SUCCESS，Artifact 16613740546 CRC／成員 SHA 已讀回，歷史 REVIEW 4→4。133 項阻網測試含實際 CLI 產出及拒絕變造。
+- 認 SHA 的候選看板轉成隔離 HTML：醒目標為未發布、區分疑似重複與正式合併，可展開各來源顯名，維持場次／票價未知、DETAIL HOLD；無遠端資源、腳本或正式 PWA 變更。合成預覽已生成，實際瀏覽器版面及 Android 尚未驗收。NEXT：先驗證受保護共用權威、可信 UTC、白名單與實際入口，再取獨立來源、做拿到真實候選後的實機驗收。試行未起算，無來源 GET／Claim、正式資料、部署或發布；NEVER_RERUN／HARD_HOLD_NO_PUBLICATION。
