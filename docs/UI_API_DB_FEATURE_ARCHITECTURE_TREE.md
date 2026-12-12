@@ -10294,3 +10294,9 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 - 只限真正獨立、官方資料目錄與機關、精確 HTTPS 端點（含查詢限制）、可驗證自動取用、授權留存及顯名的白名單。依 [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3.1.3) 分類，只讓確認為單純原站 robots 不存在且無既有拒絕的官方機器端點走 404 例外；一般 HTML 不適用，拒絕、限流、轉址或不確定一律停／HOLD。首次每資料集最多 4 GET、2 主機、LIST 首頁 ≤100 或單一有界檔、同 ID DETAIL ≤1 且另驗；並行 1、間隔 ≥10 秒或來源更嚴；滑動單主機 4/24h、全域 8/24h、24/7d。原子記 PENDING、扣權限及額度後才能出站；未知或中斷算已耗，不重送、不做週期抓取。
 - #7778 已耗 1 GET，robots 404；#123038 已耗 1 GET，robots HTTP 200 但內容明確拒絕，第二主機及 LIST/DETAIL 均未請求；私存證據已讀回；本試行不回溯兩來源。TaiNEX 原 HOLD 不變。禁止以別名、端點、代理、執行環境等重開拒絕或耗用紀錄。
 - 官方結構化原件證明穩定 ID／名稱／有效期間／場地即允許 LIST_ONLY 隔離候選；DETAIL 缺失、拒絕或無適用授權維持 HOLD，不偽報、不丟棄合法 LIST；以實際來源標註欄位證據，未知票價及場次標 UNKNOWN。候選不含個資或權利未明素材；私人資料、完整 HTTP 原件與憑證不入治理。NEXT_ACTION：[#247](https://github.com/easonliu714/event_scraper_public/pull/247) 共用 Source/Core、帳本、LIST_ONLY、跨來源去重、候選 PWA 與實機；以真實有效活動、欄位覆蓋、可重用 Adapter、候選及實機交付為績效。NEVER_RERUN／HARD_HOLD_NO_PUBLICATION；無正式 Publisher、正式資料、main、部署或發布授權。
+
+
+### 2026-12-12 16:02 Asia/Taipei｜政府 Open Data 離線准入與帳本接合
+
+- 唯一 Writer 自主工程輪次；名義時槽 08:02:40 UTC、service last_run_time 08:06:44 UTC，平台 Run ID 未提供 (null)，不回填歷史 GOV06。 [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7647928389) exact `f97a0d426fab40b7c49a79cc79a2c95aa3a56258`，僅既有 Source/Test 兩檔；126 項阻網 [既有 CI 48950700618](https://github.com/easonliu714/event_scraper_public/actions/runs/48950700618) SUCCESS，Artifact 16607166330 ZIP 與成員 SHA／CRC 已獨立驗證，四筆歷史 REVIEW 保留，無新真實活動。
+- 把 robots 判定接到相同 plan/session 的 PENDING 意圖、持久化更嚴間隔與拒絕／限流停止；目前僅離線，不能作真實准入。生效／到期 UTC 仍為 null。NEXT：受保護單一帳本、可信 UTC、權威白名單、取證入口及獨立啟用讀回，或輪轉不依賴外部請求的候選施工。#7778/#123038 不重送，TaiNEX HOLD，無正式資料或發布變更。
