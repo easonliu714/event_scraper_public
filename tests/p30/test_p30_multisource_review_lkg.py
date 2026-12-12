@@ -2217,5 +2217,92 @@ class GovOpenDataLedgerPolicyBindingTest(unittest.TestCase):
                 ledger.claim_pending(plan=P(99, host="independent.gov.tw"), seq=0, clock=C(120))
 
 
+class CultureExpress151940FileOnlyTest(unittest.TestCase):
+    catalogue = "https://data.gov.tw/dataset/151940"
+    as_of = "2026-12-12T09:00:00+00:00"
+
+    @staticmethod
+    def row(event_id, **overrides):
+        return dict({"ID": event_id, "Caption": "合成展覽", "Venue": "文化場館",
+                     "Category": "展覽", "StartDate": "2026/12/12", "EndDate": "2026-12-18",
+                     "ContactPerson": "PRIVATE_NAME", "ContactTel": "02-1234-5678",
+                     "ImageFile": "https://unsuitable.invalid/pic", "TicketPrice": 50,
+                     "SessionStartDate": "2026-12-12T10:00:00"}, **overrides)
+
+    def run_cli(self, cwd, *flags):
+        import subprocess, sys, os
+        repo = Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable, "-B", "-m", "scripts.p30_multisource_review_lkg",
+                        "--taipei-151940", "--input", "m.json", "--output", "_isolated_review/ce.json", *flags],
+                        cwd=cwd, env={**os.environ, "PYTHONPATH": str(repo) + os.pathsep
+                                     + os.environ.get("PYTHONPATH","")},
+                        text=True, capture_output=True, check=False)
+
+    def manifest(self, root, raw, stamp=None, **changes):
+        path = root / "original.json"
+        path.write_bytes(raw)
+        m = dict(list_file=path.name, list_sha256=hashlib.sha256(raw).hexdigest(),
+                 catalogue=self.catalogue, observed_at=stamp or self.as_of, as_of=self.as_of)
+        m.update(changes)
+        (root / "m.json").write_text(json.dumps(m), encoding="utf-8")
+
+    def test_file_cli_coverage_privacy_and_conflicting_ids(self):
+        rows=[self.row(11),self.row(11),self.row(12),self.row(12,Venue="其他場館"),
+              self.row(14,EndDate="2026-12-11",StartDate="2026-12-01"),
+              self.row(15,Category=""),self.row(16,Caption="聯絡 0912-345-678"),
+              self.row(17,StartDate="2026-12/12")]
+        raw=json.dumps(rows,ensure_ascii=False).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.manifest(root,raw)
+            cmd=self.run_cli(root)
+            self.assertEqual(cmd.returncode,0,cmd.stderr)
+            receipt=json.loads(cmd.stdout)
+            doc=(root/"_isolated_review/ce.json").read_text()
+            d=json.loads(doc)
+            self.assertEqual(receipt["coverage"],{"input_rows":8,"invalid_rows":2,"expired_rows":1,
+                "duplicate_identical_rows":1,"ambiguous_ids":1,"candidate_rows":2,
+                "category_present":1,"price_verified":0,"showtimes_verified":0})
+            self.assertEqual(receipt["detail_decision"],"HOLD")
+            self.assertEqual(receipt["native_get"],0)
+            self.assertEqual([r["_candidate"]["source_event_id"] for r in d["review_rows"]],["11","15"])
+            self.assertEqual([r["_candidate"]["field_evidence"]["Category"] for r in d["review_rows"]],
+                             ["LIST_ONLY","UNKNOWN"])
+            self.assertTrue(all(r["_candidate"]["field_evidence"]["Price"]=="UNKNOWN"
+                                and r["_candidate"]["field_evidence"]["Showtimes"]=="UNKNOWN"
+                                for r in d["review_rows"]))
+            for s in ("PRIVATE_NAME","0912","1234-5678","unsuitable.invalid","TicketPrice", "SessionStartDate"):
+                self.assertNotIn(s,doc)
+            self.assertEqual((root/"original.json").read_bytes(),raw)
+            self.assertEqual(d["input_authority"],"PRESERVED_FILES_UNATTESTED_ACQUISITION")
+
+    def test_pinned_lkg_survives_malformed_stale_or_empty_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            raw=json.dumps([self.row("a")]).encode()
+            self.manifest(root,raw,"2026-12-12T08:00:00+00:00")
+            good=self.run_cli(root)
+            self.assertEqual(good.returncode,0,good.stderr)
+            target=root/"_isolated_review/ce.json"
+            baseline=target.read_bytes()
+            digest=json.loads(good.stdout)["isolated_sha256"]
+            self.assertEqual(self.run_cli(root,"--previous-sha256",digest).returncode,0)
+            for payload,stamp,error in [
+                (b'[{"ID":"a","ID":"b"}]', self.as_of,"CE_DUPLICATE_JSON_KEY"),
+                (b'{"results":[]}',self.as_of,"CE_UNVERIFIED_JSON_ENVELOPE"),
+                (json.dumps([self.row("a",Caption="更早的版本")]).encode(),
+                 "2026-12-12T07:00:00+00:00","CE_NON_ADVANCING"),
+                (json.dumps([self.row("a",EndDate="2026-12-11")]).encode(),
+                 self.as_of,"CE_NO_ACTIVE_CANDIDATES"),
+            ]:
+                self.manifest(root,payload,stamp)
+                failed=self.run_cli(root,"--previous-sha256",digest)
+                self.assertNotEqual(failed.returncode,0)
+                self.assertIn(error,failed.stderr)
+                self.assertEqual(target.read_bytes(),baseline)
+            self.manifest(root,raw,detail_url="https://irrelevant.invalid/")
+            self.assertIn("CE_FILE_OR_DETAIL_HOLD",self.run_cli(root,"--previous-sha256",digest).stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

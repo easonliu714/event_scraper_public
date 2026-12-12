@@ -1122,11 +1122,169 @@ def _write_tourism_lkg(result, output, root, expected_sha256):
     return write_isolated(result, output, root)
 
 
+_CE_CATALOGUE = "https://data.gov.tw/dataset/151940"
+_CE_KIND = "EVENTRADAR_TAIPEI_151940_FILE_LIST_ONLY_V1"
+_CE_CAP = 4 * 1024**2
+_CE_MAX_ROWS = 5000
+_CE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}", re.ASCII)
+_CE_CONTACT = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+|(?:\+?886[- .]?)?0\d[() .-]*\d(?:[() .-]*\d){6,9}")
+
+
+def _ce_safe_text(value, cap):
+    if (not isinstance(value, str) or len(value) > cap * 2
+            or any(ord(c) < 32 and c not in "\t\n\r" or 127 <= ord(c) <= 159
+                   or 0xd800 <= ord(c) <= 0xdfff or 0x202a <= ord(c) <= 0x202e
+                   or 0x2066 <= ord(c) <= 0x2069 for c in value)):
+        return None
+    v = " ".join(value.split())
+    if not v or len(v) > cap or any(c in v for c in "<>") or _CE_CONTACT.search(v):
+        return None
+    return v
+
+
+def _ce_day(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}([-\/])\d{2}\1\d{2}", value):
+        raise ValueError("CE_PERIOD_HOLD")
+    return datetime.strptime(value.replace("/","-"), "%Y-%m-%d").date()
+
+
+def _ce_json(raw):
+    def unique_pairs(pairs):
+        node = {}
+        for key, value in pairs:
+            if key in node:
+                raise ValueError("CE_DUPLICATE_JSON_KEY_HOLD")
+            node[key] = value
+        return node
+    def reject_constant(_):
+        raise ValueError("CE_NON_JSON_NUMBER_HOLD")
+    try:
+        return json.loads(raw.decode("utf-8-sig", "strict"), object_pairs_hook=unique_pairs,
+                          parse_constant=reject_constant)
+    except (UnicodeError, RecursionError) as e:
+        raise ValueError("CE_JSON_FORMAT_HOLD") from e
+
+
+def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_at, as_of):
+    """File-only mapper for catalogue-declared fields, not an acquisition receipt."""
+    if (catalogue != _CE_CATALOGUE or not isinstance(raw, bytes) or not 0 < len(raw) <= _CE_CAP
+            or not isinstance(observed_at, datetime) or observed_at.utcoffset() is None
+            or not isinstance(as_of, datetime) or as_of.utcoffset() is None
+            or observed_at > as_of or as_of-observed_at > timedelta(days=2)):
+        raise ValueError("CE_MANIFEST_CLOCK_OR_SIZE_HOLD")
+    _tourism_match_hash(raw, list_sha256)
+    rows = _ce_json(raw)
+    if not isinstance(rows, list) or not 0 < len(rows) <= _CE_MAX_ROWS:
+        raise ValueError("CE_UNVERIFIED_JSON_ENVELOPE_HOLD")
+    today=as_of.astimezone(_TOURISM_TZ).date()
+    parsed, seen, blocked = {}, set(), set()
+    counts = {"input_rows":len(rows),"invalid_rows":0,"expired_rows":0,
+              "duplicate_identical_rows":0,"ambiguous_ids":0,"candidate_rows":0,
+              "category_present":0,"price_verified":0,"showtimes_verified":0}
+    for row in rows:
+        if not isinstance(row, dict):
+            counts["invalid_rows"] += 1
+            continue
+        key = row.get("ID")
+        # Do not silently coerce floats, booleans, case, padding or legacy IDs.
+        if type(key) is int and 0 < key < 10**30:
+            key = str(key)
+        if not isinstance(key,str) or not _CE_ID.fullmatch(key):
+            counts["invalid_rows"] += 1
+            continue
+        duplicate = key in seen
+        seen.add(key)
+        try:
+            title=_ce_safe_text(row.get("Caption"),160)
+            venue=_ce_safe_text(row.get("Venue"),160)
+            category=_ce_safe_text(row.get("Category"),80)
+            begin,end=(_ce_day(row.get(k)) for k in ("StartDate","EndDate"))
+            if not title or not venue or end<begin:
+                raise ValueError("CE_REQUIRED_FIELD_HOLD")
+        except ValueError:
+            counts["invalid_rows"] += 1
+            if duplicate:
+                blocked.add(key)
+            continue
+        # Compare all rows including expired duplicates before hiding them.
+        evidence=(title,venue,begin,end,category)
+        if duplicate:
+            if parsed.get(key)==evidence and key not in blocked:
+                counts["duplicate_identical_rows"]+=1
+            else:
+                blocked.add(key)
+        else:
+            parsed[key]=evidence
+        if end<today:
+            counts["expired_rows"] += 1
+    candidates=[]
+    for key, (title,venue,begin,end,category) in sorted(parsed.items()):
+        if key in blocked or end<today:
+            continue
+        counts["category_present"] += category is not None
+        row={"title":title,"location":venue,"date":"未確認","price":"未確認","type":"活動",
+             "platform":"臺北市文化快遞","url":_CE_CATALOGUE,
+             "_candidate":{"record_id":"TAIPEI151940:"+key,"source_event_id":key,
+                 "platform_id":"TAIPEI151940","scope":"CANDIDATE_PREVIEW_ONLY",
+                 "decision":"REVIEW_WITH_HOLD","formal_field_pass":False,"published":False,
+                 "period_start_date":begin.isoformat(),"period_end_date":end.isoformat(),
+                 "period_precision":"LIST_CALENDAR_DAYS_ONLY","source_category":category}}
+        envelope={"review_rows":[row]}
+        _mark_open_data_list_only(envelope,"NOT_ATTEMPTED","LIST_CALENDAR_DAYS_ONLY")
+        row["_candidate"]["showtimes_verified"]=False
+        candidates.append(row)
+    counts["ambiguous_ids"]=len(blocked)
+    counts["candidate_rows"]=len(candidates)
+    if not candidates:
+        raise ValueError("CE_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD")
+    return {"kind":_CE_KIND,"catalogue":_CE_CATALOGUE,"license":_TOURISM_LICENSE,
+            "attribution":"資料來源：臺北市政府文化局，臺北市政府文化局文化快遞資訊（政府資料開放授權條款第1版）",
+            "decision":"REVIEW_ONLY","evidence_mode":"LIST_ONLY","detail_decision":"HOLD",
+            "detail_hold_reason":"NOT_ATTEMPTED","detail_sha256":None,
+            "input_authority":"PRESERVED_FILES_UNATTESTED_ACQUISITION",
+            "list_sha256":list_sha256,"observed_at":observed_at.isoformat(),"as_of":as_of.isoformat(),
+            "review_rows":candidates,"coverage":counts,"source_ready":False,"release_state":HOLD,
+            "commit_permitted":False,"formal_data_mutated":False,"published_delta":0,"native_get":0,
+            "independently_accepted_fields":0}
+
+
+def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha256):
+    name=manifest.get("list_file")
+    if (not isinstance(name,str) or name in ("",".","..") or Path(name).name!=name
+            or any(k in manifest for k in ("detail","detail_file","detail_url","detail_sha256"))):
+        raise ValueError("CE_FILE_OR_DETAIL_HOLD")
+    raw_path=manifest_path.resolve().parent / name
+    target=_isolated_snapshot_path(output,Path.cwd(),boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    if (raw_path.is_symlink() or not raw_path.is_file() or target in (raw_path,manifest_path.resolve())
+            or (target.exists() and target.samefile(raw_path))):
+        raise ValueError("CE_ORIGINAL_FILE_HOLD")
+    candidate=cultureexpress_151940_list_review(raw=_tourism_read(raw_path,_CE_CAP),
+              catalogue=manifest.get("catalogue"),list_sha256=manifest.get("list_sha256"),
+              observed_at=utc(manifest.get("observed_at")),as_of=utc(manifest.get("as_of")))
+    if target.exists():
+        old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
+        _tourism_match_hash(old,previous_sha256)
+        prior=_ce_json(old)
+        if (not isinstance(prior,dict) or prior.get("kind")!=_CE_KIND
+                or prior.get("catalogue")!=_CE_CATALOGUE or prior.get("commit_permitted") is not False
+                or prior.get("published_delta")!=0 or prior.get("evidence_mode")!="LIST_ONLY"):
+            raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD")
+        if candidate==prior:
+            return candidate,previous_sha256
+        if utc(candidate["observed_at"])<=utc(prior.get("observed_at")):
+            raise ValueError("CE_NON_ADVANCING_SNAPSHOT_RETAIN_LKG_HOLD")
+    elif previous_sha256 is not None:
+        raise ValueError("CE_PINNED_SNAPSHOT_MISSING_HOLD")
+    return candidate,write_isolated(candidate,output,Path.cwd())
+
+
 def main():
     ap = argparse.ArgumentParser()
     open_data = ap.add_mutually_exclusive_group()
     open_data.add_argument("--tourism-7778", action="store_true", help="Offline preserved Tourism LIST/DETAIL files only")
     open_data.add_argument("--ntpc-123038", action="store_true", help="Offline preserved New Taipei CSV and same-ID detail")
+    open_data.add_argument("--taipei-151940", action="store_true",
+                           help="Offline Culture Express JSON LIST_ONLY files; no HTTP")
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
     ap.add_argument("--input", type=Path, required=True)
@@ -1138,9 +1296,17 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
-    if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038):
+    if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940):
         ap.error("--open-data-list-only requires an Open Data adapter")
     source = json.loads(args.input.read_text(encoding="utf-8"))
+    if args.taipei_151940:
+        if args.previous_plan is not None or args.tainex_native_audits_dir is not None:
+            raise ValueError("CE_CROSS_SOURCE_SNAPSHOT_HOLD")
+        result,digest=_cultureexpress_file_candidate(source,args.input,args.output,args.previous_sha256)
+        print(json.dumps({"decision":result["decision"],"evidence_mode":"LIST_ONLY",
+                          "detail_decision":"HOLD","coverage":result["coverage"],
+                          "isolated_sha256":digest,"native_get":0,"published_delta":0},sort_keys=True))
+        return 0
     if args.tourism_7778 or args.ntpc_123038:
         if any((args.previous_plan, args.tainex_native_audits_dir)):
             raise ValueError("TOURISM_CROSS_SOURCE_SNAPSHOT_HOLD")
