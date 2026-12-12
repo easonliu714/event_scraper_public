@@ -5545,3 +5545,8 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 
 - [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7652167996) exact `9118f2ae4b9d121efb70a4c706040d9431d9bc6b` 只改既有 Source/Test；137 項阻網測試 PASS。[既有自然 CI 48978127498](https://github.com/easonliu714/event_scraper_public/actions/runs/48978127498) SUCCESS；Artifact 16617634141 ZIP／CRC／成員 SHA 已獨立讀回，歷史 REVIEW 4→4。
 - 滑動額度使用發送時間的保守上界；DETAIL 起步前須由合法 LIST 回執綁定選定 ID，拒絕不同 ID 或未選定，保留 LIST／LKG。正式共用帳本、時鐘及簽章信任仍待證；公開讀回的既有 source-claims 限制不足以證明正式寫入 actor。NEXT：驗證正式帳本、UTC 及簽章信任邊界，未完成前 90 天不啟用。#7778／#123038 不重送、TaiNEX HOLD，無新正式活動、部署或發布。
+
+### 2026-12-12 22:02 台北｜Open Data LIST 白名單入口（離線）
+
+- [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7652969703) exact `f6818b4e9c04251c5bb5ed6a390fdda4f2147af6` 只改既有 Source/Test；141 項阻網測試 PASS，[現行 CI 48983425298](https://github.com/easonliu714/event_scraper_public/actions/runs/48983425298) SUCCESS，Artifact 16619988180 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
+- 從固定摘要的離線 registry 產生 LIST 計畫，檢查官方目錄、授權、顯名、精確路徑、第一頁/檔案上限、別名及穩定消耗鍵；改址不重開，同 registry 的重複鍵及同 API 拆額拒絕。沒有正式註冊、真實活動或出站。NEXT：共用帳本、時間與簽章權威及來源身分證據未齊前不啟用 90 天。#7778/#123038 不重送，TaiNEX HOLD，無正式資料發布或部署。
