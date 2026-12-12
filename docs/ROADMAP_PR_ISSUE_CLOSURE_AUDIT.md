@@ -5495,3 +5495,10 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 - [A2 裝置只讀驗收](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7642581825)：指定 Android Termux 原始收據 SHA256 `f275aa360666cb202e471692a6455bdd8eff912e0845af681708e43d5ec25b5d`，對既有 A2 精確版本獨立讀回。PENDING intent 落盤、模擬授權消耗、重啟拒絕重送；真實 GET/Claim 為 0；不等同實際六小時或線上准入。
 - [#247 路徑安全修補](https://github.com/easonliu714/event_scraper_public/commit/a490f005cd38939c89b6a4cda60859cc58de8c42) 檢出未經驗證的環境代理時，在取得 live provider 前停止；原生 transport 再檢查，不使用隱式代理，不繞過已配置代理。[工程 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7644087557)。[Exact CI 48929048943](https://github.com/easonliu714/event_scraper_public/actions/runs/48929048943) SUCCESS，Job 150486526418，88/88 本機阻網驗證及三項 CI 回歸通過；Artifact 16596503702 ZIP SHA256 `d2fc8e840958a44aac3301a44d69786b81561fc03afa28e5a24ae70dcee0ae69`、CRC、2/2 manifest 獨立比對，四筆歷史 REVIEW 保留。
 - Owner 同意保守隔離的六小時起算，仍須查清舊執行者並實證全段零出站、可信時鐘、適用 Terms／原件留存、有效未消耗 grant 與可信正式 Claim provider，現在沒有可驗證的起點。既有條件式最多三次 GET 不擴張；release flags 維持 false。OWNER_DIRECT，無自主時槽績效、來源發布、main、正式資料或 Golden 變更。
+
+
+## 2026-12-12 Asia/Taipei｜來源優先級：政府開放資料 #7778
+
+- Owner 決策：TaiNEX 來源方證據 HOLD 不阻斷產品；不寄詢問信，A1/A2/Source/Test/CI／裝置均保留、不重做。依既有授權優先政府開放活動資料，唯一 Writer、NEVER_RERUN 和 HARD_HOLD_NO_PUBLICATION 不變。
+- [交通部觀光署資料集 #7778](https://data.gov.tw/dataset/7778) 活動 XML V2.1，每日更新，適用 [政府資料開放授權條款 v1](https://data.gov.tw/license)。[#247 工程 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7646684293) exact `75d6d2d44f4fd587f51d8659353c3cb8d9c1a7dc` 加入原始檔 LIST→同 ID 官方 DETAIL→候選端欄位與隔離 LKG；顯名必保留；價格／場次無獨立證據不填，formal FIELD/ SOURCE_READY 未通過。
+- [Exact CI 48943564244](https://github.com/easonliu714/event_scraper_public/actions/runs/48943564244) 91 tests，Artifact 16603950839 ZIP CRC／成員 SHA 獨立完成，保留四筆歷史 REVIEW。新來源僅以合成輸入測試；搜尋索引不是原始回應。NEXT：取得另行授權的一次真實資料檔與同 ID 詳情，驗證實際欄位、時區及來源標示；不改 CI、main、正式資料或發布。OWNER_DIRECT，不混入自主輪次。
