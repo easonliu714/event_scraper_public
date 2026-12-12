@@ -2638,6 +2638,44 @@ class OpenDataReviewPreviewCLI(unittest.TestCase):
             self.assertEqual(self.run_cli(root).returncode,0)
             self.assertEqual(raw,target.read_bytes())
 
+    def test_mobile_preview_compares_two_pins_and_preserves_previous_html_on_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            case=OpenDataReviewBoardCLI()
+            diff=OpenDataBoardDiffCLI()
+            before=diff.board(case.packets(second=True),case.stamp)
+            after=diff.board(case.packets(venue="替代場館"),"2026-12-12T10:02:00+00:00")
+            manifest=diff.stage(root,before,after)
+            refs=json.loads(manifest.read_text())
+            packet={**refs["candidate"],"prior":refs["prior"]}
+            (root/"preview-input.json").write_text(json.dumps(packet))
+            ok=self.run_cli(root)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            iso=root/"_isolated_review"
+            target=iso/"preview.html"
+            first=target.read_bytes()
+            doc=first.decode()
+            self.assertIn('name="viewport"',doc)
+            self.assertIn("與前版比較",doc)
+            self.assertIn("欄位變動 1",doc)
+            self.assertIn("本次未見 1",doc)
+            self.assertIn("本次未見不等於活動刪除",doc)
+            self.assertIn("場地",doc)
+            self.assertIn("TAIPEI151940:board-2",doc)
+            self.assertIn("待驗（HOLD）",doc)
+            self.assertNotIn("<script",doc)
+            baseline_board=(iso/"prior.json").read_bytes()
+            for ref in ({"file":"prior.json","sha256":"0"*64},
+                        {"file":"../prior.json","sha256":refs["prior"]["sha256"]}):
+                (root/"preview-input.json").write_text(json.dumps({**packet,"prior":ref}))
+                self.assertNotEqual(self.run_cli(root).returncode,0)
+                self.assertEqual(target.read_bytes(),first)
+                self.assertEqual((iso/"prior.json").read_bytes(),baseline_board)
+            (root/"preview-input.json").write_text(json.dumps({**refs["prior"],"prior":refs["candidate"]}))
+            stale=self.run_cli(root)
+            self.assertIn("OD_DIFF_STALE_OR_MISSING_SOURCE_RETAIN_LKG_HOLD",stale.stderr)
+            self.assertEqual(target.read_bytes(),first)
+
     def test_bad_digest_promotion_or_untrusted_markup_do_not_replace_existing_preview(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

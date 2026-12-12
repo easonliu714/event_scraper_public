@@ -1549,6 +1549,8 @@ body{margin:0}main{max-width:58rem;margin:auto;padding:clamp(1rem,4vw,2.25rem)}
 h1{font-size:clamp(1.7rem,6vw,2.9rem);margin:.2rem 0}.eyebrow{font-weight:750;color:#235597}
 .notice{padding:1rem;border:1px solid #d0ac58;background:#fff3d8;color:#543b00;border-radius:.75rem}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:1rem}
+.delta{margin:1rem 0;padding:.8rem 1rem;border:1px solid #95aaca;border-radius:.75rem}
+.delta h2{font-size:1.1rem;margin:.2rem 0}.delta p{margin:.4rem 0}.delta li{overflow-wrap:anywhere}
 article{min-width:0;background:#fff;padding:1rem;border:1px solid #cdd9eb;border-radius:.85rem}
 article h2{font-size:1.2rem;margin:.4rem 0;overflow-wrap:anywhere}
 .tag{display:inline-block;font-size:.85rem;background:#e6f0ff;color:#1c4e8c;padding:.28rem .55rem;border-radius:1rem}
@@ -1640,9 +1642,14 @@ def _open_data_review_preview_components(raw, board_sha256):
     return board,timestamp,parts,len(global_members)
 
 
-def render_open_data_review_preview(raw, board_sha256):
+def render_open_data_review_preview(raw, board_sha256, *, prior_raw=None, prior_sha256=None):
     """Static offline rendering only. It confers no publication or field authority."""
     _,timestamp,parts,member_count=_open_data_review_preview_components(raw,board_sha256)
+    delta=""
+    if prior_raw is not None or prior_sha256 is not None:
+        result=diff_open_data_review_boards(prior_raw=prior_raw,prior_sha256=prior_sha256,
+                                           candidate_raw=raw,candidate_sha256=board_sha256)
+        delta=_render_open_data_candidate_delta(result)
     policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
     html=('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
           '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -1652,7 +1659,7 @@ def render_open_data_review_preview(raw, board_sha256):
           '<h1>開放資料候選</h1><p class="notice"><strong>未發布・原件取得未驗證。</strong>'
           '可能重複只供審閱，不代表已合併；這不是正式活動或購票資訊。</p>'
           f'<p>候選快照：{timestamp}（台灣時間）｜{len(parts)} 張卡片、{member_count} 筆來源紀錄</p>'
-          f'<section class="cards" aria-label="候選活動">{"".join(parts)}</section></main></html>\n')
+          f'{delta}<section class="cards" aria-label="候選活動">{"".join(parts)}</section></main></html>\n')
     return html.encode("utf-8")
 
 
@@ -1755,20 +1762,56 @@ def _open_data_board_diff_file(manifest_path,output):
     return result,write_isolated(result,target,root)
 
 
+def _render_open_data_candidate_delta(result):
+    from html import escape
+    labels={"ADDED_REVIEW_ONLY":"候選新增","EXPIRED_BY_PRIOR_PERIOD":"依前版日期已過期",
+            "NOT_OBSERVED_RETAIN_LKG_REVIEW":"本次未見，保留前版複查",
+            "FIELD_CHANGE_REVIEW_ONLY":"欄位變更，待審閱","DISPLAY_GROUP_CHANGE_ONLY":"僅調整展示分組"}
+    fields={"title":"名稱","location":"場地","period_start":"起始日期／時間",
+            "period_end":"結束日期／時間","period_precision":"期間精度"}
+    counts=result["counts"]
+    totals="｜".join(f"{label} {counts[key]}" for key,label in (
+          ("added","新增"),("fields_changed","欄位變動"),("group_only_changed","僅分組變動"),
+          ("expired","已過期"),("not_observed","本次未見")))
+    # Keep phone preview bounded; the separate JSON report keeps every change.
+    rows=[]
+    for change in result["changes"][:25]:
+        why="、".join(fields[k] for k in change.get("changed_fields",[]))
+        name=escape(change["record_id"])
+        rows.append(f'<li>{name}：{labels[change["state"]]}' + (f'（{why}）' if why else '') + '</li>')
+    more=len(result["changes"])-len(rows)
+    details=(f'<details><summary>查看候選變動（{len(result["changes"])}）</summary>'
+             f'<ul>{"".join(rows)}</ul>'+(f'<p>另有 {more} 筆，詳見離線差異報告。</p>' if more else '')
+             +'</details>') if rows else '<p>沒有候選欄位或展示分組變動。</p>'
+    return ('<section class="delta" aria-labelledby="candidate-delta"><h2 id="candidate-delta">與前版比較</h2>'
+            f'<p>{totals}</p><p>保留上一個可用版本；本次未見不等於活動刪除。</p>{details}</section>')
+
+
 def _open_data_preview_file(manifest, manifest_path, output):
     import tempfile
-    if not isinstance(manifest,dict) or set(manifest)!={"file","sha256"}:
+    if not isinstance(manifest,dict) or set(manifest) not in ({"file","sha256"},{"file","sha256","prior"}):
         raise ValueError("OD_PREVIEW_MANIFEST_HOLD")
-    name=manifest["file"]
-    if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json",name):
-        raise ValueError("OD_PREVIEW_INPUT_PATH_HOLD")
     root=Path.cwd()
-    board=root/"_isolated_review"/name
     target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
-    if (target.suffix!=".html" or target==manifest_path.resolve() or board.is_symlink()
-            or not board.is_file() or (target.exists() and target.samefile(board))):
+    if target.suffix!=".html" or target==manifest_path.resolve() or (
+            target.exists() and target.samefile(manifest_path)):
         raise ValueError("OD_PREVIEW_PATH_BOUNDARY_HOLD")
-    body=render_open_data_review_preview(_tourism_read(board,_ISOLATED_SNAPSHOT_MAX_BYTES),manifest["sha256"])
+    def load(entry):
+        if not isinstance(entry,dict) or set(entry)!={"file","sha256"}:
+            raise ValueError("OD_PREVIEW_MANIFEST_HOLD")
+        name=entry["file"]
+        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json",name):
+            raise ValueError("OD_PREVIEW_INPUT_PATH_HOLD")
+        board=root/"_isolated_review"/name
+        if (board.is_symlink() or not board.is_file() or (target.exists() and target.samefile(board))):
+            raise ValueError("OD_PREVIEW_PATH_BOUNDARY_HOLD")
+        return _tourism_read(board,_ISOLATED_SNAPSHOT_MAX_BYTES),entry["sha256"]
+    raw,digest=load({k:manifest[k] for k in ("file","sha256")})
+    if "prior" in manifest:
+        prior_raw,prior_sha=load(manifest["prior"])
+        body=render_open_data_review_preview(raw,digest,prior_raw=prior_raw,prior_sha256=prior_sha)
+    else:
+        body=render_open_data_review_preview(raw,digest)
     if len(body)>_ISOLATED_SNAPSHOT_MAX_BYTES:
         raise ValueError("OD_PREVIEW_OUTPUT_BOUNDS_HOLD")
     target.parent.mkdir(parents=True,exist_ok=True)
