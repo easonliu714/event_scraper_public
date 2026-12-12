@@ -10324,3 +10324,8 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 
 - 唯一 Writer 自主輪次，名義 12:02:40 UTC；service last_run_time 12:00:53 UTC 不能歸因此時槽，Run ID null。[#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7651241674) exact `6649a59d79c4ae97bcc950c56387abe7d29af0a7` 只改既有 Source/Test。[CI 48971942354](https://github.com/easonliu714/event_scraper_public/actions/runs/48971942354) SUCCESS，Artifact 16615817257 CRC／成員 SHA 獨立讀回，歷史 REVIEW 4→4；135 項阻網測試含實際 CLI。
 - 離線 Ed25519 驗證要求分離簽署者、讀回對應指定的帳本身分與版本，拒絕換鍵、錯版和逾時；90 天僅為模擬，真實生效與到期仍為 null。NEXT：綁定受保護正式簽署／時鐘權威、共用 Ledger、白名單和實際入口，真實獨立驗收前不出站。#7778/#123038 不重送，TaiNEX HOLD，無正式資料或部署發布。
+
+### 2026-12-12 21:02 台北｜試行帳本扣額與來源身分束縛（離線）
+
+- [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7652167996) exact `9118f2ae4b9d121efb70a4c706040d9431d9bc6b` 只改既有 Source/Test；137 項阻網測試 PASS。[既有自然 CI 48978127498](https://github.com/easonliu714/event_scraper_public/actions/runs/48978127498) SUCCESS；Artifact 16617634141 ZIP／CRC／成員 SHA 已獨立讀回，歷史 REVIEW 4→4。
+- 滑動額度使用發送時間的保守上界；DETAIL 起步前須由合法 LIST 回執綁定選定 ID，拒絕不同 ID 或未選定，保留 LIST／LKG。正式共用帳本、時鐘及簽章信任仍待證；公開讀回的既有 source-claims 限制不足以證明正式寫入 actor。NEXT：驗證正式帳本、UTC 及簽章信任邊界，未完成前 90 天不啟用。#7778／#123038 不重送、TaiNEX HOLD，無新正式活動、部署或發布。
