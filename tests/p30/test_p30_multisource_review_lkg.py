@@ -1941,8 +1941,9 @@ class LedgerTest(unittest.TestCase):
         return GovOpenDataLedger(self.root, ACT, bootstrap_offline=True)
 
     @staticmethod
-    def finish(ledger, plan, seq, when, proceed=True):
-        ledger.leave_receipt(dataset=plan.dataset, seq=seq, clock=C(when), receipt_sha256=RECEIPT, proceed=proceed)
+    def finish(ledger, plan, seq, when, proceed=True, selected_list_id=None):
+        ledger.leave_receipt(dataset=plan.dataset, seq=seq, clock=C(when), receipt_sha256=RECEIPT,
+                             proceed=proceed, selected_list_id=selected_list_id)
 
     def event(self, ledger, plan, when, stop=True):
         result = ledger.claim_pending(plan=plan, seq=0, clock=C(when))
@@ -1979,7 +1980,7 @@ class LedgerTest(unittest.TestCase):
                 row = ledger.claim_pending(plan=plan, seq=seq, clock=C(t), **args)
                 self.assertEqual(row["url"], url)
                 self.assertEqual(ledger.readback()[-1]["state"], "PENDING")
-                self.finish(ledger,plan,seq,t)
+                self.finish(ledger,plan,seq,t,selected_list_id="Abc-23" if seq == 1 else None)
             for seq in (0,4):
                 with self.assertRaisesRegex(ValueError, "OD_(CONSUMED|SEQUENCE)"):
                     ledger.claim_pending(plan=plan, seq=seq, clock=C(DAY*3))
@@ -1996,7 +1997,7 @@ class LedgerTest(unittest.TestCase):
             self.finish(ledger, plan, 0, 0)
             r = ledger.claim_pending(plan=plan, seq=1, clock=C(10))
             self.assertEqual(r["role"], "LIST")
-            self.finish(ledger, plan, 1, 10)
+            self.finish(ledger, plan, 1, 10, selected_list_id="same-123")
             r = ledger.claim_pending(plan=plan, seq=2, clock=C(20))
             self.assertEqual(r["url"], "https://detail.gov.tw/robots.txt")
             ledger.leave_receipt(dataset=plan.dataset, seq=2, clock=C(20),
@@ -2022,7 +2023,7 @@ class LedgerTest(unittest.TestCase):
                 r = ledger.claim_pending(plan=plan, seq=seq, clock=C(seq*10),
                                          detail_id="same-123" if role=="DETAIL" else None)
                 self.assertEqual(r["role"],role)
-                self.finish(ledger, plan, seq, seq*10)
+                self.finish(ledger, plan, seq, seq*10, selected_list_id="same-123" if role=="LIST" else None)
             self.assertEqual([r["role"] for r in ledger.readback()].count("ROBOTS"),1)
 
     def test_unknown_pending_cannot_be_replayed_or_completed_after_restart(self):
@@ -2137,6 +2138,40 @@ os._exit(73)
             with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
                 self.event(ledger,P(133),7*DAY-1)
             self.event(ledger,P(133),7*DAY)
+
+    def test_rolling_quota_never_ages_from_pre_send_intent_when_completion_is_later(self):
+        with self.open_new() as ledger:
+            p=P(1,host="same.gov.tw")
+            ledger.claim_pending(plan=p,seq=0,clock=C(0))
+            self.finish(ledger,p,0,90,proceed=False)
+            for i in range(2,5):
+                self.event(ledger,P(i,host="same.gov.tw"),90+(i-1)*10)
+            with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                self.event(ledger,P(5,host="same.gov.tw"),DAY+89)
+            self.event(ledger,P(5,host="same.gov.tw"),DAY+90)
+
+    def test_selection_required_before_second_host_and_detail_must_match_exact_id(self):
+        with self.open_new() as ledger:
+            a=P(1,detail=True)
+            ledger.claim_pending(plan=a,seq=0,clock=C(0))
+            with self.assertRaisesRegex(ValueError,"OD_LIST_DETAIL_SELECTION"):
+                self.finish(ledger,a,0,0,selected_list_id="Untrusted")
+            self.finish(ledger,a,0,0)
+            ledger.claim_pending(plan=a,seq=1,clock=C(10))
+            self.finish(ledger,a,1,10)
+            with self.assertRaisesRegex(ValueError,"OD_LIST_DETAIL_SELECTION"):
+                ledger.claim_pending(plan=a,seq=2,clock=C(20))
+            self.assertEqual(ledger.readback()[-1]["role"],"LIST")
+            b=P(2,detail=True)
+            for seq in range(3):
+                t=20+seq*10
+                ledger.claim_pending(plan=b,seq=seq,clock=C(t))
+                self.finish(ledger,b,seq,t,selected_list_id="Valid-99" if seq==1 else None)
+            for wrong in ("valid-99","Valid-98"):
+                with self.assertRaisesRegex(ValueError,"OD_SAME_ID_REQUIRED"):
+                    ledger.claim_pending(plan=b,seq=3,clock=C(50),detail_id=wrong)
+            self.assertEqual(ledger.claim_pending(plan=b,seq=3,clock=C(50),
+                                                 detail_id="Valid-99")["role"],"DETAIL")
 
     def test_alias_gates_and_manifest_sequence_mutation(self):
         with self.open_new() as ledger:

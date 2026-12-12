@@ -3070,12 +3070,17 @@ class GovOpenDataLedger:
                         role TEXT NOT NULL, host TEXT NOT NULL, url TEXT NOT NULL,
                         possible_upper INTEGER NOT NULL, min_gap INTEGER NOT NULL CHECK (min_gap>=10),
                         completed_upper INTEGER, receipt TEXT, proceed INTEGER CHECK (proceed IN (0,1)),
+                        selected_id_sha256 TEXT,
                         retry_after_upper INTEGER,
                         UNIQUE (dataset, seq));
-                    CREATE INDEX intent_quota ON intents(possible_upper, host);
+                    CREATE INDEX intent_quota ON intents(MAX(possible_upper,
+                                                   COALESCE(completed_upper,possible_upper)), host);
+                    PRAGMA user_version=2;
                 """)
                 expected_id = secrets.token_hex(32)
                 self._db.execute("INSERT INTO meta VALUES (1,?,?,?)", (expected_id, pin, fingerprint))
+            _gov_od_require(self._db.execute("PRAGMA user_version").fetchone() == (2,),
+                            "OD_LEDGER_SCHEMA_READBACK_REQUIRED_HOLD")
             meta = self._db.execute("SELECT ledger_id,activation_pin,root_pin FROM meta WHERE singleton=1").fetchone()
             _gov_od_require(meta == (expected_id, pin, fingerprint)
                      and self._db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
@@ -3139,6 +3144,8 @@ class GovOpenDataLedger:
         else:
             _gov_od_require(detail_id is None, "OD_UNEXPECTED_DETAIL_ID")
         host = _gov_od_host(url)
+        _gov_od_require(role != "DETAIL" or url not in {plan.list_url, f"https://{host}/robots.txt"},
+                        "OD_DUPLICATE_URL_HOLD")
         plan_pin = plan.identity_hash()
         db = self._db
         db.execute("BEGIN IMMEDIATE")
@@ -3156,6 +3163,16 @@ class GovOpenDataLedger:
                     _gov_od_require((previous_dataset, previous_seq, old_pin, old_session, allowed)
                              == (plan.dataset, seq - 1, plan_pin, self._session, 1),
                              "OD_NO_CONTINUATION_HOLD")
+                if seq > 1:
+                    selection = db.execute("""
+                        SELECT selected_id_sha256 FROM intents WHERE dataset=? AND seq=1
+                          AND role='LIST' AND manifest_pin=? AND session=? AND proceed=1
+                    """, (plan.dataset,plan_pin,self._session)).fetchone()
+                    _gov_od_require(selection is not None and _gov_od_digest(selection[0]),
+                                    "OD_LIST_DETAIL_SELECTION_HOLD")
+                    if role == "DETAIL":
+                        _gov_od_require(selection[0] == _gov_od_hash(detail_id),
+                                        "OD_SAME_ID_REQUIRED")
                 _gov_od_require(clock.lower >= max(possible, completed) + max(old_gap, plan.minimum_interval),
                          "OD_DELAY_OR_CLOCK_ROLLBACK_HOLD")
             else:
@@ -3169,10 +3186,14 @@ class GovOpenDataLedger:
             """, (host,)).fetchone()
             _gov_od_require(last_host_gap is None or clock.lower >= last_host_gap, "OD_HOST_DELAY_HOLD")
             _gov_od_require(retry_until is None or clock.lower >= retry_until, "OD_RETRY_AFTER_HOLD")
+            # The request can be sent after PENDING but no later than its
+            # receipt. Without a trusted send time, age from the later bound.
             c_24, c_7, c_host = db.execute("""
-                SELECT COALESCE(SUM(possible_upper > ?), 0), COUNT(*),
-                       COALESCE(SUM(possible_upper > ? AND host = ?), 0)
-                FROM intents WHERE possible_upper > ?
+                SELECT COALESCE(SUM(latest_possible > ?), 0), COUNT(*),
+                       COALESCE(SUM(latest_possible > ? AND host = ?), 0)
+                FROM (SELECT MAX(possible_upper,COALESCE(completed_upper,possible_upper))
+                             AS latest_possible, host FROM intents)
+                WHERE latest_possible > ?
             """, (clock.lower-DAY, clock.lower-DAY, host, clock.lower-7*DAY)).fetchone()
             _gov_od_require(c_24 < MAX_GLOBAL_24H and c_7 < MAX_GLOBAL_7D and c_host < MAX_HOST_24H,
                      "OD_ROLLING_QUOTA_HOLD")
@@ -3189,8 +3210,13 @@ class GovOpenDataLedger:
                 "possible_upper": clock.upper, "production_authority": False}
 
     def leave_receipt(self, *, dataset, seq, clock, receipt_sha256, proceed,
-                      retry_after_upper=None, observed_min_gap=None):
+                      retry_after_upper=None, observed_min_gap=None, selected_list_id=None):
         """The collector archives before this call and converts Retry-After to UTC.
+
+        Supply selected_list_id only when validated against the archived LIST
+        linked by receipt_sha256. Absence permits LIST preservation but cannot
+        authorize even a DETAIL-host robots attempt. This offline journal
+        binds selection; it does not attest the collector or original bytes.
 
         An absent/indeterminate 429 cooldown must be handled by the production
         provider's STOP scope; this optional field records an attested bound.
@@ -3203,21 +3229,26 @@ class GovOpenDataLedger:
         _gov_od_require(observed_min_gap is None or (type(observed_min_gap) is int
                         and observed_min_gap >= MIN_INTERVAL and proceed),
                         "OD_OBSERVED_SPACING_HOLD")
+        _gov_od_require(selected_list_id is None or (proceed and seq == 1
+                        and isinstance(selected_list_id,str)
+                        and _gov_od_EVENT_ID.fullmatch(selected_list_id)), "OD_LIST_DETAIL_SELECTION_HOLD")
+        selected_pin = None if selected_list_id is None else _gov_od_hash(selected_list_id)
         db = self._db
         db.execute("BEGIN IMMEDIATE")
         try:
             last = db.execute("""
-                SELECT serial,dataset,seq,session,possible_upper,completed_upper
+                SELECT serial,dataset,seq,session,possible_upper,completed_upper,role
                 FROM intents ORDER BY serial DESC LIMIT 1
             """).fetchone()
             _gov_od_require(last is not None and last[1:4] == (dataset,seq,self._session)
                      and last[5] is None and clock.lower >= last[4], "OD_RECEIPT_FENCE_HOLD")
+            _gov_od_require(selected_pin is None or last[6] == "LIST", "OD_LIST_DETAIL_SELECTION_HOLD")
             db.execute("""
                 UPDATE intents SET completed_upper=?, receipt=?, proceed=?, retry_after_upper=?,
-                                   min_gap=MAX(min_gap,?)
+                                   min_gap=MAX(min_gap,?), selected_id_sha256=?
                 WHERE serial=?
             """, (clock.upper, receipt_sha256, int(proceed), retry_after_upper,
-                  observed_min_gap or MIN_INTERVAL, last[0]))
+                  observed_min_gap or MIN_INTERVAL, selected_pin, last[0]))
             db.commit()
         except BaseException:
             db.rollback()
