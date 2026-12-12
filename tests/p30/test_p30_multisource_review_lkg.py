@@ -1744,5 +1744,478 @@ class OpenDataListOnlyCandidate(unittest.TestCase):
                 self.assertEqual(dest.read_text(), payload)
 
 
+from scripts.p30_multisource_review_lkg import (
+    DAY, TRIAL, FirstCapturePlan, GovOpenDataLedger, PilotActivation, TrustedClockBounds,
+    government_open_data_admission, review_government_open_data_robots,
+)
+
+import unittest
+from unittest.mock import patch
+
+
+
+LIST = "https://data.example.gov/api/events?page=0"
+ROBOTS = "https://data.example.gov/robots.txt"
+
+
+def packet(status=200, *, raw=b"User-agent: *\nDisallow:\n", headers=None, **changes):
+    reply = {"status": status, "body": raw,
+             "headers": {"Content-Type": "text/plain"} if headers is None else headers,
+             "url": ROBOTS, "redirected": False, "route_verified": True}
+    reply.update(changes)
+    return {"endpoint_url": LIST, "approved_url": LIST,
+            "endpoint_kind": "OFFICIAL_OPEN_API", "reply": reply,
+            "official_route_verified": True, "access_and_reuse_verified": True,
+            "prior_denial_clear": True, "clean_missing_verified": True}
+
+
+class GovOpenDataRobotsTest(unittest.TestCase):
+    def check(self, expected, state="HOLD", **case):
+        result = review_government_open_data_robots(**case)
+        self.assertEqual((result["state"], result["reason"]), (state, expected))
+        self.assertIs(result["live_get_allowed"], False)
+        return result
+
+    def test_clean_404_only_allows_robots_opinion(self):
+        result = self.check("GOV_OD_MACHINE_ROBOTS_CLEAN_404", "ROBOTS_ONLY_PASS",
+                            **packet(404, raw=b"404 Not Found\n"))
+        self.assertEqual(result["spacing_seconds"], 10)
+        self.check("GOV_OD_MACHINE_ROBOTS_CLEAN_404", "ROBOTS_ONLY_PASS",
+                   **dict(packet(404, raw=b"", headers={}), endpoint_kind="OFFICIAL_OPEN_DOWNLOAD"))
+
+    def test_404_is_strict_and_preserves_ordinary_html_hold(self):
+        baseline = packet(404, raw=b"not found")
+        for changed in ({"clean_missing_verified": False}, {"clean_missing_verified": "true"},
+                        {"endpoint_kind": "HTML_DETAIL"}, {"endpoint_kind": "UNKNOWN"}):
+            with self.subTest(changed=changed):
+                self.check("GOV_OD_ROBOTS_404_UNVERIFIED", **(baseline | changed))
+        for headers in ({"Content-Type": "text/html"}, {"Content-Type": "text/plain", "Via": "cache"},
+                        {"Content-Type": "text/plain", "Age": "30"},
+                        {"Content-Type": "text/plain", "Retry-After": "300"},
+                        {"Content-Type": "text/plain", "Content-Encoding": "gzip"}):
+            with self.subTest(headers=headers):
+                self.check("GOV_OD_ROBOTS_404_UNVERIFIED",
+                           **packet(404, raw=b"not found", headers=headers))
+        self.check("GOV_OD_ROBOTS_404_UNVERIFIED", **packet(404, raw=b"proxy supplied this page"))
+
+    def test_masked_rejections_are_explicit_stops(self):
+        for status in (200, 404):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_MASKED_REJECTION", "STOP", **packet(
+                    status, raw=b"<html>Verify you are human</html>"))
+                self.check("GOV_OD_ROBOTS_REJECTED", "STOP", **packet(
+                    status, raw=b"", headers={"cf-mitigated": "challenge"}))
+
+    def test_401_403_and_terms_are_rejections(self):
+        for status in (401, 403, 407, 451, 511):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_REJECTED", "STOP", **packet(status, raw=b""))
+        self.check("GOV_OD_ENDPOINT_KNOWN_DENY", "STOP",
+                   **dict(packet(404, raw=b""), known_policy_deny=True))
+
+    def test_429_ends_round_and_preserves_retry_after(self):
+        result = self.check("GOV_OD_ROBOTS_RATE_LIMITED", "STOP",
+                            **packet(429, raw=b"", headers={"Retry-After": "300"}))
+        self.assertEqual(result["retry_after"], "300")
+        self.assertIsNone(result["spacing_seconds"])
+
+    def test_unreachable_network_and_unrecognized_http_hold(self):
+        for status in (500, 502, 503, 504):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_UNREACHABLE", **packet(status))
+        for failure in ("DNS", "TLS", "TIMEOUT"):
+            with self.subTest(failure=failure):
+                self.check("GOV_OD_ROBOTS_UNREACHABLE",
+                           **packet(None, transport_error=failure))
+        for status in (400, 408, 410):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_RESPONSE_UNEXPECTED", **packet(status))
+
+    def test_robots_must_be_same_exact_authority_and_unredirected(self):
+        for bad in ({"url": "https://www.example.gov/robots.txt"},
+                    {"url": ROBOTS + "?next=1"}, {"route_verified": False},
+                    {"redirected": True}, {"redirected": None}):
+            with self.subTest(bad=bad):
+                self.check("GOV_OD_ROBOTS_AUTHORITY_OR_ROUTE_UNVERIFIED", **packet(**bad))
+        self.check("GOV_OD_ROBOTS_REDIRECT",
+                   **packet(301, headers={"Location": "https://else.example/robots.txt"}))
+        self.check("GOV_OD_ROBOTS_REDIRECT", **packet(200, headers={"Refresh": "10"}))
+
+    def test_4xx_permission_is_not_inferred_from_unverified_licence_or_history(self):
+        for changed in ({"approved_url": LIST + "&signed=1"},
+                        {"official_route_verified": False},
+                        {"access_and_reuse_verified": None}, {"prior_denial_clear": False}):
+            with self.subTest(changed=changed):
+                self.check("GOV_OD_ENDPOINT_OR_TERMS_UNVERIFIED",
+                           **(packet(404, raw=b"") | changed))
+
+    def test_robots_honors_group_merging_specificity_and_stricter_delay(self):
+        raw = (b"User-agent: *\nDisallow: /\n"
+               b"User-agent: EventRadarSourceReview\nDisallow: /api/\n"
+               b"Sitemap: https://irrelevant.example/sitemap.xml\n"
+               b"User-agent: eventradarsourcereview\nAllow: /api/events\n"
+               b"Crawl-delay: 28\nRequest-rate: 2/61\n")
+        result = self.check("GOV_OD_ROBOTS_RULES_CHECKED", "ROBOTS_ONLY_PASS", **packet(raw=raw))
+        self.assertEqual(result["spacing_seconds"], 31)
+        self.check("GOV_OD_ROBOTS_RULE_DISALLOW", "STOP",
+                   **packet(raw=raw + b"\nDisallow: /api/events?page=0$\n"))
+
+    def test_extension_directives_do_not_split_standard_user_agent_group(self):
+        raw = (b"User-agent: EventRadarSourceReview\nCrawl-delay: 20\n"
+               b"User-agent: OtherBot\nDisallow: /api\n")
+        self.check("GOV_OD_ROBOTS_RULE_DISALLOW", "STOP", **packet(raw=raw))
+
+    def test_robots_rate_uses_closed_rolling_window_spacing(self):
+        raw = b"User-agent: *\nDisallow:\nRequest-rate: 2/60\n"
+        result = self.check("GOV_OD_ROBOTS_RULES_CHECKED", "ROBOTS_ONLY_PASS", **packet(raw=raw))
+        self.assertEqual(result["spacing_seconds"], 31)
+
+    def test_robots_wildcards_end_anchor_query_and_percent_normalization(self):
+        base = b"User-agent: *\n"
+        for rule in (b"/api/*v*ts?page=0$", b"/api/%65vents?", b"/api/events"):
+            with self.subTest(rule=rule):
+                self.check("GOV_OD_ROBOTS_RULE_DISALLOW", "STOP",
+                           **packet(raw=base + b"Disallow: " + rule))
+        self.check("GOV_OD_ROBOTS_RULES_CHECKED", "ROBOTS_ONLY_PASS",
+                   **packet(raw=base + b"Disallow: /api/events$"))
+
+    def test_robots_malformed_fails_closed_without_obscuring_disallow(self):
+        for raw, reason in ((b"", "GOV_OD_ROBOTS_BODY_SIZE_HOLD"),
+                            (b"hello", "GOV_OD_ROBOTS_AMBIGUOUS_DIRECTIVE_HOLD"),
+                            (b"\xff", "GOV_OD_ROBOTS_ENCODING_HOLD"),
+                            (b"Sitemap: https://x.example/map", "GOV_OD_ROBOTS_GROUP_MISSING_HOLD"),
+                            (b"User-agent: *\nCrawl-delay: 30.5", "GOV_OD_ROBOTS_DELAY_FORMAT_HOLD"),
+                            (b"User-agent: *\nDisallow: /api/a%ZZ", "GOV_OD_ROBOTS_PERCENT_ENCODING_HOLD")):
+            with self.subTest(raw=raw):
+                self.check(reason, **packet(raw=raw))
+
+    def test_pre_activation_never_egresses_even_when_presented_with_clean_receipt(self):
+        with patch("socket.socket", side_effect=AssertionError("network prohibited")), patch(
+                "socket.getaddrinfo", side_effect=AssertionError("DNS prohibited")):
+            for case in (packet(), packet(404, raw=b""), packet(403)):
+                with self.subTest(case=case["reply"]["status"]):
+                    result = government_open_data_admission(**case)
+                    self.assertEqual(result["decision"], "HOLD_GOV_OD_PILOT_NOT_ACTIVATED")
+                    self.assertFalse(result["pilot_active"])
+                    self.assertFalse(result["live_get_allowed"])
+                    self.assertEqual((result["native_get"], result["source_claims"],
+                                      result["published_delta"]), (0, 0, 0))
+
+
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+BASE = 1_800_000_000
+ACT = PilotActivation(BASE, BASE + TRIAL, "a"*64, "b"*64, "c"*64)
+RECEIPT = "d"*64
+
+
+def C(delta, upper_offset=0):
+    return TrustedClockBounds(BASE + delta, BASE + delta + upper_offset)
+
+
+def P(i, *, host=None, detail=False, gap=10):
+    return FirstCapturePlan(f"gov:{i}", "e"*64, f"https://{host or f'h{i}.gov.tw'}/api/events?page=0",
+                            "https://detail.gov.tw/api/events/" if detail else None, gap)
+
+
+class LedgerTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "private"
+        self.root.mkdir(mode=0o700)
+        self.net_guard = patch.object(socket, "socket", side_effect=AssertionError("network forbidden"))
+        self.net_guard.start()
+        self.addCleanup(self.net_guard.stop)
+
+    def open_new(self):
+        return GovOpenDataLedger(self.root, ACT, bootstrap_offline=True)
+
+    @staticmethod
+    def finish(ledger, plan, seq, when, proceed=True):
+        ledger.leave_receipt(dataset=plan.dataset, seq=seq, clock=C(when), receipt_sha256=RECEIPT, proceed=proceed)
+
+    def event(self, ledger, plan, when, stop=True):
+        result = ledger.claim_pending(plan=plan, seq=0, clock=C(when))
+        self.finish(ledger, plan, 0, when, not stop)
+        self.assertFalse(result["production_authority"])
+        return result
+
+    def test_absent_record_missing_db_wrong_activation_and_outside_window(self):
+        with self.assertRaisesRegex(ValueError, "OD_NOT_ACTIVE"):
+            GovOpenDataLedger(self.root, None)
+        with self.assertRaisesRegex(ValueError, "OD_MISSING_LEDGER"):
+            GovOpenDataLedger(self.root, ACT, expected_id="a"*64)
+        with self.open_new() as ledger:
+            for clock in (C(-1), C(TRIAL), C(TRIAL-3,3), C(0,6), TrustedClockBounds(True,1)):
+                with self.assertRaisesRegex(ValueError, "OD_CLOCK_HOLD"):
+                    ledger.claim_pending(plan=P(1), seq=0, clock=clock)
+            self.assertEqual(ledger.readback(), [])
+            ledger_id = ledger.ledger_id
+        with self.assertRaisesRegex(ValueError, "OD_LEDGER_IDENTITY"):
+            GovOpenDataLedger(self.root, PilotActivation(BASE+1,BASE+1+TRIAL,"a"*64,"b"*64,"c"*64),
+                              expected_id=ledger_id)
+        with self.assertRaisesRegex(ValueError, "OD_ACTIVATION_HOLD"):
+            GovOpenDataLedger(self.root, PilotActivation(BASE,BASE+TRIAL+1,"a"*64,"b"*64,"c"*64),
+                              expected_id=ledger_id)
+
+    def test_exact_four_stage_sequence_and_historical_no_replay(self):
+        plan = P(1, detail=True)
+        with self.open_new() as ledger:
+            expected = ["https://h1.gov.tw/robots.txt","https://h1.gov.tw/api/events?page=0",
+                        "https://detail.gov.tw/robots.txt","https://detail.gov.tw/api/events/Abc-23"]
+            for seq, url in enumerate(expected):
+                t = seq*12
+                args = {"detail_id":"Abc-23"} if seq==3 else {}
+                row = ledger.claim_pending(plan=plan, seq=seq, clock=C(t), **args)
+                self.assertEqual(row["url"], url)
+                self.assertEqual(ledger.readback()[-1]["state"], "PENDING")
+                self.finish(ledger,plan,seq,t)
+            for seq in (0,4):
+                with self.assertRaisesRegex(ValueError, "OD_(CONSUMED|SEQUENCE)"):
+                    ledger.claim_pending(plan=plan, seq=seq, clock=C(DAY*3))
+            with self.assertRaisesRegex(ValueError, "OD_CONSUMED_DATASET"):
+                ledger.claim_pending(plan=P(1,host="newhost.gov.tw"), seq=0, clock=C(3*DAY))
+            self.assertEqual(len(ledger.readback()),4)
+
+    def test_detail_authority_refusal_preserves_list_and_stops_detail(self):
+        plan = P(1, detail=True)
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+            r = ledger.claim_pending(plan=plan, seq=0, clock=C(0))
+            self.assertEqual(r["role"], "ROBOTS")
+            self.finish(ledger, plan, 0, 0)
+            r = ledger.claim_pending(plan=plan, seq=1, clock=C(10))
+            self.assertEqual(r["role"], "LIST")
+            self.finish(ledger, plan, 1, 10)
+            r = ledger.claim_pending(plan=plan, seq=2, clock=C(20))
+            self.assertEqual(r["url"], "https://detail.gov.tw/robots.txt")
+            ledger.leave_receipt(dataset=plan.dataset, seq=2, clock=C(20),
+                                 receipt_sha256="f"*64, proceed=False)
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=plan, seq=3, clock=C(30), detail_id="same-123")
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            rows = ledger.readback()
+            self.assertEqual([(r["role"],r["state"]) for r in rows],
+                             [("ROBOTS","PROCEED_RECORDED"),("LIST","PROCEED_RECORDED"),
+                              ("ROBOTS","STOP_RECORDED")])
+            self.assertEqual(rows[1]["receipt_sha256"], RECEIPT)
+            with self.assertRaisesRegex(ValueError, "OD_CONSUMED_DATASET"):
+                ledger.claim_pending(plan=plan, seq=0, clock=C(30))
+
+    def test_same_authority_detail_has_only_one_robots_stage(self):
+        plan = FirstCapturePlan("gov:1", "e"*64, "https://h1.gov.tw/api/events?page=0",
+                                "https://h1.gov.tw/api/events/")
+        self.assertEqual(plan.stages(), [("ROBOTS","https://h1.gov.tw/robots.txt"),
+                                         ("LIST",plan.list_url),("DETAIL",plan.detail_prefix)])
+        with self.open_new() as ledger:
+            for seq, role in enumerate(("ROBOTS","LIST","DETAIL")):
+                r = ledger.claim_pending(plan=plan, seq=seq, clock=C(seq*10),
+                                         detail_id="same-123" if role=="DETAIL" else None)
+                self.assertEqual(r["role"],role)
+                self.finish(ledger, plan, seq, seq*10)
+            self.assertEqual([r["role"] for r in ledger.readback()].count("ROBOTS"),1)
+
+    def test_unknown_pending_cannot_be_replayed_or_completed_after_restart(self):
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+            ledger.claim_pending(plan=P(1), seq=0, clock=C(0))
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            self.assertEqual(ledger.readback()[0]["state"],"PENDING")
+            for plan,seq in ((P(1),0),(P(1),1),(P(2),0)):
+                with self.assertRaisesRegex(ValueError, "OD_(CONSUMED|UNCERTAIN)"):
+                    ledger.claim_pending(plan=plan, seq=seq, clock=C(DAY*8))
+            with self.assertRaisesRegex(ValueError, "OD_RECEIPT_FENCE"):
+                self.finish(ledger,P(1),0,20)
+
+    def test_stop_fences_same_session_stage_and_restart_does_not_resume(self):
+        with self.open_new() as ledger:
+            ledger_id=ledger.ledger_id
+            self.event(ledger,P(1),0)
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=P(1), seq=1, clock=C(10))
+            self.event(ledger,P(2),10,stop=False)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=P(2), seq=1, clock=C(20))
+            self.event(ledger,P(3),20)
+
+    def test_private_store_no_second_writer_or_copy_to_other_inode(self):
+        with self.open_new() as ledger:
+            ledger_id=ledger.ledger_id
+            with self.assertRaisesRegex(ValueError, "OD_SECOND_WRITER"):
+                GovOpenDataLedger(self.root, ACT, expected_id=ledger_id)
+        cloned = self.root.parent/"copied"
+        shutil.copytree(self.root,cloned)
+        with self.assertRaisesRegex(ValueError, "OD_LEDGER_IDENTITY"):
+            GovOpenDataLedger(cloned, ACT, expected_id=ledger_id)
+        os.chmod(self.root,0o755)
+        with self.assertRaisesRegex(ValueError, "OD_PRIVATE_ROOT"):
+            GovOpenDataLedger(self.root, ACT, expected_id=ledger_id)
+
+    def test_actual_process_death_leaves_pending_and_blocks_restart(self):
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+        child = """
+import os,sys
+from scripts.p30_multisource_review_lkg import *
+a=PilotActivation(1800000000,1800000000+TRIAL,"a"*64,"b"*64,"c"*64)
+p=FirstCapturePlan("gov:1","e"*64,"https://h1.gov.tw/api/events?page=0")
+ledger=GovOpenDataLedger(sys.argv[1],a,expected_id=sys.argv[2])
+ledger.claim_pending(plan=p,seq=0,clock=TrustedClockBounds(1800000000,1800000000))
+os._exit(73)
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", child, str(self.root), ledger_id],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            self.assertEqual(ledger.readback()[0]["state"], "PENDING")
+            with self.assertRaisesRegex(ValueError, "OD_UNCERTAIN"):
+                self.event(ledger, P(2), DAY)
+
+    def test_429_cooldown_and_site_gap_survive_intervening_hosts(self):
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+            p = P(1, host="same.gov.tw", gap=100)
+            ledger.claim_pending(plan=p, seq=0, clock=C(0))
+            ledger.leave_receipt(dataset=p.dataset, seq=0, clock=C(0), receipt_sha256=RECEIPT,
+                                 proceed=False, retry_after_upper=BASE+400)
+            self.event(ledger,P(2),100)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            with self.assertRaisesRegex(ValueError, "OD_RETRY_AFTER_HOLD"):
+                self.event(ledger,P(3,host="same.gov.tw"),399)
+            self.event(ledger,P(3,host="same.gov.tw"),400)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            self.event(ledger,P(4,host="another.gov.tw",gap=100),500)
+            self.event(ledger,P(5),600)
+            # The global 10s floor is still active after a different authority.
+            with self.assertRaisesRegex(ValueError, "OD_DELAY"):
+                self.event(ledger,P(6,host="another.gov.tw"),608)
+
+    def test_root_and_file_aliases_rejected(self):
+        target = self.root/"unsafe"
+        target.touch()
+        (self.root/"od-ledger.db").symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "OD_LEDGER_PATH"):
+            self.open_new()
+
+    def test_clock_gap_uses_prior_completion_and_maximum_stricter_window(self):
+        with self.open_new() as ledger:
+            first=P(1,gap=25)
+            ledger.claim_pending(plan=first,seq=0,clock=C(0,2))
+            with self.assertRaisesRegex(ValueError,"OD_RECEIPT_FENCE"):
+                self.finish(ledger,first,0,1)
+            ledger.leave_receipt(dataset=first.dataset,seq=0,clock=C(4,2),receipt_sha256=RECEIPT,proceed=False)
+            with self.assertRaisesRegex(ValueError,"OD_DELAY"):
+                self.event(ledger,P(2),30)
+            self.event(ledger,P(2),31)
+
+    def test_per_origin_rolling_24_at_exact_boundary(self):
+        with self.open_new() as ledger:
+            for i in range(4):
+                self.event(ledger,P(i,host="same.gov.tw"),i*10)
+            with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                self.event(ledger,P(4,host="same.gov.tw"),DAY-1)
+            self.event(ledger,P(4,host="same.gov.tw"),DAY)
+
+    def test_global_24_and_week_roll_from_possible_upper_not_calendar_day(self):
+        with self.open_new() as ledger:
+            for d in range(3):
+                for n in range(8):
+                    self.event(ledger,P(8*d+n),d*DAY+n*10)
+                with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                    self.event(ledger,P(100+d),(d+1)*DAY-1)
+            with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                self.event(ledger,P(133),7*DAY-1)
+            self.event(ledger,P(133),7*DAY)
+
+    def test_alias_gates_and_manifest_sequence_mutation(self):
+        with self.open_new() as ledger:
+            for p in (P("123038"), P("7778"), P("tainex"), P(9,host="data.ntpc.gov.tw"),
+                      P(9,host="media.taiwan.net.tw"), P(9,host="userinfo@foo.gov.tw"),
+                      P(9,host="foo.gov.tw:444"), P(9,host="www.tainex.com.tw")):
+                with self.assertRaisesRegex(ValueError,"OD_(MANIFEST|ORIGIN)"):
+                    self.event(ledger,p,0)
+            self.assertFalse(ledger.readback())
+            self.event(ledger,P(1),0,stop=False)
+            with self.assertRaisesRegex(ValueError,"OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=P(1,host="newhost.gov.tw"), seq=1, clock=C(10))
+            ledger.claim_pending(plan=P(1), seq=1, clock=C(10))
+
+
+class GovOpenDataLedgerPolicyBindingTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "private-government"
+        self.root.mkdir(mode=0o700)
+        self.plan = P(100, host="independent.gov.tw")
+
+    def reply(self, *, body=b"User-agent: *\nCrawl-delay: 40\nDisallow:\n", status=200,
+              headers=None):
+        return dict(body=body, status=status, url=self.plan.stages()[0][1], redirected=False,
+                    route_verified=True, headers=headers or {"Content-Type": "text/plain"})
+
+    def bind(self, ledger, reply, plan=None):
+        from scripts.p30_multisource_review_lkg import bind_government_open_data_list_robots_rehearsal
+        return bind_government_open_data_list_robots_rehearsal(
+            ledger=ledger, plan=plan or self.plan, clock=C(1), reply=reply,
+            endpoint_kind="OFFICIAL_OPEN_API", archive_sha256=RECEIPT,
+            evidence={"official_route_verified": True, "access_and_reuse_verified": True,
+                      "prior_denial_clear": True, "clean_missing_verified": True})
+
+    def test_robots_acceptance_keeps_discovered_rate_past_durable_receipt(self):
+        with GovOpenDataLedger(self.root, ACT, bootstrap_offline=True) as ledger:
+            ledger.claim_pending(plan=self.plan, seq=0, clock=C(0))
+            result = self.bind(ledger, self.reply())
+            self.assertEqual(result["state"], "ROBOTS_ONLY_PASS")
+            self.assertFalse(result["live_get_allowed"])
+            self.assertFalse(result["pilot_active"])
+            self.assertEqual(ledger.readback()[0]["receipt_sha256"], RECEIPT)
+            with self.assertRaisesRegex(ValueError, "OD_DELAY"):
+                ledger.claim_pending(plan=self.plan, seq=1, clock=C(40))
+            self.assertEqual(ledger.claim_pending(plan=self.plan, seq=1, clock=C(41))["role"], "LIST")
+            ledger.leave_receipt(dataset=self.plan.dataset, seq=1, clock=C(42),
+                                 receipt_sha256=RECEIPT, proceed=False)
+            local = P(101, host="independent.gov.tw")
+            with self.assertRaisesRegex(ValueError, "OD_DELAY|OD_HOST_DELAY"):
+                ledger.claim_pending(plan=local, seq=0, clock=C(60))
+            self.assertEqual(ledger.claim_pending(plan=local, seq=0, clock=C(82))["role"], "ROBOTS")
+
+    def test_wrong_plan_cannot_complete_and_soft_refusal_disallows_list(self):
+        with GovOpenDataLedger(self.root, ACT, bootstrap_offline=True) as ledger:
+            ledger.claim_pending(plan=self.plan, seq=0, clock=C(0))
+            with self.assertRaisesRegex(ValueError, "OD_ROBOTS_INTENT_BINDING"):
+                self.bind(ledger, self.reply(), plan=P(777))
+            self.assertEqual(ledger.readback()[0]["state"], "PENDING")
+            reply = self.reply(body=b"<html><title>Request Rejected</title></html>",
+                               headers={"Content-Type": "text/html"})
+            self.assertEqual(self.bind(ledger, reply)["state"], "STOP")
+            self.assertEqual(ledger.readback()[0]["state"], "STOP_RECORDED")
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=self.plan, seq=1, clock=C(120))
+            with self.assertRaisesRegex(ValueError, "OD_RETRY_AFTER"):
+                ledger.claim_pending(plan=P(99, host="independent.gov.tw"), seq=0, clock=C(120))
+
+    def test_429_missing_recovery_deadline_persists_host_quarantine(self):
+        with GovOpenDataLedger(self.root, ACT, bootstrap_offline=True) as ledger:
+            ledger.claim_pending(plan=self.plan, seq=0, clock=C(0))
+            self.assertEqual(self.bind(ledger, self.reply(status=429))["state"], "STOP")
+            lid = ledger.ledger_id
+        with GovOpenDataLedger(self.root, ACT, expected_id=lid) as ledger:
+            self.assertEqual(ledger.readback()[0]["retry_after_upper"], 2**63-1)
+            with self.assertRaisesRegex(ValueError, "OD_RETRY_AFTER"):
+                ledger.claim_pending(plan=P(99, host="independent.gov.tw"), seq=0, clock=C(120))
+
+
 if __name__ == "__main__":
     unittest.main()

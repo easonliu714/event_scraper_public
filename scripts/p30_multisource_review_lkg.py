@@ -7,7 +7,13 @@ No field is promoted to formal ACCEPTED; exhibition periods are not showtimes.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import argparse
+import os
+import secrets
+import sqlite3
+import stat
 import base64
 import hashlib
 import json
@@ -2161,6 +2167,618 @@ def _tainex_native_capture_with_a2(repo_root, archive_id, gate):
         "lkg_promoted": False, "published": False,
         "commit_permitted": False,
     }
+
+
+# Government Open Data pilot offline policy/ledger core; no live provider.
+# Government Open Data pilot: this code evaluates offline evidence only. It is
+# intentionally not wired to any transport, Claim provider, or old one-shot.
+_OPEN_DATA_ROBOTS_AGENT = "EventRadarSourceReview"
+_OPEN_DATA_ROBOTS_CAP = 500 * 1024
+_OPEN_DATA_ROBOTS_REDIRECT = frozenset(("location", "refresh"))
+_OPEN_DATA_ROBOTS_BLOCK = frozenset(("www-authenticate", "proxy-authenticate",
+                                    "cf-mitigated", "x-captcha", "x-waf-block"))
+_OPEN_DATA_ROBOTS_UNRESERVED = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+
+def _open_data_robots_path(text):
+    if not text.startswith("/") or len(text) > 2048 or any(
+            ord(c) <= 32 or ord(c) == 127 or c == "\\" for c in text):
+        raise ValueError("GOV_OD_ROBOTS_PATH_FORMAT_HOLD")
+    output = []
+    pos = 0
+    while pos < len(text):
+        char = text[pos]
+        if char == "%":
+            pair = text[pos + 1:pos + 3]
+            if len(pair) != 2 or re.fullmatch(r"[0-9a-fA-F]{2}", pair) is None:
+                raise ValueError("GOV_OD_ROBOTS_PERCENT_ENCODING_HOLD")
+            char = chr(int(pair, 16))
+            output.append(char if char in _OPEN_DATA_ROBOTS_UNRESERVED else "%" + pair.upper())
+            pos += 3
+            continue
+        output.append(char if ord(char) < 128 else "".join(
+            f"%{octet:02X}" for octet in char.encode("utf-8")))
+        pos += 1
+    return "".join(output)
+
+
+def _open_data_robots_match(pattern, target):
+    anchored = pattern.endswith("$")
+    parts = (pattern[:-1] if anchored else pattern).split("*")
+    if len(parts) == 1:
+        return target == parts[0] if anchored else target.startswith(parts[0])
+    if not target.startswith(parts[0]):
+        return False
+    pos = len(parts[0])
+    end = len(target)
+    if anchored and parts[-1]:
+        if not target.endswith(parts[-1]):
+            return False
+        end -= len(parts[-1])
+        parts = parts[:-1]
+    for part in parts[1:]:
+        if part:
+            start = target.find(part, pos, end)
+            if start < 0:
+                return False
+            pos = start + len(part)
+    return pos <= end
+
+
+def _open_data_robots_rules(raw, target_path):
+    if not 0 < len(raw) <= _OPEN_DATA_ROBOTS_CAP:
+        raise ValueError("GOV_OD_ROBOTS_BODY_SIZE_HOLD")
+    try:
+        content = raw.decode("utf-8-sig", errors="strict")
+    except UnicodeError as exc:
+        raise ValueError("GOV_OD_ROBOTS_ENCODING_HOLD") from exc
+    if any(ord(c) < 32 and c not in "\r\n\t" or ord(c) == 127 for c in content):
+        raise ValueError("GOV_OD_ROBOTS_CONTROL_CHARACTER_HOLD")
+    agents = set()
+    directives = []
+    groups = []
+    saw_rep_rule = False
+    for source_line in re.split(r"\r\n|\r|\n", content):
+        line = source_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        key, sep, value = line.partition(":")
+        key, value = key.strip().lower(), value.strip()
+        if not sep or not re.fullmatch(r"[a-z][a-z0-9_-]*", key, re.ASCII):
+            raise ValueError("GOV_OD_ROBOTS_AMBIGUOUS_DIRECTIVE_HOLD")
+        if key == "user-agent":
+            if not re.fullmatch(r"\*|[a-zA-Z_-]+", value, re.ASCII):
+                raise ValueError("GOV_OD_ROBOTS_AGENT_FORMAT_HOLD")
+            # Extension records must not change standard group boundaries.
+            if saw_rep_rule:
+                groups.append((agents, directives))
+                agents, directives = set(), []
+                saw_rep_rule = False
+            agents.add(value.lower())
+        elif key in ("allow", "disallow", "crawl-delay", "request-rate") and agents:
+            directives.append((key, value))
+            saw_rep_rule |= key in ("allow", "disallow")
+    if agents:
+        groups.append((agents, directives))
+    if not groups:
+        raise ValueError("GOV_OD_ROBOTS_GROUP_MISSING_HOLD")
+    token = _OPEN_DATA_ROBOTS_AGENT.lower()
+    specific = [directives for agents, directives in groups if token in agents]
+    selected = specific or [directives for agents, directives in groups if "*" in agents]
+    matches = []
+    delay = 10
+    for group in selected:
+        for key, value in group:
+            if key in ("allow", "disallow") and value:
+                pattern = _open_data_robots_path(value)
+                if "$" in pattern[:-1]:
+                    raise ValueError("GOV_OD_ROBOTS_ANCHOR_FORMAT_HOLD")
+                if _open_data_robots_match(pattern, target_path):
+                    matches.append((len(pattern.rstrip("$").replace("*", "")), key))
+            elif key == "crawl-delay":
+                if not re.fullmatch(r"[0-9]{1,5}", value, re.ASCII):
+                    raise ValueError("GOV_OD_ROBOTS_DELAY_FORMAT_HOLD")
+                delay = max(delay, int(value))
+            elif key == "request-rate":
+                if not re.fullmatch(r"[1-9][0-9]{0,5}/[1-9][0-9]{0,5}", value, re.ASCII):
+                    raise ValueError("GOV_OD_ROBOTS_RATE_FORMAT_HOLD")
+                count, seconds = map(int, value.split("/"))
+                # Space strictly beyond the average interval so a closed
+                # rolling window cannot include another request at both ends.
+                delay = max(delay, seconds // count + 1)
+    if matches:
+        longest = max(rank for rank, _ in matches)
+        if any(rank == longest and key == "disallow" for rank, key in matches):
+            # When equally specific rules conflict, the pilot chooses the more
+            # conservative STOP instead of the RFC's recommended allow tie.
+            return False, delay
+    return True, delay
+
+
+def review_government_open_data_robots(
+        *, endpoint_url, approved_url, endpoint_kind, reply,
+        official_route_verified=False, access_and_reuse_verified=False,
+        prior_denial_clear=False, clean_missing_verified=False,
+        known_policy_deny=False):
+    """Return a robots policy opinion, never a permit to send a live request.
+
+    Boolean attestations describe *offline* cases for now. No untrusted caller
+    can use them to authorize egress. The future native provider must derive
+    all evidence independently and charge its immutable pre-egress ledger.
+    """
+    def decision(state, reason, *, spacing_seconds=None, retry_after=None):
+        return {"state": state, "reason": reason, "spacing_seconds": spacing_seconds,
+                "retry_after": retry_after, "live_get_allowed": False}
+
+    if known_policy_deny is True:
+        return decision("STOP", "GOV_OD_ENDPOINT_KNOWN_DENY")
+    if (official_route_verified is not True or access_and_reuse_verified is not True
+            or prior_denial_clear is not True or endpoint_url != approved_url):
+        return decision("HOLD", "GOV_OD_ENDPOINT_OR_TERMS_UNVERIFIED")
+    try:
+        if (not isinstance(endpoint_url, str)
+                or any(ord(c) < 33 or ord(c) == 127 or c == "\\" for c in endpoint_url)):
+            raise ValueError
+        endpoint = urlsplit(endpoint_url)
+        if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.port is not None
+                or endpoint.netloc != endpoint.hostname or endpoint.fragment
+                or "#" in endpoint_url or not re.fullmatch(
+                    r"[a-z0-9]+(?:[.-][a-z0-9]+)*", endpoint.hostname, re.ASCII)):
+            raise ValueError
+        target_path = _open_data_robots_path(endpoint.path
+                                              + ("?" + endpoint.query if endpoint.query else ""))
+    except (ValueError, UnicodeError):
+        return decision("HOLD", "GOV_OD_ENDPOINT_URL_INVALID")
+    expected_robots = "https://" + endpoint.netloc + "/robots.txt"
+    if not isinstance(reply, dict) or reply.get("transport_error") is not None:
+        return decision("HOLD", "GOV_OD_ROBOTS_UNREACHABLE")
+    if (reply.get("url") != expected_robots or reply.get("route_verified") is not True
+            or reply.get("redirected") is not False):
+        return decision("HOLD", "GOV_OD_ROBOTS_AUTHORITY_OR_ROUTE_UNVERIFIED")
+    status = reply.get("status")
+    headers = reply.get("headers")
+    if type(status) is not int or not isinstance(headers, dict):
+        return decision("HOLD", "GOV_OD_ROBOTS_RESPONSE_INVALID")
+    normalized = {}
+    for key, value in headers.items():
+        if (not isinstance(key, str) or key.lower() in normalized
+                or not re.fullmatch(r"[A-Za-z0-9-]+", key, re.ASCII)
+                or not isinstance(value, str) or len(value) > 2048
+                or any(c in value for c in "\r\n\0")):
+            return decision("HOLD", "GOV_OD_ROBOTS_RESPONSE_INVALID")
+        normalized[key.lower()] = value.strip()
+    if status == 429:
+        # Evidence only. The future runtime must validate the value and keep
+        # the attempt consumed. This never authorizes a retry.
+        return decision("STOP", "GOV_OD_ROBOTS_RATE_LIMITED",
+                        retry_after=normalized.get("retry-after"))
+    if status in (401, 403, 407, 451, 511) or _OPEN_DATA_ROBOTS_BLOCK & normalized.keys():
+        return decision("STOP", "GOV_OD_ROBOTS_REJECTED")
+    if 500 <= status <= 599:
+        return decision("HOLD", "GOV_OD_ROBOTS_UNREACHABLE")
+    if 300 <= status <= 399 or _OPEN_DATA_ROBOTS_REDIRECT & normalized.keys():
+        return decision("HOLD", "GOV_OD_ROBOTS_REDIRECT")
+    raw = reply.get("body")
+    media = normalized.get("content-type", "").split(";", 1)[0].strip().lower()
+    if not isinstance(raw, bytes) or len(raw) > _OPEN_DATA_ROBOTS_CAP:
+        return decision("HOLD", "GOV_OD_ROBOTS_BODY_INVALID")
+    if raw and (media in ("text/html", "application/xhtml+xml")
+                or raw.lstrip().startswith(b"<")
+                or raw.strip().lower() in (b"access denied", b"forbidden", b"captcha")):
+        markers = (b"access denied", b"request blocked", b"request rejected", b"captcha", b"sign in",
+                   b"login required", b"verify you are human", b"attention required")
+        if any(marker in raw.lower() for marker in markers) or raw.strip().lower() == b"forbidden":
+            return decision("STOP", "GOV_OD_ROBOTS_MASKED_REJECTION")
+    if status == 404:
+        if (endpoint_kind not in ("OFFICIAL_OPEN_API", "OFFICIAL_OPEN_DOWNLOAD")
+                or clean_missing_verified is not True
+                or normalized.get("via") is not None
+                or normalized.get("age", "0") != "0"
+                or normalized.get("retry-after") is not None
+                or normalized.get("content-encoding", "identity").lower() != "identity"
+                or not ((media == "" and not raw)
+                        or (media == "text/plain" and raw.strip().lower() in
+                            (b"", b"404", b"404 not found", b"not found")))):
+            return decision("HOLD", "GOV_OD_ROBOTS_404_UNVERIFIED")
+        return decision("ROBOTS_ONLY_PASS", "GOV_OD_MACHINE_ROBOTS_CLEAN_404",
+                        spacing_seconds=10)
+    if status != 200 or media != "text/plain":
+        return decision("HOLD", "GOV_OD_ROBOTS_RESPONSE_UNEXPECTED")
+    if normalized.get("content-encoding", "identity").lower() != "identity":
+        return decision("HOLD", "GOV_OD_ROBOTS_ENCODING_UNVERIFIED")
+    try:
+        allowed, delay = _open_data_robots_rules(raw, target_path)
+    except ValueError as exc:
+        return decision("HOLD", str(exc))
+    if not allowed:
+        return decision("STOP", "GOV_OD_ROBOTS_RULE_DISALLOW")
+    return decision("ROBOTS_ONLY_PASS", "GOV_OD_ROBOTS_RULES_CHECKED", spacing_seconds=delay)
+
+
+def government_open_data_admission(**evidence):
+    """Pre-activation classifier; no live transport or grant-consuming path."""
+    result = review_government_open_data_robots(**evidence)
+    return {"decision": "HOLD_GOV_OD_PILOT_NOT_ACTIVATED",
+            "robots": result, "pilot_active": False, "native_get": 0,
+            "source_claims": 0, "published_delta": 0, "live_get_allowed": False}
+
+
+DAY = 86_400
+TRIAL = 90 * DAY
+MAX_GLOBAL_24H = 8
+MAX_GLOBAL_7D = 24
+MAX_HOST_24H = 4
+MIN_INTERVAL = 10
+MAX_TRUSTED_CLOCK_SPAN = 5
+# Defense in depth: the live manifest provider must resolve further aliases.
+BLOCKED_DATASETS = frozenset({"7778", "123038", "tainex"})
+BLOCKED_HOSTS = frozenset({"media.taiwan.net.tw", "data.ntpc.gov.tw", "www.ntpc.gov.tw",
+                           "tainex.com.tw", "www.tainex.com.tw"})
+_gov_od_DIGEST = re.compile(r"[a-f0-9]{64}", re.ASCII)
+_gov_od_DATASET = re.compile(r"[a-z0-9][a-z0-9._:-]{0,95}", re.ASCII)
+_gov_od_EVENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}", re.ASCII)
+_gov_od_ORIGIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+gov\.tw", re.ASCII)
+
+
+def _gov_od_require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def _gov_od_digest(value):
+    return isinstance(value, str) and _gov_od_DIGEST.fullmatch(value) is not None
+
+
+def _gov_od_hash(data):
+    return hashlib.sha256(json.dumps(data, separators=(",", ":"), sort_keys=True)
+                          .encode("ascii")).hexdigest()
+
+
+def _gov_od_host(url):
+    _gov_od_require(isinstance(url, str) and 0 < len(url) <= 2048
+             and re.fullmatch(r"[!-~]+", url, re.ASCII) and "#" not in url
+             and "\\" not in url, "OD_URL_HOLD")
+    p = urlsplit(url)
+    _gov_od_require(p.scheme == "https" and _gov_od_ORIGIN.fullmatch(p.netloc) and p.path.startswith("/")
+             and p.netloc not in BLOCKED_HOSTS, "OD_ORIGIN_HOLD")
+    return p.netloc
+
+
+@dataclass(frozen=True)
+class PilotActivation:
+    effective_at: int
+    expires_at: int
+    policy_sha256: str
+    validation_sha256: str
+    verifier_readback_sha256: str
+
+    def receipt_hash(self):
+        hashes = (self.policy_sha256, self.validation_sha256, self.verifier_readback_sha256)
+        _gov_od_require(all(_gov_od_digest(v) for v in hashes) and len(set(hashes)) == 3
+                 and type(self.effective_at) is int and type(self.expires_at) is int
+                 and 0 < self.effective_at < self.expires_at == self.effective_at + TRIAL,
+                 "OD_ACTIVATION_HOLD")
+        return _gov_od_hash([self.effective_at, self.expires_at, *hashes])
+
+
+@dataclass(frozen=True)
+class TrustedClockBounds:
+    """Produced by the future trusted clock provider; test values are simulated."""
+
+    lower: int
+    upper: int
+
+    def check(self, activation):
+        _gov_od_require(type(self.lower) is int and type(self.upper) is int
+                 and activation.effective_at <= self.lower <= self.upper < activation.expires_at
+                 and self.upper - self.lower <= MAX_TRUSTED_CLOCK_SPAN, "OD_CLOCK_HOLD")
+
+
+@dataclass(frozen=True)
+class FirstCapturePlan:
+    """Canonical catalogue ID; exact payload URLs, or a single DETAIL ID suffix.
+
+    Only the manifest/provider, not this ledger, can attest real-world source
+    ownership, the licensed schema and alias closure. The detail ID is chosen
+    later by the collector from a verified LIST; the ledger binds its URL.
+    """
+
+    dataset: str
+    manifest_sha256: str
+    list_url: str
+    detail_prefix: str | None = None
+    minimum_interval: int = MIN_INTERVAL
+
+    def stages(self):
+        _gov_od_require(isinstance(self.dataset, str) and _gov_od_DATASET.fullmatch(self.dataset)
+                 and not any(part in BLOCKED_DATASETS for part in re.split(r"[._:-]", self.dataset))
+                 and _gov_od_digest(self.manifest_sha256) and type(self.minimum_interval) is int
+                 and self.minimum_interval >= MIN_INTERVAL, "OD_MANIFEST_HOLD")
+        data_host = _gov_od_host(self.list_url)
+        data_robots = "https://" + data_host + "/robots.txt"
+        _gov_od_require(self.list_url != data_robots, "OD_DUPLICATE_URL_HOLD")
+        # Persist the licensed LIST before approaching an independently optional
+        # DETAIL authority. Refusal there must not erase a valid LIST receipt.
+        stages = [("ROBOTS", data_robots), ("LIST", self.list_url)]
+        if self.detail_prefix is not None:
+            _gov_od_require(isinstance(self.detail_prefix, str) and self.detail_prefix.endswith(("/", "=")),
+                     "OD_DETAIL_PREFIX_HOLD")
+            detail_host = _gov_od_host(self.detail_prefix + "id")
+            if detail_host != data_host:
+                stages.append(("ROBOTS", "https://" + detail_host + "/robots.txt"))
+            stages.append(("DETAIL", self.detail_prefix))
+        return stages
+
+    def identity_hash(self):
+        return _gov_od_hash([self.dataset, self.manifest_sha256, self.minimum_interval, self.stages()])
+
+
+class GovOpenDataLedger:
+    """Private local single-executor receipt journal. Never use as a network lease.
+
+    A successful committed intent records possible egress, not proof of an
+    HTTP request. The first such row is the irrevocable dataset consumption.
+    A process crash leaves its PENDING row; reopening is readback-only until
+    a future independently validated disposition exists. No restore/replay API.
+    """
+
+    def __init__(self, root, activation, *, bootstrap_offline=False, expected_id=None):
+        try:
+            import fcntl
+        except ImportError as exc:
+            raise ValueError("OD_SINGLE_EXECUTOR_LOCK_UNAVAILABLE") from exc
+        _gov_od_require(isinstance(activation, PilotActivation), "OD_NOT_ACTIVE")
+        self._activation = activation
+        pin = activation.receipt_hash()
+        root = Path(root).absolute()
+        st = root.stat()
+        _gov_od_require(root.resolve(strict=True) == root and stat.S_ISDIR(st.st_mode)
+                 and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700,
+                 "OD_PRIVATE_ROOT_HOLD")
+        self._db = None
+        self._lock = os.open(root / ".od-ledger.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as e:
+                raise ValueError("OD_SECOND_WRITER_HOLD") from e
+            for name in (".od-ledger.lock", "od-ledger.db", "od-ledger.db-wal",
+                         "od-ledger.db-shm", "od-ledger.db-journal"):
+                self._validate_file(root / name)
+            dbpath = root / "od-ledger.db"
+            if bootstrap_offline is True:
+                _gov_od_require(expected_id is None and not any((root / f"od-ledger.db{f}").exists()
+                                                         for f in ("-wal", "-shm", "-journal")),
+                         "OD_BOOTSTRAP_HOLD")
+                fd = os.open(dbpath, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                os.close(fd)
+            else:
+                _gov_od_require(_gov_od_digest(expected_id) and dbpath.is_file(), "OD_MISSING_LEDGER_HOLD")
+            mode = "rw"
+            self._db = sqlite3.connect(dbpath.as_uri() + "?mode=" + mode, uri=True,
+                                       timeout=0, isolation_level=None)
+            self._db.execute("PRAGMA synchronous=FULL")
+            fingerprint = _gov_od_hash([st.st_dev, st.st_ino, st.st_uid])
+            if bootstrap_offline is True:
+                _gov_od_require(self._db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",),
+                         "OD_WAL_HOLD")
+                self._db.executescript("""
+                    CREATE TABLE meta (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+                        ledger_id TEXT NOT NULL, activation_pin TEXT NOT NULL,
+                        root_pin TEXT NOT NULL);
+                    CREATE TABLE intents (
+                        serial INTEGER PRIMARY KEY,
+                        dataset TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq BETWEEN 0 AND 3),
+                        manifest_pin TEXT NOT NULL, session TEXT NOT NULL,
+                        role TEXT NOT NULL, host TEXT NOT NULL, url TEXT NOT NULL,
+                        possible_upper INTEGER NOT NULL, min_gap INTEGER NOT NULL CHECK (min_gap>=10),
+                        completed_upper INTEGER, receipt TEXT, proceed INTEGER CHECK (proceed IN (0,1)),
+                        retry_after_upper INTEGER,
+                        UNIQUE (dataset, seq));
+                    CREATE INDEX intent_quota ON intents(possible_upper, host);
+                """)
+                expected_id = secrets.token_hex(32)
+                self._db.execute("INSERT INTO meta VALUES (1,?,?,?)", (expected_id, pin, fingerprint))
+            meta = self._db.execute("SELECT ledger_id,activation_pin,root_pin FROM meta WHERE singleton=1").fetchone()
+            _gov_od_require(meta == (expected_id, pin, fingerprint)
+                     and self._db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+                     and self._db.execute("PRAGMA quick_check").fetchone() == ("ok",),
+                     "OD_LEDGER_IDENTITY_OR_INTEGRITY_HOLD")
+            self.ledger_id = expected_id
+            self._session = secrets.token_hex(32)
+            _tainex_sync_directory(root)
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def _validate_file(path):
+        try:
+            st = path.lstat()
+        except FileNotFoundError:
+            return
+        _gov_od_require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                 and st.st_nlink == 1 and not st.st_mode & 0o077,
+                 "OD_LEDGER_PATH_HOLD")
+
+    def close(self):
+        try:
+            if self._db is not None:
+                self._db.close()
+                self._db = None
+        finally:
+            if self._lock is not None:
+                os.close(self._lock)
+                self._lock = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+    def readback(self):
+        """JSON-ready audit metadata; do not publicly expose private journal URLs."""
+        return [{"dataset": d, "seq": s, "role": role, "host": h,
+                 "possible_upper": p, "state": "PENDING" if c is None else (
+                     "PROCEED_RECORDED" if allowed else "STOP_RECORDED"),
+                 "completed_upper": c, "receipt_sha256": receipt, "retry_after_upper": retry}
+                for d,s,role,h,p,c,receipt,allowed,retry in self._db.execute("""
+                    SELECT dataset,seq,role,host,possible_upper,completed_upper,receipt,proceed,retry_after_upper
+                    FROM intents ORDER BY serial
+                """)]
+
+    def claim_pending(self, *, plan, seq, clock, detail_id=None):
+        _gov_od_require(isinstance(plan, FirstCapturePlan) and isinstance(clock, TrustedClockBounds)
+                 and type(seq) is int, "OD_BAD_INTENT")
+        clock.check(self._activation)
+        stages = plan.stages()
+        _gov_od_require(0 <= seq < len(stages) <= 4, "OD_SEQUENCE_HOLD")
+        role, url = stages[seq]
+        if role == "DETAIL":
+            _gov_od_require(isinstance(detail_id, str) and _gov_od_EVENT_ID.fullmatch(detail_id),
+                     "OD_SAME_ID_REQUIRED")
+            url += detail_id
+        else:
+            _gov_od_require(detail_id is None, "OD_UNEXPECTED_DETAIL_ID")
+        host = _gov_od_host(url)
+        plan_pin = plan.identity_hash()
+        db = self._db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            last = db.execute("""
+                SELECT dataset,seq,manifest_pin,session,possible_upper,completed_upper,proceed,min_gap
+                FROM intents ORDER BY serial DESC LIMIT 1
+            """).fetchone()
+            used = db.execute("SELECT COUNT(*) FROM intents WHERE dataset=?", (plan.dataset,)).fetchone()[0]
+            _gov_od_require(used == seq, "OD_CONSUMED_DATASET_OR_OUT_OF_SEQUENCE_HOLD")
+            if last:
+                previous_dataset, previous_seq, old_pin, old_session, possible, completed, allowed, old_gap = last
+                _gov_od_require(completed is not None, "OD_UNCERTAIN_NO_REPLAY_HOLD")
+                if seq:
+                    _gov_od_require((previous_dataset, previous_seq, old_pin, old_session, allowed)
+                             == (plan.dataset, seq - 1, plan_pin, self._session, 1),
+                             "OD_NO_CONTINUATION_HOLD")
+                _gov_od_require(clock.lower >= max(possible, completed) + max(old_gap, plan.minimum_interval),
+                         "OD_DELAY_OR_CLOCK_ROLLBACK_HOLD")
+            else:
+                _gov_od_require(seq == 0, "OD_NO_PRIOR_STAGE_HOLD")
+            # Preserve the previous authority's slower rate across another host's
+            # intervening requests. An observed 429 deadline likewise survives a
+            # new dataset or process session and is not reset at local midnight.
+            last_host_gap, retry_until, prior_host_rate = db.execute("""
+                SELECT MAX(MAX(possible_upper,completed_upper)+min_gap), MAX(retry_after_upper), MAX(min_gap)
+                FROM intents WHERE host=?
+            """, (host,)).fetchone()
+            _gov_od_require(last_host_gap is None or clock.lower >= last_host_gap, "OD_HOST_DELAY_HOLD")
+            _gov_od_require(retry_until is None or clock.lower >= retry_until, "OD_RETRY_AFTER_HOLD")
+            c_24, c_7, c_host = db.execute("""
+                SELECT COALESCE(SUM(possible_upper > ?), 0), COUNT(*),
+                       COALESCE(SUM(possible_upper > ? AND host = ?), 0)
+                FROM intents WHERE possible_upper > ?
+            """, (clock.lower-DAY, clock.lower-DAY, host, clock.lower-7*DAY)).fetchone()
+            _gov_od_require(c_24 < MAX_GLOBAL_24H and c_7 < MAX_GLOBAL_7D and c_host < MAX_HOST_24H,
+                     "OD_ROLLING_QUOTA_HOLD")
+            db.execute("""
+                INSERT INTO intents(dataset,seq,manifest_pin,session,role,host,url,possible_upper,min_gap)
+                VALUES (?,?,?,?,?,?,?,?,?)
+            """, (plan.dataset,seq,plan_pin,self._session,role,host,url,clock.upper,max(plan.minimum_interval, prior_host_rate or MIN_INTERVAL)))
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        # The exact URL comes from the committed transaction, not a second caller parameter.
+        return {"dataset": plan.dataset, "seq": seq, "role": role, "url": url,
+                "possible_upper": clock.upper, "production_authority": False}
+
+    def leave_receipt(self, *, dataset, seq, clock, receipt_sha256, proceed,
+                      retry_after_upper=None, observed_min_gap=None):
+        """The collector archives before this call and converts Retry-After to UTC.
+
+        An absent/indeterminate 429 cooldown must be handled by the production
+        provider's STOP scope; this optional field records an attested bound.
+        """
+        _gov_od_require(isinstance(clock, TrustedClockBounds) and type(proceed) is bool
+                 and type(seq) is int and _gov_od_digest(receipt_sha256), "OD_RECEIPT_FORMAT_HOLD")
+        clock.check(self._activation)
+        _gov_od_require(retry_after_upper is None or (type(retry_after_upper) is int and not proceed
+                 and clock.upper <= retry_after_upper <= 2**63-1), "OD_RETRY_AFTER_FORMAT_HOLD")
+        _gov_od_require(observed_min_gap is None or (type(observed_min_gap) is int
+                        and observed_min_gap >= MIN_INTERVAL and proceed),
+                        "OD_OBSERVED_SPACING_HOLD")
+        db = self._db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            last = db.execute("""
+                SELECT serial,dataset,seq,session,possible_upper,completed_upper
+                FROM intents ORDER BY serial DESC LIMIT 1
+            """).fetchone()
+            _gov_od_require(last is not None and last[1:4] == (dataset,seq,self._session)
+                     and last[5] is None and clock.lower >= last[4], "OD_RECEIPT_FENCE_HOLD")
+            db.execute("""
+                UPDATE intents SET completed_upper=?, receipt=?, proceed=?, retry_after_upper=?,
+                                   min_gap=MAX(min_gap,?)
+                WHERE serial=?
+            """, (clock.upper, receipt_sha256, int(proceed), retry_after_upper,
+                  observed_min_gap or MIN_INTERVAL, last[0]))
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+
+
+def bind_government_open_data_list_robots_rehearsal(*, ledger, plan, clock, reply, endpoint_kind,
+                                                    evidence, archive_sha256):
+    """Bind an offline archived robots receipt to the exact pending LIST authority.
+
+    This path never opens transport. Its booleans, UTC and archive digest are
+    rehearsal inputs, not authoritative production attestations. The detail
+    authority requires a separate receipt even when sharing a host/path policy.
+    """
+    _gov_od_require(type(ledger) is GovOpenDataLedger and type(plan) is FirstCapturePlan
+                    and type(evidence) is dict and isinstance(clock, TrustedClockBounds)
+                    and _gov_od_digest(archive_sha256), "OD_REHEARSAL_PACKET_HOLD")
+    endpoint = plan.list_url
+    data_robots = plan.stages()[0][1]
+    active = ledger._db.execute("""SELECT dataset,seq,role,url,manifest_pin,session,completed_upper
+        FROM intents ORDER BY serial DESC LIMIT 1""").fetchone()
+    _gov_od_require(active == (plan.dataset, 0, "ROBOTS", data_robots,
+                              plan.identity_hash(), ledger._session, None), "OD_ROBOTS_INTENT_BINDING_HOLD")
+    result = review_government_open_data_robots(
+        endpoint_url=endpoint, approved_url=endpoint, endpoint_kind=endpoint_kind, reply=reply,
+        official_route_verified=evidence.get("official_route_verified"),
+        access_and_reuse_verified=evidence.get("access_and_reuse_verified"),
+        prior_denial_clear=evidence.get("prior_denial_clear"),
+        clean_missing_verified=evidence.get("clean_missing_verified"),
+        known_policy_deny=evidence.get("known_policy_deny"))
+    proceed = result["state"] == "ROBOTS_ONLY_PASS"
+    retry = None
+    if result["reason"] == "GOV_OD_ROBOTS_RATE_LIMITED":
+        value = result["retry_after"]
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value, re.ASCII):
+            retry = clock.upper + int(value)
+        elif isinstance(value, str):
+            from email.utils import parsedate_to_datetime
+            try:
+                when = parsedate_to_datetime(value)
+                if when.utcoffset() is not None and when >= datetime.fromtimestamp(clock.upper, timezone.utc):
+                    retry = int(when.timestamp())
+            except (ValueError, OverflowError, TypeError, OSError):
+                pass
+        if retry is None:
+            # Missing or invalid value stays quarantined for this simulated
+            # ledger; no automatic retry/alternate dataset on this host.
+            retry = 2**63 - 1
+    elif result["reason"] in ("GOV_OD_ROBOTS_REJECTED", "GOV_OD_ROBOTS_MASKED_REJECTION"):
+        # Authority-wide rejection of robots is neither a clean 404 nor an
+        # invitation to retry under a different dataset on the same host.
+        retry = 2**63 - 1
+    ledger.leave_receipt(dataset=plan.dataset, seq=0, clock=clock, receipt_sha256=archive_sha256,
+                         proceed=proceed, retry_after_upper=retry,
+                         observed_min_gap=result["spacing_seconds"] if proceed else None)
+    return {**result, "pilot_active": False, "production_authority": False}
 
 
 if __name__ == "__main__":
