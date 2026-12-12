@@ -10339,3 +10339,8 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 
 - [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7653885897) exact `0d61451aceb9d983577d84f7bf4a6299164247a4` 只改既有 Source/Test；142 項阻網測試 PASS，[自然 CI 48989236279](https://github.com/easonliu714/event_scraper_public/actions/runs/48989236279) SUCCESS，Artifact 16622643473 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
 - 真實本機 Git expected-head 交易只允許同父版本的兩程序之一勝出；第三程序讀回，舊版不得續寫。這不是正式多主機帳本，也不重跑歷史 A1 或使用任何遠端來源。NEXT：確認權限隔離、正式帳本寫權、UTC 及獨立簽署，完成驗收前 90 天不啟用；#7778/#123038 NEVER_RERUN，TaiNEX HOLD，無正式資料或發布。
+
+### 2026-12-13 00:02 台北｜試行 UTC 簽署收據驗證（離線）
+
+- [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7655171965) exact `458003a27f48fa3f597eeca06d5c3450cebb64d0` 只改既有 Source/Test；143 項阻網測試 PASS。[自然 CI 48995053455](https://github.com/easonliu714/event_scraper_public/actions/runs/48995053455) SUCCESS，Artifact 16625442829 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
+- 時鐘回執綁單次挑戰、用途、啟用 ID 及帳本版本，簽署角色分離，以總延遲保守擴張 UTC 範圍。過期、錯版及換鍵拒絕，不覆蓋舊收據。正式持久帳本權限、可信 UTC 與獨立簽章身分未配置，90 天尚未起算。NEXT：限定正式權威的候選載體、隔離與非來源驗收。#7778/#123038 不重送，TaiNEX HOLD，無新來源活動、部署或發布。
