@@ -1309,5 +1309,79 @@ class TaiNEXNativeP0Collector(unittest.TestCase):
             urlopen.assert_not_called()
 
 
+
+
+
+class TaiNEXA2IntegratedAdmission(unittest.TestCase):
+    def test_sliding_boundary_starts_at_last_possible_or_response_not_reservation(self):
+        from scripts.p30_multisource_review_lkg import TaiNEXA2Ledger
+        with tempfile.TemporaryDirectory() as d, TaiNEXA2Ledger(d) as j:
+            def start(g, at, last):
+                j.intent(grant=g, seq=0, now_lower=at, possible_at=at+2,
+                         expires_at=at+60, imported_last=last)
+            with self.assertRaisesRegex(ValueError, "UNKNOWN_PRIOR_HISTORY"):
+                start("a"*64, 24000, None)
+            with self.assertRaisesRegex(ValueError, "SIX_HOUR_LAST_ATTEMPT"):
+                start("a"*64, 24000, 2401)
+            self.assertEqual(j.rows(), [])
+            start("a"*64, 24001, 2401)
+            j.complete("a"*64, 0, "c"*64, 24010, False)
+            with self.assertRaisesRegex(ValueError, "SIX_HOUR_LAST_ATTEMPT"):
+                start("b"*64, 45609, 2401)
+            start("b"*64, 45610, 2401)
+            self.assertEqual([r["possible_at"] for r in j.rows()], [24003, 45612])
+
+    def test_crash_on_the_candidate_entry_and_readback_cannot_replay(self):
+        import os
+        from scripts.p30_multisource_review_lkg import (
+            tainex_native_capture_once, verify_tainex_a2_rehearsal)
+        with tempfile.TemporaryDirectory() as d:
+            pid = os.fork()
+            if pid == 0:
+                tainex_native_capture_once(claim=None, repo_root=d, archive_id=None,
+                                           a2_rehearsal="crash")
+                os._exit(91)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 73)
+            row = tainex_native_capture_once(claim=None, repo_root=d, archive_id=None,
+                                            a2_rehearsal="recover")
+            raw = json.dumps(row, sort_keys=True).encode()
+            self.assertFalse(verify_tainex_a2_rehearsal(
+                raw, hashlib.sha256(raw).hexdigest())["native_get_allowed"])
+            with self.assertRaisesRegex(ValueError, "HANDOFF_DIGEST"):
+                verify_tainex_a2_rehearsal(raw, "0"*64)
+            with self.assertRaisesRegex(ValueError, "PENDING_CONSUMED_NO_REPLAY"):
+                tainex_native_capture_once(claim=None, repo_root=d, archive_id=None,
+                                           a2_rehearsal="crash")
+
+    def test_completed_step_does_not_allow_continuation_in_a_new_process_session(self):
+        from scripts.p30_multisource_review_lkg import TaiNEXA2Ledger
+        with tempfile.TemporaryDirectory() as d:
+            with TaiNEXA2Ledger(d) as j:
+                j.intent(grant="a"*64, seq=0, now_lower=24000, possible_at=24002,
+                         expires_at=24100, imported_last=2400)
+                j.complete("a"*64, 0, "b"*64, 24010, True)
+            with TaiNEXA2Ledger(d) as reopened:
+                with self.assertRaisesRegex(ValueError, "NO_CONTINUATION"):
+                    reopened.intent(grant="a"*64, seq=1, now_lower=24020, possible_at=24021,
+                                    expires_at=24100, imported_last=2400)
+                with self.assertRaisesRegex(ValueError, "CONSUMED_GRANT_NO_REPLAY"):
+                    reopened.intent(grant="a"*64, seq=0, now_lower=24020, possible_at=24021,
+                                    expires_at=24100, imported_last=2400)
+
+    def test_legacy_release_flags_and_caller_dict_are_not_a_provider(self):
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+        claim = {"source": "tainex", "native_get_allowed": True,
+                 "independent_cross_host_verified": True, "source_policy_verified": True,
+                 "source_request_budget": 3, "cleanup_allowed": False}
+        with tempfile.TemporaryDirectory() as d, patch.object(src, "TAINEX_OWNER_LIVE_GET_RELEASED", True), (
+                patch.object(src, "CLAIM_REAL_ENFORCEMENT_RELEASED", True)):
+            with self.assertRaisesRegex(ValueError, "A2_NATIVE_PROVIDER_NOT_CONFIGURED"):
+                src.tainex_native_capture_once(claim=claim, repo_root=d, archive_id="never")
+            with self.assertRaisesRegex(ValueError, "A2_NATIVE_PROVIDER_NOT_CONFIGURED"):
+                src._tainex_bounded_http_get(src.TAINEX_ROBOTS)
+            self.assertEqual(list(Path(d).iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

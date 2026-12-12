@@ -1016,6 +1016,8 @@ def _tainex_bounded_http_get(url):
     # official TaiNEX request while either real release Gate remains HOLD.
     if not (CLAIM_REAL_ENFORCEMENT_RELEASED and TAINEX_OWNER_LIVE_GET_RELEASED):
         raise ValueError("TAINEX_NATIVE_TRANSPORT_RELEASE_HOLD")
+    if TAINEX_A2_LIVE_PROVIDER is None:
+        raise ValueError("TAINEX_A2_NATIVE_PROVIDER_NOT_CONFIGURED_HOLD")
     from urllib.error import HTTPError, URLError
     from urllib.request import (Request, HTTPRedirectHandler, build_opener)
 
@@ -1438,8 +1440,229 @@ def verify_tainex_attempt_after_restart(repo_root, archive_id):
     }
 
 
+
+# A2 connects the collector entry to a fail-closed, idempotence-by-denial
+# ledger. This revision has no independently authenticated live provider.
+TAINEX_A2_LIVE_PROVIDER = None
+TAINEX_A2_INTERVAL = 6 * 3600
+TAINEX_A2_VERIFIER = "eventradar-dot-independent-readback-v1"
+TAINEX_A2_ROLES = ("ROBOTS", "LIST", "DETAIL")
+
+
+class TaiNEXA2Ledger:
+    """One device; durable operation journal, never self-authorizes source I/O.
+
+    Times supplied by the OFFLINE rehearsal are simulated. A live provider
+    must supply independently bound clock bounds, prior history and a consumed
+    grant expectation; this revision does not configure such a provider.
+    """
+    def __init__(self, root):
+        import fcntl
+        import os
+        import sqlite3
+        import stat
+        root = Path(root).absolute()
+        if (root.resolve(strict=True) != root or not root.is_dir()
+                or root.stat().st_uid != os.getuid()
+                or stat.S_IMODE(root.stat().st_mode) != 0o700):
+            raise ValueError("A2_PRIVATE_ROOT_HOLD")
+        self._fd = os.open(root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        self.db = None
+        try:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("A2_SECOND_PROCESS_HOLD") from exc
+            for name in ("ledger.db", "ledger.db-wal", "ledger.db-shm", ".lock"):
+                try:
+                    s = (root / name).lstat()
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid() or s.st_nlink != 1 or s.st_mode & 0o077:
+                    raise ValueError("A2_LEDGER_PATH_HOLD")
+            fd = os.open(root / "ledger.db", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+            self.db = sqlite3.connect(root / "ledger.db", isolation_level=None, timeout=0)
+            if self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                raise ValueError("A2_WAL_HOLD")
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS device (
+                    one INTEGER PRIMARY KEY CHECK(one=1), id TEXT NOT NULL, root_fingerprint TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS intents (
+                    grant TEXT NOT NULL, seq INTEGER NOT NULL, executor TEXT NOT NULL, role TEXT NOT NULL,
+                    owner_session TEXT NOT NULL,
+                    possible_at INTEGER NOT NULL, completed_at INTEGER, receipt TEXT, proceed INTEGER,
+                    PRIMARY KEY(grant, seq));
+            """)
+            import secrets
+            st = root.stat()
+            fingerprint = hashlib.sha256(f"{st.st_dev}:{st.st_ino}:{st.st_uid}".encode()).hexdigest()
+            self.db.execute("INSERT OR IGNORE INTO device VALUES(1,?,?)",
+                            (secrets.token_hex(32), fingerprint))
+            device, pinned_root = self.db.execute("SELECT id,root_fingerprint FROM device WHERE one=1").fetchone()
+            if pinned_root != fingerprint or self.db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise ValueError("A2_DEVICE_OR_LEDGER_INTEGRITY_HOLD")
+            self.device = device
+            self._session = secrets.token_hex(32)
+            _tainex_sync_directory(root)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        import os
+        try:
+            if self.db is not None:
+                self.db.close()
+        finally:
+            os.close(self._fd)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def rows(self):
+        keys = ("grant", "seq", "executor", "role", "possible_at", "completed_at", "receipt", "proceed")
+        return [dict(zip(keys, x)) for x in self.db.execute("SELECT grant,seq,executor,role,possible_at,completed_at,receipt,proceed FROM intents ORDER BY rowid")]
+
+    def intent(self, *, grant, seq, now_lower, possible_at, expires_at, imported_last):
+        # Current grant is "consumed" by existence of its FIRST intent, in
+        # the same commit. No reservation/preflight-only path sets LAST_ATTEMPT.
+        if (not isinstance(grant, str) or not re.fullmatch("[a-f0-9]{64}", grant)
+                or any(type(v) is not int for v in (seq, now_lower, possible_at, expires_at))
+                or not 0 <= seq < 3 or not 0 <= now_lower <= possible_at < expires_at
+                or possible_at - now_lower > 60):
+            raise ValueError("A2_GRANT_OR_CLOCK_HOLD")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self.rows()
+            old = [r for r in rows if r["grant"] == grant]
+            if any(r["completed_at"] is None for r in rows):
+                raise ValueError("A2_PENDING_CONSUMED_NO_REPLAY_HOLD")
+            if len(old) != seq or (seq == 0 and old):
+                raise ValueError("A2_CONSUMED_GRANT_NO_REPLAY_HOLD")
+            if seq:
+                previous_session = self.db.execute("SELECT owner_session FROM intents WHERE grant=? AND seq=?",
+                                                   (grant, seq-1)).fetchone()[0]
+                if (rows[-1]["grant"] != grant or old[-1]["proceed"] != 1
+                        or previous_session != self._session):
+                    raise ValueError("A2_NO_CONTINUATION_HOLD")
+                if now_lower < max(old[-1]["possible_at"], old[-1]["completed_at"]):
+                    raise ValueError("A2_CLOCK_ROLLBACK_HOLD")
+            else:
+                if type(imported_last) is not int or imported_last < 0:
+                    raise ValueError("A2_UNKNOWN_PRIOR_HISTORY_NO_BOOTSTRAP_HOLD")
+                last = max([imported_last] + [max(r["possible_at"], r["completed_at"]) for r in rows])
+                if now_lower < last + TAINEX_A2_INTERVAL:
+                    raise ValueError("A2_SIX_HOUR_LAST_ATTEMPT_HOLD")
+            self.db.execute("INSERT INTO intents VALUES(?,?,?,?,?,?,NULL,NULL,NULL)",
+                            (grant, seq, self.device, TAINEX_A2_ROLES[seq], self._session, possible_at))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def complete(self, grant, seq, receipt, completion_upper, proceed):
+        if (type(completion_upper) is not int or type(proceed) is not bool
+                or not isinstance(receipt, str) or not re.fullmatch("[a-f0-9]{64}", receipt)):
+            raise ValueError("A2_RECEIPT_SCHEMA_HOLD")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self.rows()
+            if not rows:
+                raise ValueError("A2_RECEIPT_WITHOUT_INTENT_HOLD")
+            r = rows[-1]
+            stored_session = self.db.execute("SELECT owner_session FROM intents ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+            if (stored_session != self._session or r["grant"] != grant or r["seq"] != seq or r["executor"] != self.device
+                    or r["completed_at"] is not None or completion_upper < r["possible_at"]):
+                raise ValueError("A2_FENCE_OR_RECEIPT_TIME_HOLD")
+            self.db.execute("UPDATE intents SET completed_at=?,receipt=?,proceed=? WHERE grant=? AND seq=?",
+                            (completion_upper, receipt, int(proceed), grant, seq))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def export_rehearsal(self):
+        return {"kind": "TAINEX_A2_NON_SOURCE_REHEARSAL_V1",
+                "verifier": TAINEX_A2_VERIFIER, "executor_binding": self.device,
+                "clock": "SIMULATED_NO_SIX_HOUR_ELAPSED_ATTESTATION",
+                "rows": self.rows(), "source_gets": 0, "source_claims": 0,
+                "native_get_allowed": False, "publication": False}
+
+
+def _tainex_a2_capture_rehearsal(root, phase):
+    """No network, no fixture promoted to source. Exercised via collector entry."""
+    import os
+    root = Path(root).absolute()
+    marker = hashlib.sha256(b"eventradar-tainex-a2-device-rehearsal-only-v1").hexdigest()
+    now = 2_000_000_000
+    if phase == "recover" and not (root / "ledger.db").is_file():
+        raise ValueError("A2_RESTART_LEDGER_MISSING_HOLD")
+    with TaiNEXA2Ledger(root) as journal:
+        if phase == "crash":
+            journal.intent(grant=marker, seq=0, now_lower=now, possible_at=now+2,
+                           expires_at=now+60, imported_last=now-TAINEX_A2_INTERVAL)
+            os._exit(73)  # This process alone; exactly after COMMIT and before any I/O.
+        if phase != "recover":
+            raise ValueError("A2_REHEARSAL_PHASE_HOLD")
+        before = journal.rows()
+        if len(before) != 1 or before[0]["grant"] != marker or before[0]["completed_at"] is not None:
+            raise ValueError("A2_RESTART_INTENT_MISSING_OR_WRONG_HOLD")
+        try:
+            journal.intent(grant=marker, seq=0, now_lower=now+3, possible_at=now+5,
+                           expires_at=now+60, imported_last=now-TAINEX_A2_INTERVAL)
+        except ValueError as exc:
+            if str(exc) != "A2_PENDING_CONSUMED_NO_REPLAY_HOLD":
+                raise
+        else:
+            raise ValueError("A2_RECOVERY_UNEXPECTEDLY_RESERVED")
+        evidence = journal.export_rehearsal()
+        evidence["decision"] = "NON_SOURCE_PENDING_CONSUMED_RECOVERY_ONLY"
+        return evidence
+
+
+def verify_tainex_a2_rehearsal(receipt, expected_digest):
+    """Independent second-host read-only; caller files never grant execution."""
+    if not isinstance(receipt, bytes) or len(receipt) > 65536 or (
+            hashlib.sha256(receipt).hexdigest() != expected_digest):
+        raise ValueError("A2_HANDOFF_DIGEST_HOLD")
+    packet = json.loads(receipt)
+    rows = packet.get("rows", [])
+    if len(rows) != 1:
+        raise ValueError("A2_HANDOFF_ROW_COUNT_HOLD")
+    row = rows[0]
+    marker = hashlib.sha256(b"eventradar-tainex-a2-device-rehearsal-only-v1").hexdigest()
+    if (packet.get("kind") != "TAINEX_A2_NON_SOURCE_REHEARSAL_V1"
+            or packet.get("clock") != "SIMULATED_NO_SIX_HOUR_ELAPSED_ATTESTATION"
+            or packet.get("verifier") != TAINEX_A2_VERIFIER
+            or packet.get("decision") != "NON_SOURCE_PENDING_CONSUMED_RECOVERY_ONLY"
+            or not re.fullmatch("[a-f0-9]{64}", str(packet.get("executor_binding")))
+            or row != {"grant": marker, "seq": 0, "executor": packet["executor_binding"],
+                       "role": "ROBOTS", "possible_at": 2_000_000_002,
+                       "completed_at": None, "receipt": None, "proceed": None}
+            or packet.get("source_gets") != 0 or packet.get("source_claims") != 0
+            or packet.get("native_get_allowed") is not False or packet.get("publication") is not False):
+        raise ValueError("A2_HANDOFF_SCOPE_HOLD")
+    return {"decision": "NON_SOURCE_HANDOFF_READBACK_ONLY", "native_get_allowed": False,
+            "grant_consumed_in_rehearsal": True, "source_gets": 0, "source_claims": 0}
+
+
+def _tainex_a2_verified_native(claim, repo_root, archive_id):
+    # A1 proves the Git ref create primitive, not a live provider. A future
+    # separately approved provider must return a context-managed durable gate
+    # with independently checked executor/policy/grant/clock/history not
+    # supplied by the request caller. Do not expose an input/env override.
+    if TAINEX_A2_LIVE_PROVIDER is None:
+        raise ValueError("TAINEX_A2_NATIVE_PROVIDER_NOT_CONFIGURED_HOLD")
+    return TAINEX_A2_LIVE_PROVIDER(claim, repo_root, archive_id)
+
+
 def tainex_native_capture_once(*, claim, repo_root, archive_id,
-                               transport=None, pause=None):
+                               transport=None, pause=None, a2_rehearsal=None):
     """Future controlled-host-only collector: robots 1, LIST 1, same-ID DETAIL 1.
 
     NEVER enabled by PR/CI or user input. A separate Owner decision, real
@@ -1447,6 +1670,10 @@ def tainex_native_capture_once(*, claim, repo_root, archive_id,
     must first change the hard-coded release boundary. Returned source bytes
     are isolated REVIEW, never independently accepted fields or publication.
     """
+    if a2_rehearsal is not None:
+        if claim is not None or transport is not None or pause is not None:
+            raise ValueError("A2_REHEARSAL_LIVE_INPUT_HOLD")
+        return _tainex_a2_capture_rehearsal(repo_root, a2_rehearsal)
     if not TAINEX_OWNER_LIVE_GET_RELEASED:
         raise ValueError("TAINEX_OWNER_NATIVE_GET_NOT_RELEASED_HOLD")
     # Live acquisition must use the bounded official HTTP transport and real
@@ -1461,29 +1688,43 @@ def tainex_native_capture_once(*, claim, repo_root, archive_id,
             or claim.get("source_request_budget") != 3
             or claim.get("cleanup_allowed") is not False):
         raise ValueError("TAINEX_CLAIM_OR_BUDGET_NOT_VERIFIED_HOLD")
+    if not CLAIM_REAL_ENFORCEMENT_RELEASED:
+        raise ValueError("TAINEX_A2_CLAIM_ENFORCEMENT_NOT_RELEASED_HOLD")
+    with _tainex_a2_verified_native(claim, repo_root, archive_id) as gate:
+        return _tainex_native_capture_with_a2(repo_root, archive_id, gate)
+
+
+def _tainex_native_capture_with_a2(repo_root, archive_id, gate):
+    # A trusted future gate must fsync its possible-outbound/consumption record
+    # before the existing HTTP journal opens transport; failed/unknown I/O
+    # never calls finish_step and therefore must not be resumed.
     import time
-    transport = transport or _tainex_bounded_http_get
-    pause = pause or time.sleep
+    transport = _tainex_bounded_http_get
+    pause = time.sleep
     # Exclusive attempt reservation and fsynced intent precede all GETs.
     # A failed LIST/DETAIL leaves durable raw receipts and consumes the Claim.
     attempt = _tainex_attempt_directory(repo_root, archive_id)
     receipts = []
-    robots, verified = _tainex_journal_get(
-        attempt, "ROBOTS", TAINEX_ROBOTS, transport)
+
+    def admitted_fetch(role, url):
+        ticket = gate.begin_step(role, url)
+        reply, verified = _tainex_journal_get(attempt, role, url, transport)
+        gate.finish_step(ticket, verified)
+        return reply, verified
+
+    robots, verified = admitted_fetch("ROBOTS", TAINEX_ROBOTS)
     receipts.append(verified)
     delay = _tainex_robots_delay(robots["body"])
     listing_url = REGISTRY["tainex"]["module"].LIST
     pause(delay)
-    listing, verified = _tainex_journal_get(
-        attempt, "LIST", listing_url, transport)
+    listing, verified = admitted_fetch("LIST", listing_url)
     receipts.append(verified)
     # Select a real visible ID from this LIST, not the frozen 2026-11-02 /691.
     # Validate the selected URL against the already fetched robots before GET.
     detail_url = _tainex_select_list_detail(listing["body"], listing_url)
     detail_delay = _tainex_robots_delay(robots["body"], detail_url)
     pause(max(delay, detail_delay))
-    detail, verified = _tainex_journal_get(
-        attempt, "DETAIL", detail_url, transport)
+    detail, verified = admitted_fetch("DETAIL", detail_url)
     receipts.append(verified)
     packet = {
         "source": "tainex", "list_url": listing_url, "detail_url": detail_url,
