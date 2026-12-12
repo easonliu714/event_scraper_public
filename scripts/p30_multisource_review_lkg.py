@@ -3537,7 +3537,7 @@ _GOV_OD_PIN_FIELDS=("activation_id","policy_sha256","validation_sha256","ledger_
 
 
 def _gov_od_attestation_bytes(role,message):
-    if role not in ("ACTIVATE","READBACK") or not isinstance(message,dict):
+    if role not in ("ACTIVATE","READBACK","CLOCK") or not isinstance(message,dict):
         raise ValueError("OD_ATTESTATION_SCHEMA_HOLD")
     prefix=b"EventRadar government Open Data pilot v1\0"+role.encode("ascii")+b"\0"
     body=prefix+json.dumps(message,sort_keys=True,ensure_ascii=True,separators=(",",":"),
@@ -3633,22 +3633,90 @@ def verify_government_open_data_activation_rehearsal(*, activation, readback,
             "release_state":HOLD}
 
 
+_GOV_OD_CLOCK_KIND="EVENTRADAR_GOV_OD_UTC_ATTESTATION_V1"
+_GOV_OD_CLOCK_PURPOSES=frozenset({"PILOT_READBACK","PENDING_SOURCE_STAGE","COMPLETION_RECEIPT"})
+
+
+def _gov_od_decode_public_der(src):
+    _gov_od_require(isinstance(src,str) and len(src)==60,"OD_ATTESTATION_KEY_HOLD")
+    try:
+        out=base64.b64decode(src,validate=True)
+    except (ValueError,TypeError) as exc:
+        raise ValueError("OD_ATTESTATION_KEY_HOLD") from exc
+    _gov_od_require(base64.b64encode(out).decode("ascii")==src,"OD_ATTESTATION_KEY_HOLD")
+    return out
+
+
+def verify_government_open_data_clock_envelope(*, envelope, signature, clock_public_der,
+        authority_sha256, activation_id, ledger_revision_sha256, purpose, nonce_sha256,
+        sent_mono_ns, received_mono_ns, current_mono_ns):
+    """Conservative bounds from an independently pinned signed UTC reply.
+
+    A production client must generate a new challenge, durably bind and
+    consume it for this operation, and capture all three monotonic values
+    on the same trusted host/boot. Serialized timing values here are only
+    for rehearsal, never accepted as evidence of that runtime behavior.
+    """
+    pins={"nonce_sha256":nonce_sha256,"activation_id":activation_id,
+          "ledger_revision_sha256":ledger_revision_sha256}
+    _gov_od_require(all(_gov_od_digest(v) for v in [authority_sha256,*pins.values()])
+                    and isinstance(clock_public_der,bytes)
+                    and hashlib.sha256(clock_public_der).hexdigest()==authority_sha256
+                    and isinstance(purpose,str) and purpose in _GOV_OD_CLOCK_PURPOSES,
+                    "OD_UTC_CLOCK_AUTHORITY_HOLD")
+    _gov_od_require(isinstance(envelope,dict) and set(envelope)==
+                    set(pins)|{"kind","purpose","lower_utc","upper_utc"}
+                    and envelope["kind"]==_GOV_OD_CLOCK_KIND
+                    and envelope["purpose"]==purpose
+                    and all(envelope[k]==v for k,v in pins.items()),
+                    "OD_UTC_CLOCK_CHALLENGE_HOLD")
+    lo,hi=envelope["lower_utc"],envelope["upper_utc"]
+    stamps=(sent_mono_ns,received_mono_ns,current_mono_ns)
+    _gov_od_require(type(lo) is int and type(hi) is int and 0 < lo <= hi < 2**63-5
+                    and all(type(n) is int and 0 <= n < 2**63 for n in stamps)
+                    and sent_mono_ns<=received_mono_ns<=current_mono_ns
+                    and current_mono_ns-sent_mono_ns<=MAX_TRUSTED_CLOCK_SPAN*10**9,
+                    "OD_UTC_CLOCK_SPAN_HOLD")
+    proof=_gov_od_verify_detached_ed25519("CLOCK",envelope,signature,clock_public_der)
+    # The authority signed after the challenge and before its response
+    # arrived. Round delay outward, not toward apparent precision.
+    lo+=(current_mono_ns-received_mono_ns)//10**9
+    hi+=(current_mono_ns-sent_mono_ns+10**9-1)//10**9
+    _gov_od_require(hi-lo<=MAX_TRUSTED_CLOCK_SPAN,"OD_UTC_CLOCK_SPAN_HOLD")
+    return TrustedClockBounds(lo,hi),proof
+
+
 def _government_activation_rehearsal_file(path):
     packet=_ce_json(_tourism_read(path,65536))
     keys={"activation","readback","activation_signature","readback_signature",
           "activator_public_der","verifier_public_der","trust_pins","clock"}
-    if (not isinstance(packet,dict) or set(packet)!=keys or not isinstance(packet["clock"],dict)
-            or set(packet["clock"])!={"lower","upper"}):
+    if not isinstance(packet,dict) or set(packet)!=keys or not isinstance(packet["clock"],dict):
         raise ValueError("OD_ACTIVATION_REHEARSAL_PACKET_HOLD")
     for k in ("activator_public_der","verifier_public_der"):
-        src=packet[k]
-        _gov_od_require(isinstance(src,str) and len(src)==60,"OD_ATTESTATION_KEY_HOLD")
-        try:
-            packet[k]=base64.b64decode(src,validate=True)
-        except (ValueError,TypeError) as e:
-            raise ValueError("OD_ATTESTATION_KEY_HOLD") from e
-    packet["clock"]=TrustedClockBounds(**packet["clock"])
-    return verify_government_open_data_activation_rehearsal(**packet)
+        packet[k]=_gov_od_decode_public_der(packet[k])
+    clock=packet["clock"]
+    proof=None
+    if set(clock)=={"lower","upper"}:
+        # Prior rehearsal packets remain readable but do not demonstrate a
+        # signed UTC authority even when their activation signatures pass.
+        packet["clock"]=TrustedClockBounds(**clock)
+    elif set(clock)=={"envelope","signature","clock_public_der","nonce_sha256",
+                      "sent_mono_ns","received_mono_ns","current_mono_ns"}:
+        pins=packet["trust_pins"]
+        _gov_od_require(isinstance(pins,dict) and {"clock_authority_sha256","activation_id",
+                 "ledger_revision_sha256","activator_key_sha256","verifier_key_sha256"}<=set(pins)
+                 and pins["clock_authority_sha256"] not in (pins["activator_key_sha256"],
+                                                          pins["verifier_key_sha256"]),
+                 "OD_UTC_CLOCK_AUTHORITY_HOLD")
+        clock["clock_public_der"]=_gov_od_decode_public_der(clock["clock_public_der"])
+        packet["clock"],proof=verify_government_open_data_clock_envelope(**clock,
+                authority_sha256=pins["clock_authority_sha256"],activation_id=pins["activation_id"],
+                ledger_revision_sha256=pins["ledger_revision_sha256"],purpose="PILOT_READBACK")
+    else:
+        raise ValueError("OD_ACTIVATION_REHEARSAL_PACKET_HOLD")
+    result=verify_government_open_data_activation_rehearsal(**packet)
+    return {**result,"clock_mode":"SIGNED_CHALLENGE_REHEARSAL" if proof else "UNSIGNED_REHEARSAL",
+            "clock_attestation_sha256":proof}
 
 
 if __name__ == "__main__":

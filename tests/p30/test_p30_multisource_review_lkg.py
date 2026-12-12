@@ -2520,7 +2520,7 @@ class OpenDataActivationReadbackTest(unittest.TestCase):
                                   timeout=6,check=True,env={"PATH":"/usr/bin:/bin","LANG":"C",
                                                             "OPENSSL_CONF":"/dev/null"}).stdout
         signer_keys={}
-        for name in ("activate","readback"):
+        for name in ("activate","readback","clock"):
             private=root/(name+".key")
             openssl("genpkey","-algorithm","ed25519","-out",str(private))
             signer_keys[name]=openssl("pkey","-in",str(private),"-pubout","-outform","DER")
@@ -2533,6 +2533,8 @@ class OpenDataActivationReadbackTest(unittest.TestCase):
         pins={k:hashlib.sha256(("synthetic:"+k).encode()).hexdigest() for k in src._GOV_OD_PIN_FIELDS}
         pins["activator_key_sha256"]=hashlib.sha256(signer_keys["activate"]).hexdigest()
         pins["verifier_key_sha256"]=hashlib.sha256(signer_keys["readback"]).hexdigest()
+        pins["clock_authority_sha256"]=hashlib.sha256(signer_keys["clock"]).hexdigest()
+        (root/"clock-public.der").write_bytes(signer_keys["clock"])
         activation={k:pins[k] for k in src._GOV_OD_PIN_FIELDS}
         activation.update(kind=src._GOV_OD_ACTIVATION_KIND,recorded_at_utc=BASE)
         signature,h=sign("ACTIVATE",activation,"activate")
@@ -2568,6 +2570,51 @@ class OpenDataActivationReadbackTest(unittest.TestCase):
             self.assertEqual(result["simulated_effective_at_utc"],self.second)
             self.assertEqual(result["simulated_expires_at_utc"],self.second+90*24*3600)
             self.assertEqual((result["native_get"],result["source_claims"],result["published_delta"]),(0,0,0))
+
+    def test_signed_clock_requires_fresh_bound_challenge_and_cannot_start_pilot(self):
+        from scripts import p30_multisource_review_lkg as src
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packet,sign=self.create_attestations(root)
+            key=(root/"clock-public.der").read_bytes()
+            pin=packet["trust_pins"]
+            nonce="3"*64
+            message={"kind":src._GOV_OD_CLOCK_KIND,"purpose":"PILOT_READBACK",
+                     "nonce_sha256":nonce,"activation_id":pin["activation_id"],
+                     "ledger_revision_sha256":pin["ledger_revision_sha256"],
+                     "lower_utc":self.second,"upper_utc":self.second+1}
+            sig,proof=sign("CLOCK",message,"clock")
+            packet["clock"]={"envelope":message,"signature":sig,
+                             "clock_public_der":base64.b64encode(key).decode(),
+                             "nonce_sha256":nonce,"sent_mono_ns":0,"received_mono_ns":600000000,
+                             "current_mono_ns":1800000000}
+            bounds,actual=src.verify_government_open_data_clock_envelope(
+                **dict(packet["clock"],clock_public_der=key),authority_sha256=pin["clock_authority_sha256"],
+                activation_id=pin["activation_id"],ledger_revision_sha256=pin["ledger_revision_sha256"],
+                purpose="PILOT_READBACK")
+            self.assertEqual(actual,proof)
+            self.assertEqual((bounds.lower,bounds.upper),(self.second+1,self.second+3))
+            ok=self.run_rehearsal(root,packet)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            target=root/"_isolated_review/attestation.json"
+            prior=target.read_bytes()
+            result=json.loads(prior)
+            self.assertEqual(result["clock_mode"],"SIGNED_CHALLENGE_REHEARSAL")
+            self.assertEqual(result["clock_attestation_sha256"],proof)
+            self.assertIsNone(result["effective_at_utc"])
+            self.assertFalse(result["production_authority"])
+            for override,error in (
+                ({"nonce_sha256":"4"*64},"OD_UTC_CLOCK_CHALLENGE_HOLD"),
+                ({"current_mono_ns":6000000000},"OD_UTC_CLOCK_SPAN_HOLD"),
+                ({"current_mono_ns":599999999},"OD_UTC_CLOCK_SPAN_HOLD"),
+                ({"clock_public_der":packet["verifier_public_der"]},"OD_UTC_CLOCK_AUTHORITY_HOLD"),
+                ({"signature":sign("READBACK",message,"clock")[0]},"OD_ATTESTATION_SIGNATURE_HOLD"),
+                ({"envelope":dict(message,ledger_revision_sha256="f"*64)},"OD_UTC_CLOCK_CHALLENGE_HOLD"),
+            ):
+                r=self.run_rehearsal(root,dict(packet,clock=dict(packet["clock"],**override)))
+                self.assertNotEqual(r.returncode,0)
+                self.assertIn(error,r.stderr)
+                self.assertEqual(target.read_bytes(),prior)
 
     def test_signed_wrong_epoch_swapped_authority_and_expiration_fail_closed(self):
         with tempfile.TemporaryDirectory() as d:
