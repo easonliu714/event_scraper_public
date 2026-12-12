@@ -1368,6 +1368,52 @@ class TaiNEXA2IntegratedAdmission(unittest.TestCase):
                     reopened.intent(grant="a"*64, seq=0, now_lower=24020, possible_at=24021,
                                     expires_at=24100, imported_last=2400)
 
+    def test_native_transport_rejects_ambient_proxy_before_constructing_opener(self):
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+        with (patch.object(src, "TAINEX_OWNER_LIVE_GET_RELEASED", True),
+                patch.object(src, "CLAIM_REAL_ENFORCEMENT_RELEASED", True),
+                patch.object(src, "TAINEX_A2_LIVE_PROVIDER", object()),
+                patch("urllib.request.build_opener") as opener):
+            for proxy in ("https", "http", "all"):
+                with self.subTest(proxy=proxy), patch("urllib.request.getproxies",
+                        return_value={proxy: "http://proxy.invalid", "no": "tainex.com.tw"}):
+                    with self.assertRaisesRegex(ValueError, "TAINEX_UNATTESTED_PROXY_HOLD"):
+                        src._tainex_bounded_http_get(src.TAINEX_ROBOTS)
+            opener.assert_not_called()
+
+    def test_ambient_proxy_does_not_acquire_live_provider_or_consume_grant(self):
+        from unittest.mock import patch, Mock
+        from scripts import p30_multisource_review_lkg as src
+        provider = Mock()
+        with (patch.object(src, "TAINEX_A2_LIVE_PROVIDER", provider),
+                patch("urllib.request.getproxies", return_value={"https": "http://proxy.invalid"})):
+            with self.assertRaisesRegex(ValueError, "TAINEX_UNATTESTED_PROXY_HOLD"):
+                src._tainex_a2_verified_native(None, None, None)
+        provider.assert_not_called()
+
+    def test_native_transport_does_not_reenable_ambient_proxy_when_opening(self):
+        from unittest.mock import MagicMock, patch
+        from urllib.request import ProxyHandler
+        from scripts import p30_multisource_review_lkg as src
+        with (patch.object(src, "TAINEX_OWNER_LIVE_GET_RELEASED", True),
+                patch.object(src, "CLAIM_REAL_ENFORCEMENT_RELEASED", True),
+                patch.object(src, "TAINEX_A2_LIVE_PROVIDER", object()),
+                patch("urllib.request.getproxies", return_value={"no": "localhost"}),
+                patch("urllib.request.build_opener") as opener):
+            reply = MagicMock()
+            reply.__enter__.return_value = reply
+            reply.status = 200
+            reply.geturl.return_value = src.TAINEX_ROBOTS
+            reply.headers = {"Content-Type": "text/plain"}
+            reply.read.return_value = b"User-agent: *\nDisallow: /"
+            opener.return_value.open.return_value = reply
+            result = src._tainex_bounded_http_get(src.TAINEX_ROBOTS)
+            handlers = [h for h in opener.call_args.args if isinstance(h, ProxyHandler)]
+            self.assertEqual([h.proxies for h in handlers], [{}])
+            self.assertEqual((result["url"], result["status"]), (src.TAINEX_ROBOTS, 200))
+            opener.return_value.open.assert_called_once()
+
     def test_legacy_release_flags_and_caller_dict_are_not_a_provider(self):
         from unittest.mock import patch
         from scripts import p30_multisource_review_lkg as src

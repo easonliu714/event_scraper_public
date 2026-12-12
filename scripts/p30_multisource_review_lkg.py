@@ -1009,6 +1009,15 @@ TAINEX_MAX_HTTP_BYTES = 1048576
 TAINEX_OWNER_LIVE_GET_RELEASED = False
 
 
+def _tainex_require_attested_egress():
+    from urllib.request import getproxies
+
+    # An ambient proxy would put requests and logs outside the attested route.
+    # Fail closed rather than attempting to bypass a configured proxy.
+    if any(name.lower() != "no" for name in getproxies()):
+        raise ValueError("TAINEX_UNATTESTED_PROXY_HOLD")
+
+
 def _tainex_bounded_http_get(url):
     """No redirect, cookies, login, retries, or implicit alternate URLs."""
     # Production HTTP transport is independently fail-closed. A direct
@@ -1019,8 +1028,9 @@ def _tainex_bounded_http_get(url):
     if TAINEX_A2_LIVE_PROVIDER is None:
         raise ValueError("TAINEX_A2_NATIVE_PROVIDER_NOT_CONFIGURED_HOLD")
     from urllib.error import HTTPError, URLError
-    from urllib.request import (Request, HTTPRedirectHandler, build_opener)
+    from urllib.request import Request, HTTPRedirectHandler, ProxyHandler, build_opener
 
+    _tainex_require_attested_egress()
     # LIST chooses the actual event ID; permit only canonical TaiNEX detail
     # paths, never caller-supplied hosts, query strings or arbitrary URLs.
     if url not in (TAINEX_ROBOTS, REGISTRY["tainex"]["module"].LIST):
@@ -1039,7 +1049,7 @@ def _tainex_bounded_http_get(url):
                            else "text/html",
                            "Cache-Control": "no-cache"})
     try:
-        response = build_opener(NoRedirect).open(req, timeout=12)
+        response = build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=12)
     except HTTPError as exc:
         response = exc
     except (URLError, TimeoutError, OSError) as exc:
@@ -1658,6 +1668,7 @@ def _tainex_a2_verified_native(claim, repo_root, archive_id):
     # supplied by the request caller. Do not expose an input/env override.
     if TAINEX_A2_LIVE_PROVIDER is None:
         raise ValueError("TAINEX_A2_NATIVE_PROVIDER_NOT_CONFIGURED_HOLD")
+    _tainex_require_attested_egress()
     return TAINEX_A2_LIVE_PROVIDER(claim, repo_root, archive_id)
 
 
