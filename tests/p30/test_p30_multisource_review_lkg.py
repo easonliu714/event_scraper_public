@@ -2475,5 +2475,88 @@ class OpenDataReviewPreviewCLI(unittest.TestCase):
             self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",self.run_cli(root,"formal.html").stderr)
 
 
+class OpenDataActivationReadbackTest(unittest.TestCase):
+    second=BASE+80
+
+    def create_attestations(self, root):
+        from scripts import p30_multisource_review_lkg as src
+        def openssl(*args):
+            return subprocess.run(["/usr/bin/openssl",*args],cwd=root,input=None,capture_output=True,
+                                  timeout=6,check=True,env={"PATH":"/usr/bin:/bin","LANG":"C",
+                                                            "OPENSSL_CONF":"/dev/null"}).stdout
+        signer_keys={}
+        for name in ("activate","readback"):
+            private=root/(name+".key")
+            openssl("genpkey","-algorithm","ed25519","-out",str(private))
+            signer_keys[name]=openssl("pkey","-in",str(private),"-pubout","-outform","DER")
+        def sign(role,body,key):
+            msg=src._gov_od_attestation_bytes(role,body)
+            file=root/"to-sign"
+            file.write_bytes(msg)
+            sig=openssl("pkeyutl","-sign","-rawin","-inkey",str(root/(key+".key")),"-in",str(file))
+            return base64.b64encode(sig).decode(),hashlib.sha256(msg+sig).hexdigest()
+        pins={k:hashlib.sha256(("synthetic:"+k).encode()).hexdigest() for k in src._GOV_OD_PIN_FIELDS}
+        pins["activator_key_sha256"]=hashlib.sha256(signer_keys["activate"]).hexdigest()
+        pins["verifier_key_sha256"]=hashlib.sha256(signer_keys["readback"]).hexdigest()
+        activation={k:pins[k] for k in src._GOV_OD_PIN_FIELDS}
+        activation.update(kind=src._GOV_OD_ACTIVATION_KIND,recorded_at_utc=BASE)
+        signature,h=sign("ACTIVATE",activation,"activate")
+        rb={k:pins[k] for k in ("activation_id","ledger_revision_sha256",
+                               "ledger_identity_sha256","clock_authority_sha256")}
+        rb.update(kind=src._GOV_OD_READBACK_KIND,activation_attestation_sha256=h,readback_at_utc=self.second)
+        rbsig,_=sign("READBACK",rb,"readback")
+        payload={"activation":activation,"readback":rb,"activation_signature":signature,
+                 "readback_signature":rbsig,"activator_public_der":base64.b64encode(signer_keys["activate"]).decode(),
+                 "verifier_public_der":base64.b64encode(signer_keys["readback"]).decode(),
+                 "trust_pins":pins,"clock":{"lower":self.second,"upper":self.second+2}}
+        return payload,sign
+
+    def run_rehearsal(self,root,packet):
+        repo=Path(__file__).resolve().parents[2]
+        (root/"signed-rehearsal.json").write_text(json.dumps(packet))
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--open-data-activation-rehearsal","--input","signed-rehearsal.json",
+                "--output","_isolated_review/attestation.json"],
+                cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=8)
+
+    def test_signed_readback_contract_derives_only_simulation_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packet,_=self.create_attestations(root)
+            r=self.run_rehearsal(root,packet)
+            self.assertEqual(r.returncode,0,r.stderr)
+            result=json.loads((root/"_isolated_review/attestation.json").read_text())
+            self.assertEqual((result["effective_at_utc"],result["expires_at_utc"]),(None,None))
+            self.assertFalse(result["pilot_active"])
+            self.assertFalse(result["production_authority"])
+            self.assertEqual(result["simulated_effective_at_utc"],self.second)
+            self.assertEqual(result["simulated_expires_at_utc"],self.second+90*24*3600)
+            self.assertEqual((result["native_get"],result["source_claims"],result["published_delta"]),(0,0,0))
+
+    def test_signed_wrong_epoch_swapped_authority_and_expiration_fail_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packet,sign=self.create_attestations(root)
+            ok=self.run_rehearsal(root,packet)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            target=root/"_isolated_review/attestation.json"
+            prior=target.read_bytes()
+            signed_bad_readback=copy.deepcopy(packet)
+            signed_bad_readback["readback"]["ledger_revision_sha256"]="f"*64
+            signed_bad_readback["readback_signature"],_=sign("READBACK",signed_bad_readback["readback"],"readback")
+            swapped=dict(packet,verifier_public_der=packet["activator_public_der"])
+            forged=dict(packet,readback_signature=packet["activation_signature"])
+            expired=dict(packet,clock={"lower":self.second+TRIAL-1,"upper":self.second+TRIAL})
+            notyet=dict(packet,clock={"lower":self.second-1,"upper":self.second})
+            for payload,key in ((signed_bad_readback,"OD_INDEPENDENT_READBACK_BINDING_HOLD"),
+                                (swapped,"OD_ACTIVATION_TRUST_PINS_HOLD"),(forged,"OD_ATTESTATION_SIGNATURE_HOLD"),
+                                (expired,"OD_CLOCK_HOLD"),(notyet,"OD_CLOCK_HOLD")):
+                r=self.run_rehearsal(root,payload)
+                self.assertNotEqual(r.returncode,0)
+                self.assertIn(key,r.stderr)
+                self.assertEqual(target.read_bytes(),prior)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1586,6 +1586,8 @@ def main():
                            help="File-only cross-source candidate grouping; no identity merge")
     open_data.add_argument("--open-data-review-preview", action="store_true",
                            help="Render a pinned board as isolated offline HTML; no hosting")
+    open_data.add_argument("--open-data-activation-rehearsal", action="store_true",
+                           help="Verify an offline signed readback packet; never activate or send HTTP")
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
     ap.add_argument("--input", type=Path, required=True)
@@ -1599,6 +1601,16 @@ def main():
     args = ap.parse_args()
     if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940):
         ap.error("--open-data-list-only requires an Open Data adapter")
+    if args.open_data_activation_rehearsal:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_ACTIVATION_PRIOR_FLAGS_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_ACTIVATION_INPUT_OUTPUT_COLLISION_HOLD")
+        result=_government_activation_rehearsal_file(args.input)
+        digest=write_isolated(result,args.output,Path.cwd())
+        print(json.dumps({"decision":result["decision"],"pilot_active":False,
+                          "isolated_sha256":digest,"native_get":0},sort_keys=True))
+        return 0
     source = json.loads(args.input.read_text(encoding="utf-8"))
     if args.open_data_review_preview:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
@@ -3262,6 +3274,129 @@ def bind_government_open_data_list_robots_rehearsal(*, ledger, plan, clock, repl
                          proceed=proceed, retry_after_upper=retry,
                          observed_min_gap=result["spacing_seconds"] if proceed else None)
     return {**result, "pilot_active": False, "production_authority": False}
+
+
+_GOV_OD_ACTIVATION_KIND="EVENTRADAR_GOV_OD_ACTIVATION_V1"
+_GOV_OD_READBACK_KIND="EVENTRADAR_GOV_OD_INDEPENDENT_READBACK_V1"
+_GOV_OD_MAX_READBACK_WAIT=3600
+_GOV_OD_PIN_FIELDS=("activation_id","policy_sha256","validation_sha256","ledger_identity_sha256",
+                    "ledger_revision_sha256","manifest_registry_sha256","writer_identity_sha256",
+                    "transport_binding_sha256","clock_authority_sha256")
+
+
+def _gov_od_attestation_bytes(role,message):
+    if role not in ("ACTIVATE","READBACK") or not isinstance(message,dict):
+        raise ValueError("OD_ATTESTATION_SCHEMA_HOLD")
+    prefix=b"EventRadar government Open Data pilot v1\0"+role.encode("ascii")+b"\0"
+    body=prefix+json.dumps(message,sort_keys=True,ensure_ascii=True,separators=(",",":"),
+                           allow_nan=False).encode("ascii")
+    _gov_od_require(len(body)<=8192,"OD_ATTESTATION_SIZE_HOLD")
+    return body
+
+
+def _gov_od_sig_bytes(signed):
+    if not isinstance(signed,str) or len(signed)!=88:
+        raise ValueError("OD_ATTESTATION_FORMAT_HOLD")
+    try:
+        raw=base64.b64decode(signed,validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("OD_ATTESTATION_FORMAT_HOLD") from exc
+    _gov_od_require(len(raw)==64 and base64.b64encode(raw).decode()==signed,"OD_ATTESTATION_FORMAT_HOLD")
+    return raw
+
+
+def _gov_od_verify_detached_ed25519(role,message,signature,public_der):
+    # Fixed SPKI Ed25519 header followed by the 32-byte public key only.
+    import subprocess
+    import tempfile
+    prefix=bytes.fromhex("302a300506032b6570032100")
+    _gov_od_require(isinstance(public_der,bytes) and len(public_der)==44
+                    and public_der.startswith(prefix),"OD_ATTESTATION_KEY_HOLD")
+    encoded=_gov_od_attestation_bytes(role,message)
+    sig=_gov_od_sig_bytes(signature)
+    with tempfile.TemporaryDirectory(prefix="od-readback-") as local:
+        root=Path(local)
+        for name, data in (("message",encoded),("signature",sig),("public.der",public_der)):
+            fd=os.open(root/name,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+            with os.fdopen(fd,"wb") as stream:
+                stream.write(data)
+        try:
+            result=subprocess.run(["/usr/bin/openssl","pkeyutl","-verify","-rawin",
+                "-pubin","-keyform","DER","-inkey",str(root/"public.der"),"-in",str(root/"message"),
+                "-sigfile",str(root/"signature")],cwd=root,stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False,
+                env={"PATH":"/usr/bin:/bin","LANG":"C","OPENSSL_CONF":"/dev/null"})
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValueError("OD_ATTESTATION_VERIFIER_UNAVAILABLE_HOLD") from exc
+    _gov_od_require(result.returncode==0,"OD_ATTESTATION_SIGNATURE_HOLD")
+    return hashlib.sha256(encoded+sig).hexdigest()
+
+
+def verify_government_open_data_activation_rehearsal(*, activation, readback,
+        activation_signature, readback_signature, activator_public_der, verifier_public_der, trust_pins, clock):
+    """Validate an activation/readback contract offline. Never grants egress.
+
+    A future protected provider has to supply and authenticate the trust pins,
+    the pinned clock authority and the fresh bounds. Here they are read-only
+    inputs to a verifier with no production config, network code or write path.
+    A successful result demonstrates the contract, not a live activation.
+    """
+    if (not isinstance(trust_pins,dict)
+            or set(trust_pins)!=(set(_GOV_OD_PIN_FIELDS)|{"activator_key_sha256","verifier_key_sha256"})
+            or not all(_gov_od_digest(v) for v in trust_pins.values())
+            or not isinstance(activator_public_der,bytes) or not isinstance(verifier_public_der,bytes)
+            or trust_pins["activator_key_sha256"]==trust_pins["verifier_key_sha256"]
+            or hashlib.sha256(activator_public_der).hexdigest()!=trust_pins["activator_key_sha256"]
+            or hashlib.sha256(verifier_public_der).hexdigest()!=trust_pins["verifier_key_sha256"]):
+        raise ValueError("OD_ACTIVATION_TRUST_PINS_HOLD")
+    if (not isinstance(activation,dict)
+            or set(activation)!=(set(_GOV_OD_PIN_FIELDS)|{"kind","recorded_at_utc"})
+            or activation["kind"]!=_GOV_OD_ACTIVATION_KIND
+            or any(activation[k]!=trust_pins[k] for k in _GOV_OD_PIN_FIELDS)
+            or type(activation["recorded_at_utc"]) is not int or activation["recorded_at_utc"]<=0):
+        raise ValueError("OD_ACTIVATION_RECORD_BINDING_HOLD")
+    first=_gov_od_verify_detached_ed25519("ACTIVATE",activation,activation_signature,activator_public_der)
+    if (not isinstance(readback,dict) or set(readback)!={"kind","activation_id","activation_attestation_sha256",
+            "readback_at_utc","ledger_revision_sha256","ledger_identity_sha256","clock_authority_sha256"}
+            or readback["kind"]!=_GOV_OD_READBACK_KIND or readback["activation_attestation_sha256"]!=first
+            or any(readback[k]!=trust_pins[k] for k in ("activation_id","ledger_revision_sha256",
+                  "ledger_identity_sha256","clock_authority_sha256"))
+            or type(readback["readback_at_utc"]) is not int
+            or not activation["recorded_at_utc"]<=readback["readback_at_utc"]<=
+                   activation["recorded_at_utc"]+_GOV_OD_MAX_READBACK_WAIT):
+        raise ValueError("OD_INDEPENDENT_READBACK_BINDING_HOLD")
+    proof=_gov_od_verify_detached_ed25519("READBACK",readback,readback_signature,verifier_public_der)
+    start=readback["readback_at_utc"]
+    contract=PilotActivation(start,start+TRIAL,activation["policy_sha256"],
+                             activation["validation_sha256"],proof)
+    _gov_od_require(isinstance(clock,TrustedClockBounds),"OD_CLOCK_HOLD")
+    clock.check(contract)
+    return {"decision":"REHEARSAL_VERIFIED_NOT_ACTIVE","production_authority":False,
+            "pilot_active":False,"effective_at_utc":None,"expires_at_utc":None,
+            "simulated_effective_at_utc":start,"simulated_expires_at_utc":start+TRIAL,
+            "activation_attestation_sha256":first,"independent_readback_sha256":proof,
+            "ledger_identity_sha256":trust_pins["ledger_identity_sha256"],
+            "ledger_revision_sha256":trust_pins["ledger_revision_sha256"],
+            "native_get":0,"source_claims":0,"published_delta":0,"commit_permitted":False,
+            "release_state":HOLD}
+
+
+def _government_activation_rehearsal_file(path):
+    packet=_ce_json(_tourism_read(path,65536))
+    keys={"activation","readback","activation_signature","readback_signature",
+          "activator_public_der","verifier_public_der","trust_pins","clock"}
+    if (not isinstance(packet,dict) or set(packet)!=keys or not isinstance(packet["clock"],dict)
+            or set(packet["clock"])!={"lower","upper"}):
+        raise ValueError("OD_ACTIVATION_REHEARSAL_PACKET_HOLD")
+    for k in ("activator_public_der","verifier_public_der"):
+        src=packet[k]
+        _gov_od_require(isinstance(src,str) and len(src)==60,"OD_ATTESTATION_KEY_HOLD")
+        try:
+            packet[k]=base64.b64decode(src,validate=True)
+        except (ValueError,TypeError) as e:
+            raise ValueError("OD_ATTESTATION_KEY_HOLD") from e
+    packet["clock"]=TrustedClockBounds(**packet["clock"])
+    return verify_government_open_data_activation_rehearsal(**packet)
 
 
 if __name__ == "__main__":
