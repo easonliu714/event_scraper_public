@@ -1,0 +1,41 @@
+name: RAW5 TaiNEX A1 non-source race
+on:
+  push:
+    branches: [qa/eventradar-raw5-20261212-a1]
+permissions: {}
+concurrency:
+  group: eventradar-raw5-tainex-20261212-a1
+  cancel-in-progress: false
+jobs:
+  contend:
+    if: github.event.created == true && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          ref: ${{ github.sha }}
+      - name: Exact configuration and one contender
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          p=toolkits/eventradar_raw5_tainex/raw5_race.py
+          echo "26d648985ef7f76f2ff66799b7cd2b46f3c675be1f8255a1c62d95b90543e1e1  $p" | sha256sum --check --strict
+          python3 -u "$p" contend --role runner --confirm validation-raw5-tainex-20261212-a1
+      - name: Preserve evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: raw5-tainex-a1-runner-evidence
+          path: |
+            ~/.eventradar-raw5-tainex-a1/intent.json
+            ~/.eventradar-raw5-tainex-a1/attempt.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
