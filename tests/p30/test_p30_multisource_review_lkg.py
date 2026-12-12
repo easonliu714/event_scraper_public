@@ -2429,6 +2429,84 @@ class OpenDataReviewBoardCLI(unittest.TestCase):
             self.assertEqual(dest.read_bytes(),first)
 
 
+class OpenDataBoardDiffCLI(unittest.TestCase):
+    def board(self, packets, stamp):
+        from scripts import p30_multisource_review_lkg as src
+        blobs=[json.dumps(p,ensure_ascii=False).encode() for p in packets]
+        return src._build_open_data_review_board([(b,hashlib.sha256(b).hexdigest()) for b in blobs],
+                                                 src.utc(stamp))
+
+    def stage(self, root, prior, candidate):
+        iso=root/"_isolated_review"
+        iso.mkdir(exist_ok=True)
+        manifest={}
+        for label,value in (("prior",prior),("candidate",candidate)):
+            body=json.dumps(value,ensure_ascii=False).encode()
+            name=label+".json"
+            (iso/name).write_bytes(body)
+            manifest[label]={"file":name,"sha256":hashlib.sha256(body).hexdigest()}
+        m=root/"diff-input.json"
+        m.write_text(json.dumps(manifest))
+        return m
+
+    def run_cli(self, root, output="diff.json"):
+        repo=Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--open-data-board-diff","--input","diff-input.json","--output","_isolated_review/"+output],
+                cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=8)
+
+    def test_real_diff_detects_venue_and_duplicate_reclassification_without_touching_lkg(self):
+        case=OpenDataReviewBoardCLI()
+        prior=self.board(case.packets(),case.stamp)
+        candidate=self.board(case.packets(second=True,venue="替代場館"),"2026-12-12T10:02:00+00:00")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            path=self.stage(root,prior,candidate)
+            iso=root/"_isolated_review"
+            original=(iso/"prior.json").read_bytes()
+            contender=(iso/"candidate.json").read_bytes()
+            r=self.run_cli(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            report=json.loads((iso/"diff.json").read_bytes())
+            self.assertEqual((report["counts"]["added"],report["counts"]["fields_changed"],
+                              report["counts"]["group_only_changed"]),(1,1,1))
+            self.assertEqual(report["lkg_action"],"RETAIN_PINNED_PRIOR")
+            self.assertEqual(report["sources_with_changed_list_sha256"],["TAIPEI151940"])
+            change,=[v for v in report["changes"] if v["state"]=="FIELD_CHANGE_REVIEW_ONLY"]
+            self.assertEqual(change["changed_fields"],["location"])
+            self.assertTrue(change["list_receipt_changed"])
+            self.assertEqual((report["identity_merges"],report["published_delta"]),(0,0))
+            self.assertEqual((iso/"prior.json").read_bytes(),original)
+            self.assertEqual((iso/"candidate.json").read_bytes(),contender)
+            baseline=(iso/"diff.json").read_bytes()
+            self.assertIn("INPUT_OUTPUT_COLLISION",self.run_cli(root,"prior.json").stderr)
+            self.assertEqual((iso/"prior.json").read_bytes(),original)
+            bad=json.loads(path.read_text())
+            bad["candidate"]["sha256"]="0"*64
+            path.write_text(json.dumps(bad))
+            self.assertNotEqual(self.run_cli(root).returncode,0)
+            self.assertEqual((iso/"diff.json").read_bytes(),baseline)
+            missing=self.board(case.packets()[1:],"2026-12-12T10:03:00+00:00")
+            self.stage(root,prior,missing)
+            self.assertIn("MISSING_SOURCE_RETAIN_LKG_HOLD",self.run_cli(root).stderr)
+            self.assertEqual((iso/"diff.json").read_bytes(),baseline)
+
+    def test_disappeared_same_publisher_id_is_not_marked_expired_or_deleted(self):
+        case=OpenDataReviewBoardCLI()
+        old=self.board(case.packets(second=True),case.stamp)
+        new=self.board(case.packets(),"2026-12-12T10:02:00+00:00")
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            self.stage(root,old,new)
+            r=self.run_cli(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            report=json.loads((root/"_isolated_review/diff.json").read_bytes())
+            self.assertEqual((report["counts"]["expired"],report["counts"]["not_observed"]),(0,1))
+            self.assertTrue(any(x["record_id"]=="TAIPEI151940:board-2" and
+                                x["state"]=="NOT_OBSERVED_RETAIN_LKG_REVIEW" for x in report["changes"]))
+
+
 class OpenDataReviewPreviewCLI(unittest.TestCase):
     def stage(self, root):
         from scripts import p30_multisource_review_lkg as src

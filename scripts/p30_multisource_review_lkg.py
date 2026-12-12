@@ -1458,8 +1458,8 @@ small{overflow-wrap:anywhere;color:#4a5c75}
 """
 
 
-def render_open_data_review_preview(raw, board_sha256):
-    """Static offline rendering only. It confers no publication or field authority."""
+def _open_data_review_preview_components(raw, board_sha256):
+    """One display validation contract shared by the preview and candidate diff."""
     from html import escape
     if not isinstance(raw,bytes) or not 0<len(raw)<=_ISOLATED_SNAPSHOT_MAX_BYTES:
         raise ValueError("OD_PREVIEW_FILE_BOUNDS_HOLD")
@@ -1532,6 +1532,12 @@ def render_open_data_review_preview(raw, board_sha256):
                      '<small>政府資料開放授權條款第 1 版 · https://data.gov.tw/license</small></details></article>')
     if len(global_members)>_CE_MAX_ROWS:
         raise ValueError("OD_PREVIEW_MEMBER_BOUNDS_HOLD")
+    return board,timestamp,parts,len(global_members)
+
+
+def render_open_data_review_preview(raw, board_sha256):
+    """Static offline rendering only. It confers no publication or field authority."""
+    _,timestamp,parts,member_count=_open_data_review_preview_components(raw,board_sha256)
     policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
     html=('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
           '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -1540,9 +1546,108 @@ def render_open_data_review_preview(raw, board_sha256):
           f'<style>{_OD_BOARD_PREVIEW_STYLE}</style><main><p class="eyebrow">EventRadar · 隔離預覽</p>'
           '<h1>開放資料候選</h1><p class="notice"><strong>未發布・原件取得未驗證。</strong>'
           '可能重複只供審閱，不代表已合併；這不是正式活動或購票資訊。</p>'
-          f'<p>候選快照：{timestamp}（台灣時間）｜{len(parts)} 張卡片、{len(global_members)} 筆來源紀錄</p>'
+          f'<p>候選快照：{timestamp}（台灣時間）｜{len(parts)} 張卡片、{member_count} 筆來源紀錄</p>'
           f'<section class="cards" aria-label="候選活動">{"".join(parts)}</section></main></html>\n')
     return html.encode("utf-8")
+
+
+_OD_DIFF_FIELDS=("title","location","period_start","period_end","period_precision")
+
+
+def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, candidate_sha256):
+    """Describe two pinned snapshots by source ID; never replace either input."""
+    known={value[0] for value in _od_board_catalogues().values()}
+    def snapshot(raw,digest):
+        b,_,_,_=_open_data_review_preview_components(raw,digest)
+        by_source={}
+        inputs=b.get("inputs")
+        if not isinstance(inputs,list) or not 1<=len(inputs)<=len(known):
+            raise ValueError("OD_DIFF_INPUT_SCHEMA_HOLD")
+        for row in inputs:
+            if (not isinstance(row,dict) or set(row)!={"source_id","snapshot_sha256","list_sha256"}
+                    or not isinstance(row["source_id"],str) or row["source_id"] not in known
+                    or row["source_id"] in by_source or not all(_gov_od_digest(row[k])
+                        for k in ("snapshot_sha256","list_sha256"))):
+                raise ValueError("OD_DIFF_INPUT_SCHEMA_HOLD")
+            by_source[row["source_id"]]=row["list_sha256"]
+        active={}
+        for card in b["cards"]:
+            group=(card["group_decision"],tuple(sorted(m["record_id"] for m in card["members"])))
+            fields=tuple(_ce_safe_text(card[k],240) if k in ("title","location") else card[k]
+                         for k in _OD_DIFF_FIELDS)
+            for member in card["members"]:
+                source=member["source_id"]
+                if source not in by_source:
+                    raise ValueError("OD_DIFF_UNDECLARED_SOURCE_HOLD")
+                active[member["record_id"]]=(source, fields, group)
+        return b,by_source,active
+    old,old_sources,before=snapshot(prior_raw,prior_sha256)
+    new,new_sources,after=snapshot(candidate_raw,candidate_sha256)
+    now=utc(new["as_of"])
+    if (not set(old_sources)<=set(new_sources)
+            or now<utc(old["as_of"])
+            or (now==utc(old["as_of"]) and prior_sha256!=candidate_sha256)):
+        raise ValueError("OD_DIFF_STALE_OR_MISSING_SOURCE_RETAIN_LKG_HOLD")
+    day=now.astimezone(_TOURISM_TZ).date()
+    counts={k:0 for k in ("added","expired","not_observed","fields_changed","group_only_changed","unchanged")}
+    changes=[]
+    for key in sorted(set(before)|set(after)):
+        a,b=before.get(key),after.get(key)
+        if a is None:
+            state="added"
+            row={"record_id":key,"source_id":b[0],"state":"ADDED_REVIEW_ONLY"}
+        elif b is None:
+            period_end=a[1][3]
+            expired=(_ce_day(period_end) if a[1][-1]=="LIST_CALENDAR_DAYS_ONLY"
+                     else utc(period_end).astimezone(_TOURISM_TZ).date())<day
+            state="expired" if expired else "not_observed"
+            row={"record_id":key,"source_id":a[0],"state":
+                 "EXPIRED_BY_PRIOR_PERIOD" if expired else "NOT_OBSERVED_RETAIN_LKG_REVIEW"}
+        else:
+            fields=[k for k,x,y in zip(_OD_DIFF_FIELDS,a[1],b[1]) if x!=y]
+            group=a[2]!=b[2]
+            if fields or group:
+                row={"record_id":key,"source_id":b[0],
+                     "state":"FIELD_CHANGE_REVIEW_ONLY" if fields else "DISPLAY_GROUP_CHANGE_ONLY",
+                     "changed_fields":fields,"display_group_changed":group,
+                     "list_receipt_changed":old_sources[a[0]]!=new_sources[b[0]]}
+                state="fields_changed" if fields else "group_only_changed"
+            else:
+                row=None
+                state="unchanged"
+        counts[state]+=1
+        if row is not None:
+            changes.append(row)
+    return {"kind":"EVENTRADAR_GOV_OD_ISOLATED_BOARD_DIFF_V1","decision":"REVIEW_ONLY_NO_LKG_MUTATION",
+            "lkg_action":"RETAIN_PINNED_PRIOR","prior_sha256":prior_sha256,
+            "candidate_sha256":candidate_sha256,"prior_as_of":old["as_of"],"candidate_as_of":new["as_of"],
+            "counts":counts,"changes":changes,
+            "sources_with_changed_list_sha256":sorted(k for k,v in new_sources.items() if old_sources.get(k)!=v),
+            "native_get":0,"published_delta":0,"identity_merges":0,
+            "commit_permitted":False,"release_state":HOLD}
+
+
+def _open_data_board_diff_file(manifest_path,output):
+    root=Path.cwd()
+    manifest=_ce_json(_tourism_read(manifest_path,16384))
+    if not isinstance(manifest,dict) or set(manifest)!={"prior","candidate"}:
+        raise ValueError("OD_DIFF_MANIFEST_SCHEMA_HOLD")
+    target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    snapshots={}
+    if target==manifest_path.resolve() or (target.exists() and target.samefile(manifest_path)):
+        raise ValueError("OD_DIFF_INPUT_OUTPUT_COLLISION_HOLD")
+    for label,row in manifest.items():
+        if (not isinstance(row,dict) or set(row)!={"file","sha256"} or not isinstance(row["file"],str)
+                or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json",row["file"])
+                or not _gov_od_digest(row["sha256"])):
+            raise ValueError("OD_DIFF_MANIFEST_SCHEMA_HOLD")
+        path=root/"_isolated_review"/row["file"]
+        if path.is_symlink() or path==target or (target.exists() and path.is_file() and target.samefile(path)):
+            raise ValueError("OD_DIFF_INPUT_OUTPUT_COLLISION_HOLD")
+        snapshots[label+"_raw"]=_tourism_read(path,_ISOLATED_SNAPSHOT_MAX_BYTES)
+        snapshots[label+"_sha256"]=row["sha256"]
+    result=diff_open_data_review_boards(**snapshots)
+    return result,write_isolated(result,target,root)
 
 
 def _open_data_preview_file(manifest, manifest_path, output):
@@ -1584,6 +1689,8 @@ def main():
                            help="Offline Culture Express JSON LIST_ONLY files; no HTTP")
     open_data.add_argument("--open-data-review-board", action="store_true",
                            help="File-only cross-source candidate grouping; no identity merge")
+    open_data.add_argument("--open-data-board-diff", action="store_true",
+                           help="Compare two pinned isolated candidate boards without modifying LKG")
     open_data.add_argument("--open-data-review-preview", action="store_true",
                            help="Render a pinned board as isolated offline HTML; no hosting")
     open_data.add_argument("--open-data-activation-rehearsal", action="store_true",
@@ -1642,6 +1749,13 @@ def main():
         digest=write_isolated(result,args.output,Path.cwd())
         print(json.dumps({"decision":result["decision"],"pilot_active":False,
                           "isolated_sha256":digest,"native_get":0},sort_keys=True))
+        return 0
+    if args.open_data_board_diff:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_DIFF_PRIOR_FLAGS_HOLD")
+        result,digest=_open_data_board_diff_file(args.input,args.output)
+        print(json.dumps({"decision":result["decision"],"counts":result["counts"],
+                          "isolated_sha256":digest,"native_get":0,"published_delta":0},sort_keys=True))
         return 0
     source = json.loads(args.input.read_text(encoding="utf-8"))
     if args.open_data_review_preview:
