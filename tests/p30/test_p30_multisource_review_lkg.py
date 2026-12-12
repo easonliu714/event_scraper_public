@@ -1,0 +1,2794 @@
+"""Integration tests reuse historical #217/#221 reader contracts, no HTTP."""
+import base64
+import copy
+import hashlib
+import json
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from scripts import p30_venue02bo_tainex_exhibition as tainex
+from scripts import p30_l9dc_famiticket_teca as fami
+from scripts.p30_multisource_review_lkg import (
+    REGISTRY, inspect_raw_pair, archive_raw_pair, verify_raw_pair_archive,
+    plan, write_isolated, load_previous_snapshot)
+from scripts.p30_tainex_archived_native_bridge import archived_inputs
+
+NOW = datetime(2026, 11, 10, 5, 55, tzinfo=timezone.utc)
+TAINEX_STAMP = "2026-11-02T06:57:00+08:00"
+FAMI_STAMP = "2026-11-02T06:55:00+08:00"
+
+
+def tainex_packet():
+    obs = dict(list_url=tainex.LIST, list_detail_href=tainex.DETAIL,
+               detail_url=tainex.DETAIL, list_title=tainex.TITLE,
+               detail_title=tainex.TITLE, period_label="展覽活動期間",
+               period_start=tainex.START, period_end=tainex.END,
+               venue_label="活動地點", venue_hall=tainex.HALL,
+               floors=list(tainex.FLOORS), organizer_label="主辦單位",
+               organizer=tainex.ORGANIZER, external_website_label="官方網站",
+               external_website=tainex.ORGANIZER_SITE)
+    return {"source": "tainex", "observation": obs, "observed_at": TAINEX_STAMP}
+
+
+def fami_packet():
+    obs = dict(list_url=fami.LIST, list_detail_href=fami.DETAIL,
+               detail_url=fami.DETAIL, list_title=fami.TITLE,
+               detail_title=fami.TITLE, period_start=fami.PERIOD[0],
+               period_end=fami.PERIOD[1], exhibition_hours="10:00-18:00",
+               venue=fami.VENUE, prices=dict(fami.PRICES),
+               purchase_control="我要購票")
+    return {"source": "famiticket", "observation": obs, "observed_at": FAMI_STAMP}
+
+
+class MultiSourceBridge(unittest.TestCase):
+    def test_two_real_historical_source_reader_contracts_to_common_core(self):
+        r = plan([tainex_packet(), fami_packet()], as_of=NOW)
+        self.assertEqual(r["source_reader_qualified"], 2)
+        self.assertEqual(r["source_platforms"], ["FAMITICKET", "TAINEX"])
+        self.assertEqual(r["source_gates"], ["P30-L9-DC", "P30-VENUE-02BO"])
+        self.assertEqual(r["new_review"], 2)
+        self.assertEqual(len(r["review_rows"]), 2)
+        self.assertEqual(r["independently_accepted_fields"], 0)
+        self.assertEqual(r["independent_native_detail_new"], 0)
+        self.assertEqual(r["native_get"], r["published_delta"])
+        self.assertFalse(r["commit_permitted"])
+        for row in r["review_rows"]:
+            self.assertEqual(row["date"], "未確認")
+            self.assertEqual(row["price"], "未確認")
+            self.assertEqual(row["location"], "未確認")
+            self.assertEqual(row["_candidate"]["decision"], "REVIEW_WITH_HOLD")
+            self.assertFalse(row["_candidate"]["published"])
+            self.assertIn("SOURCE_READER_NOT_INDEPENDENT_NATIVE_ATTESTATION",
+                          row["_candidate"]["hold_reasons"])
+
+    def test_duplicate_same_id_cannot_override_lkg(self):
+        p = tainex_packet()
+        r = plan([p, copy.deepcopy(p)], as_of=NOW)
+        self.assertEqual(len(r["review_rows"]), 1)
+        self.assertEqual(r["source_reader_qualified"], 1)
+        self.assertEqual(r["new_review"], 1)
+        self.assertEqual(len(r["rejected"]), 1)
+
+    def test_prior_lkg_retained_on_source_failure(self):
+        old = plan([tainex_packet()], as_of=NOW)["review_rows"]
+        bad = fami_packet()
+        bad["observation"]["detail_title"] = "unrelated"
+        r = plan([bad], previous=old, as_of=NOW)
+        self.assertEqual(r["decision"], "HOLD_NO_VALID_NEW_SOURCE")
+        self.assertEqual(r["retained_lkg"], 1)
+        self.assertEqual(r["review_rows"], old)
+        self.assertEqual(len(r["rejected"]), 1)
+
+    def test_source_namespace_and_role_fail_closed(self):
+        for key, value in [
+            ("list_detail_href", tainex.DETAIL.replace("691", "690")),
+            ("period_label", "演出開始"),
+            ("venue_hall", "南港展覽館2館"),
+            ("ticket_session_id", "691"),
+            ("admission_price", 100),
+        ]:
+            p = tainex_packet()
+            p["observation"][key] = value
+            r = plan([p], as_of=NOW)
+            self.assertEqual(r["source_reader_qualified"], 0, key)
+            self.assertEqual(len(r["rejected"]), 1, key)
+
+    def test_famiticket_presale_not_general_minimum(self):
+        for key, value in [
+            ("list_detail_href", fami.DETAIL + "#bad"),
+            ("prices", {"presale_single_day": 150}),
+            ("general_admission_price", 150),
+            ("ticket_session_id", "fake"),
+        ]:
+            p = fami_packet()
+            p["observation"][key] = value
+            r = plan([p], as_of=NOW)
+            self.assertEqual(r["source_reader_qualified"], 0, key)
+
+    def test_future_time_and_unregistered_source(self):
+        p = tainex_packet()
+        p["observed_at"] = "2026-11-11T00:00:00Z"
+        self.assertEqual(plan([p], as_of=NOW)["source_reader_qualified"], 0)
+        p = tainex_packet()
+        p["source"] = "unknown"
+        self.assertEqual(plan([p], as_of=NOW)["source_reader_qualified"], 0)
+
+    def test_historical_replay_cannot_masquerade_as_new_live_observation(self):
+        # Same historical content with a 2026-11-10 clock must never replace LKG.
+        old = plan([tainex_packet()], as_of=NOW)["review_rows"]
+        replay = tainex_packet()
+        replay["observed_at"] = "2026-11-10T12:00:00+08:00"
+        r = plan([replay], previous=old, as_of=NOW)
+        self.assertEqual(r["source_reader_qualified"], 0)
+        self.assertEqual(r["changed_review"], 0)
+        self.assertEqual(r["retained_lkg"], 1)
+        self.assertEqual(r["review_rows"], old)
+        self.assertIn("HISTORICAL_REPLAY_CLOCK_ESCALATION_HOLD", r["rejected"][0]["reason"])
+        fami_replay = fami_packet()
+        fami_replay["observed_at"] = "2026-11-03T00:00:00+08:00"
+        r2 = plan([fami_replay], as_of=NOW)
+        self.assertEqual(r2["source_reader_qualified"], 0)
+        self.assertEqual(r2["new_review"], 0)
+
+    def test_reconstructed_replay_clock_is_exactly_bound_not_only_day_bounded(self):
+        # Neither a fabricated later clock nor a backdated clock may create
+        # a new REVIEW LKG revision from the same unaudited source packet.
+        old = plan([tainex_packet(), fami_packet()], as_of=NOW)["review_rows"]
+        for make, stamp in ((tainex_packet, "2026-11-02T15:59:00+08:00"),
+                            (tainex_packet, "2026-11-01T06:57:00+08:00"),
+                            (fami_packet, "2026-11-02T07:55:00+08:00"),
+                            (fami_packet, "2026-11-01T06:55:00+08:00")):
+            packet = make()
+            packet["observed_at"] = stamp
+            result = plan([packet], previous=old, as_of=NOW)
+            self.assertEqual(result["changed_review"], 0)
+            self.assertEqual(result["new_review"], 0)
+            self.assertEqual(result["review_rows"], old)
+            self.assertIn("HISTORICAL_REPLAY_CLOCK_BINDING_HOLD",
+                          result["rejected"][0]["reason"])
+        for key, stamp in (("TAINEX", "2026-11-02T07:57:00+08:00"),
+                           ("FAMITICKET", "2026-11-01T06:55:00+08:00")):
+            altered = copy.deepcopy(old)
+            row = next(r for r in altered if r["_candidate"]["platform_id"] == key)
+            row["scraped_at"] = stamp
+            with self.assertRaisesRegex(ValueError, "PRIOR_LKG_SOURCE_BINDING_HOLD"):
+                plan([], previous=altered, as_of=NOW)
+
+    def test_prior_replay_clock_escalation_rejected_on_restart(self):
+        old = plan([tainex_packet()], as_of=NOW)["review_rows"]
+        old[0]["scraped_at"] = "2026-11-03T00:00:00+08:00"
+        with self.assertRaisesRegex(ValueError, "PRIOR_LKG_SOURCE_BINDING_HOLD"):
+            plan([], previous=old, as_of=NOW)
+
+    def test_prior_lkg_tampering_is_hard_failure(self):
+        old = plan([tainex_packet()], as_of=NOW)["review_rows"]
+        old[0]["_candidate"]["published"] = True
+        with self.assertRaisesRegex(ValueError, "PRIOR_LKG_INTEGRITY_HOLD"):
+            plan([fami_packet()], previous=old, as_of=NOW)
+
+    def test_replay_does_not_claim_native_or_field_authority(self):
+        r = plan([fami_packet()], as_of=NOW)
+        self.assertEqual(r["source_platforms"], ["FAMITICKET"])
+        self.assertEqual(r["review_rows"][0]["_candidate"]["field_evidence"], {})
+        self.assertFalse(r["cross_host_cas_attested"])
+        self.assertFalse(r["formal_data_mutated"])
+        self.assertFalse(r["scheduler_enabled"])
+
+    def test_atomic_isolated_output_and_docs_forbidden(self):
+        r = plan([tainex_packet(), fami_packet()], as_of=NOW)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            out = root / "_isolated_review" / "multi" / "plan.json"
+            digest = write_isolated(r, out, root)
+            self.assertEqual(len(digest), 64)
+            self.assertTrue(out.is_file())
+            with self.assertRaisesRegex(ValueError, "ISOLATED_OUTPUT_ONLY_HOLD"):
+                write_isolated(r, root / "docs" / "data.json", root)
+            self.assertFalse((root / "docs" / "data.json").exists())
+
+
+    def test_symlinked_isolation_root_cannot_read_or_overwrite_protected_fixture(self):
+        # A valid SHA-pinned snapshot does not authorize a different directory.
+        # All paths and bytes in this regression are disposable local fixtures.
+        original = plan([tainex_packet(), fami_packet()], as_of=NOW)
+        replacement = plan([], as_of=NOW)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            protected = root / "protected_fixture"
+            protected.mkdir()
+            stored = protected / "snapshot.json"
+            data = (json.dumps(original, ensure_ascii=False, indent=2,
+                               sort_keys=True) + "\n").encode("utf-8")
+            stored.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            isolated = root / "_isolated_review"
+            isolated.symlink_to(protected, target_is_directory=True)
+            for target in (stored, isolated / "snapshot.json"):
+                with self.subTest(target=target):
+                    with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                        write_isolated(replacement, target, root)
+                    with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                        load_previous_snapshot(target, digest, root)
+                    self.assertEqual(stored.read_bytes(), data)
+            with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                write_isolated(replacement, isolated / "new.json", root)
+            self.assertFalse((protected / "new.json").exists())
+
+    def test_dangling_isolation_root_cannot_create_redirected_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            missing = root / "missing_fixture"
+            isolated = root / "_isolated_review"
+            isolated.symlink_to(missing, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                write_isolated(plan([], as_of=NOW), isolated / "new.json", root)
+            with self.assertRaisesRegex(ValueError, "ISOLATED_ROOT_SYMLINK_HOLD"):
+                load_previous_snapshot(isolated / "new.json", "0" * 64, root)
+            self.assertFalse(missing.exists())
+
+    def test_source_owned_role_receipts_survive_core_normalization(self):
+        r = plan([tainex_packet(), fami_packet()], as_of=NOW)
+        self.assertEqual(r["source_review_field_count"], 15)
+        self.assertEqual(len(r["source_review_receipts"]), 2)
+        roles = {f["role"] for item in r["source_review_receipts"]
+                 for f in item["source_reader_fields"]}
+        self.assertIn("EXHIBITION_PERIOD_START", roles)
+        self.assertIn("PRESALE_PRICE", roles)
+        self.assertIn("VENUE_HALL", roles)
+        for item in r["source_review_receipts"]:
+            self.assertEqual(len(item["source_reader_fields_sha256"]), 64)
+            self.assertFalse(item["native_http_attested"])
+            self.assertFalse(item["formal_field_accepted"])
+            self.assertTrue(all(f["decision"] == "REVIEW"
+                                for f in item["source_reader_fields"]))
+        self.assertEqual(r["independently_accepted_fields"], 0)
+        self.assertEqual(r["published_delta"], 0)
+
+    def test_prior_lkg_rejects_foreign_identity_and_role_forgery(self):
+        old = plan([tainex_packet()], as_of=NOW)["review_rows"]
+        changes = [
+            ("url", "https://example.com/event/691"),
+            ("title", "Other event title"),
+            ("platform", "Other platform"),
+            ("date", "2026-11-13"),
+        ]
+        for key, value in changes:
+            altered = copy.deepcopy(old)
+            altered[0][key] = value
+            with self.assertRaisesRegex(
+                ValueError,
+                "PRIOR_LKG_(?:SOURCE_BINDING|INTEGRITY|NONCANONICAL)_HOLD"
+            ):
+                plan([fami_packet()], previous=altered, as_of=NOW)
+        for key, value in [
+            ("source_event_id", "690"),
+            ("record_id", "TAINEX:event:690"),
+            ("source_class", "NATIVE_ATTESTED"),
+            ("sources", ["https://example.com", tainex.DETAIL]),
+            ("field_evidence", {"price": {"decision": "ACCEPTED"}}),
+            ("hold_reasons", ["OTHER_HOLD"]),
+        ]:
+            altered = copy.deepcopy(old)
+            altered[0]["_candidate"][key] = value
+            with self.assertRaisesRegex(
+                ValueError,
+                "PRIOR_LKG_(?:SOURCE_BINDING|INTEGRITY|NONCANONICAL)_HOLD"
+            ):
+                plan([fami_packet()], previous=altered, as_of=NOW)
+
+    def test_prior_future_lkg_cannot_poison_isolated_snapshot(self):
+        old = plan([fami_packet()], as_of=NOW)["review_rows"]
+        old[0]["scraped_at"] = "2026-11-11T00:00:00+00:00"
+        with self.assertRaisesRegex(ValueError, "PRIOR_LKG_SOURCE_BINDING_HOLD"):
+            plan([tainex_packet()], previous=old, as_of=NOW)
+
+
+    def test_persisted_real_historical_four_id_lkg_resume(self):
+        """Persist real historical receipt review, restart with no source GET."""
+        fixture_dir = Path(__file__).parent / "fixtures"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            first = plan([tainex_packet(), fami_packet()], as_of=NOW,
+                         archived_native=archived_inputs(fixture_dir))
+            self.assertEqual(first["new_review"], 4)
+            path = root / "_isolated_review" / "multi" / "first.json"
+            sha = write_isolated(first, path, root)
+            previous = load_previous_snapshot(path, sha, root)
+            second = plan([], previous=previous, as_of=NOW)
+            self.assertEqual(second["new_review"], 0)
+            self.assertEqual(second["retained_lkg"], 4)
+            self.assertEqual(second["review_rows"], first["review_rows"])
+            self.assertEqual(second["decision"], "HOLD_NO_VALID_NEW_SOURCE")
+            self.assertEqual(second["native_get"], 0)
+            self.assertEqual(second["published_delta"], 0)
+            self.assertFalse(second["commit_permitted"])
+            out = root / "_isolated_review" / "multi" / "second.json"
+            self.assertEqual(len(write_isolated(second, out, root)), 64)
+            self.assertNotEqual(path.read_bytes(), out.read_bytes())
+
+    def test_duplicate_archived_receipt_counts_once_without_changing_lkg(self):
+        fixture_dir = Path(__file__).parent / "fixtures"
+        first = archived_inputs(fixture_dir)[0]
+        single = plan([fami_packet()], as_of=NOW, archived_native=[first])
+        for entries, expected_reason in (
+            ([first, dict(first)], "ARCHIVED_NATIVE_DUPLICATE_ID_HOLD"),
+            ([dict(first, audit_bytes=first["audit_bytes"] + b" "), first],
+             "ARCHIVED_NATIVE_AUDIT_SHA_HOLD"),
+        ):
+            with self.subTest(expected_reason=expected_reason):
+                report = plan([fami_packet()], as_of=NOW, archived_native=entries)
+                self.assertEqual(report["archived_native_receipt_qualified"], 1)
+                self.assertEqual(report["archived_native_receipts"],
+                                 single["archived_native_receipts"])
+                self.assertEqual(report["review_rows"], single["review_rows"])
+                self.assertEqual([r["reason"] for r in report["rejected"]],
+                                 [expected_reason])
+                self.assertEqual(report["native_get"], 0)
+                self.assertEqual(report["independently_accepted_fields"], 0)
+                self.assertEqual(report["published_delta"], 0)
+
+    def test_oversized_snapshot_cannot_replace_recoverable_prior(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path = root / "_isolated_review" / "multi" / "plan.json"
+            result = plan([tainex_packet()], as_of=NOW)
+            digest = write_isolated(result, path, root)
+            original = path.read_bytes()
+            # Byte limit, not a Unicode-character limit. Keep the established
+            # last-known-good file usable when diagnostics exceed the budget.
+            oversized = {**result, "diagnostic": "測" * 3_333_334}
+            with self.assertRaisesRegex(ValueError, "ISOLATED_SNAPSHOT_SIZE_HOLD"):
+                write_isolated(oversized, path, root)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(load_previous_snapshot(path, digest, root),
+                             result["review_rows"])
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+            raw = (json.dumps(oversized, ensure_ascii=False) + "\n").encode("utf-8")
+            path2 = path.with_name("legacy-oversize.json")
+            path2.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "PRIOR_SNAPSHOT_SIZE_HOLD"):
+                load_previous_snapshot(path2, hashlib.sha256(raw).hexdigest(), root)
+
+    def test_persisted_snapshot_integrity_and_authority_fail_closed(self):
+        fixture_dir = Path(__file__).parent / "fixtures"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            first = plan([tainex_packet(), fami_packet()], as_of=NOW,
+                         archived_native=archived_inputs(fixture_dir))
+            path = root / "_isolated_review" / "multi" / "first.json"
+            sha = write_isolated(first, path, root)
+            with self.assertRaisesRegex(ValueError, "PRIOR_SNAPSHOT_SHA_FORMAT_HOLD"):
+                load_previous_snapshot(path, "bad", root)
+            with self.assertRaisesRegex(ValueError, "PRIOR_SNAPSHOT_ISOLATION_HOLD"):
+                load_previous_snapshot(root / "docs" / "data.json", sha, root)
+            path.write_bytes(path.read_bytes() + b" ")
+            with self.assertRaisesRegex(ValueError, "PRIOR_SNAPSHOT_SHA_MISMATCH_HOLD"):
+                load_previous_snapshot(path, sha, root)
+            import hashlib
+            import json
+            forged = copy.deepcopy(first)
+            forged["commit_permitted"] = True
+            raw = (json.dumps(forged, sort_keys=True) + "\n").encode("utf-8")
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "PRIOR_SNAPSHOT_AUTHORITY_HOLD"):
+                load_previous_snapshot(path, hashlib.sha256(raw).hexdigest(), root)
+            forged = copy.deepcopy(first)
+            forged["review_rows"].append(copy.deepcopy(forged["review_rows"][0]))
+            raw = (json.dumps(forged, sort_keys=True) + "\n").encode("utf-8")
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "PRIOR_SNAPSHOT_IDENTITY_HOLD"):
+                load_previous_snapshot(path, hashlib.sha256(raw).hexdigest(), root)
+
+
+
+def raw_pair_packet(source):
+    """Synthetic HTML tests parser behavior; not native HTTP evidence."""
+    module = REGISTRY[source]["module"]
+    list_html = ('<html><body><a href="' + module.DETAIL + '">' +
+                 module.TITLE + '</a></body></html>').encode("utf-8")
+    detail_html = ('<html><body><h1>' + module.TITLE +
+                   '</h1></body></html>').encode("utf-8")
+    return {
+        "source": source, "list_url": module.LIST, "detail_url": module.DETAIL,
+        "observed_at": "2026-11-09T08:00:00Z",
+        "list_html_b64": base64.b64encode(list_html).decode("ascii"),
+        "detail_html_b64": base64.b64encode(detail_html).decode("ascii"),
+    }
+
+
+class RawPairIdentityAdapter(unittest.TestCase):
+    def test_two_source_raw_bytes_identity_only_no_authority(self):
+        import hashlib
+        for source in ("tainex", "famiticket"):
+            p = raw_pair_packet(source)
+            receipt = inspect_raw_pair(p, NOW)
+            self.assertEqual(receipt["decision"], "REVIEW_RAW_PAIR_IDENTITY_ONLY")
+            self.assertEqual(receipt["source_authority"], "CALLER_SUPPLIED_UNATTESTED_BYTES")
+            self.assertEqual(receipt["source_time_authority"], "UNATTESTED")
+            self.assertFalse(receipt["native_http_attested"])
+            self.assertFalse(receipt["raw_html_retention_verified"])
+            self.assertEqual(receipt["accepted_fields"], 0)
+            self.assertFalse(receipt["lkg_promoted"])
+            self.assertFalse(receipt["commit_permitted"])
+            self.assertEqual(receipt["raw_bodies"][0]["sha256"], hashlib.sha256(
+                base64.b64decode(p["list_html_b64"])).hexdigest())
+        result = plan([], as_of=NOW, raw_pairs=[
+            raw_pair_packet("tainex"), raw_pair_packet("famiticket")])
+        self.assertEqual(result["raw_pair_identity_parsed_unattested"], 2)
+        self.assertEqual(result["new_review"], 0)
+        self.assertEqual(result["independently_accepted_fields"], 0)
+        self.assertEqual(result["native_get"], 0)
+        self.assertEqual(result["review_rows"], [])
+        self.assertFalse(result["commit_permitted"])
+
+    def test_declared_list_base_cannot_misbind_a_relative_event_edge(self):
+        for source in ("tainex", "famiticket"):
+            mod = REGISTRY[source]["module"]
+            pair = raw_pair_packet(source)
+            origin, path = mod.DETAIL.split("/", 3)[2:]
+            for base, href, expected in (
+                ("https://unrelated.invalid/", "/" + path, False),
+                ("https://" + origin + "/another/", path, False),
+                (mod.LIST, "/" + path, True),
+                ("https://unrelated.invalid/", mod.DETAIL, True),
+                (None, "/" + path, True),
+            ):
+                with self.subTest(source=source, base=base, href=href):
+                    markup = ('<base href="' + base + '">' if base else "")
+                    markup += '<a href="' + href + '">' + mod.TITLE + '</a>'
+                    pair["list_html_b64"] = base64.b64encode(
+                        markup.encode("utf-8")).decode("ascii")
+                    report = plan([], as_of=NOW, raw_pairs=[pair])
+                    self.assertEqual(report["raw_pair_identity_parsed_unattested"], int(expected))
+                    self.assertEqual(report["review_rows"], [])
+                    self.assertEqual(report["independently_accepted_fields"], 0)
+                    self.assertEqual(report["native_get"], 0)
+
+    def test_tainex_detail_selector_respects_same_list_base_boundary(self):
+        from scripts.p30_multisource_review_lkg import _tainex_select_list_detail
+
+        ambiguous = b'<base href="https://unrelated.invalid/"><a href="/event/691">Event</a>'
+        with self.assertRaisesRegex(ValueError, "TAINEX_LIST_NO_CANONICAL_EVENT_HOLD"):
+            _tainex_select_list_detail(ambiguous, tainex.LIST)
+        absolute = ambiguous.replace(b'/event/691"', tainex.DETAIL.encode() + b'"')
+        self.assertEqual(_tainex_select_list_detail(absolute, tainex.LIST), tainex.DETAIL)
+
+    def test_cross_source_wrong_link_and_detail_title_fail_closed(self):
+        p = raw_pair_packet("tainex")
+        other = REGISTRY["famiticket"]["module"].DETAIL
+        p["list_html_b64"] = base64.b64encode(
+            ('<a href="' + other + '">' + tainex.TITLE + '</a>').encode()
+        ).decode("ascii")
+        self.assertIn("RAW_LIST_EXACT_ID_TITLE_HOLD",
+                      plan([], as_of=NOW, raw_pairs=[p])["rejected"][0]["reason"])
+        p = raw_pair_packet("famiticket")
+        p["detail_html_b64"] = base64.b64encode(
+            b"<h1>Unrelated exhibition</h1>").decode("ascii")
+        self.assertIn("RAW_DETAIL_EXACT_TITLE_HOLD",
+                      plan([], as_of=NOW, raw_pairs=[p])["rejected"][0]["reason"])
+
+    def test_untrusted_bytes_clock_script_and_duplicate_edges_fail_closed(self):
+        p = raw_pair_packet("tainex")
+        p["native_http_attested"] = True  # Caller claims cannot grant authority.
+        p["published"] = True
+        self.assertFalse(inspect_raw_pair(p, NOW)["native_http_attested"])
+        self.assertFalse(inspect_raw_pair(p, NOW)["published"])
+        for change, expected in (
+            ({"observed_at": "2026-11-11T00:00:00Z"}, "RAW_CLOCK_FUTURE_HOLD"),
+            ({"list_html_b64": "not-base64!"}, "RAW_BODY_ENCODING_HOLD"),
+            ({"list_html_b64": base64.b64encode(b"\xff").decode()}, "RAW_BODY_ENCODING_HOLD"),
+            ({"list_url": "https://example.org/event"}, "RAW_URL_EXACT_HOLD"),
+        ):
+            damaged = dict(p, **change)
+            with self.assertRaisesRegex(ValueError, expected):
+                inspect_raw_pair(damaged, NOW)
+        title = tainex.TITLE
+        href = tainex.DETAIL
+        for markup in (
+            '<script><a href="' + href + '">' + title + '</a></script>',
+            ('<a href="' + href + '">' + title + '</a>') * 2,
+        ):
+            damaged = dict(p, list_html_b64=base64.b64encode(
+                markup.encode("utf-8")).decode("ascii"))
+            with self.assertRaisesRegex(ValueError, "RAW_LIST_EXACT_ID_TITLE_HOLD"):
+                inspect_raw_pair(damaged, NOW)
+
+    def test_hidden_dom_cannot_forge_official_list_detail_identity(self):
+        # Synthetic safety regression only; NOT native official evidence.
+        for source in ("tainex", "famiticket"):
+            packet = raw_pair_packet(source)
+            module = REGISTRY[source]["module"]
+            href, title = module.DETAIL, module.TITLE
+            visible_link = '<a href="' + href + '">' + title + '</a>'
+            visible_heading = '<h1>' + title + '</h1>'
+            hidden_links = (
+                '<a hidden href="' + href + '">' + title + '</a>',
+                '<div aria-hidden="true">' + visible_link + '</div>',
+                '<div aria-hidden="true"><div></div>' + visible_link + '</div>',
+                '<section style="display:none!important">' + visible_link + '</section>',
+                '<div class="d-none">' + visible_link + '</div>',
+                '<template>' + visible_link + '</template>',
+                '<div inert><img src="unused.png">' + visible_link + '</div>',
+            )
+            hidden_headings = (
+                '<h1 hidden>' + title + '</h1>',
+                '<div aria-hidden="true">' + visible_heading + '</div>',
+                '<section hidden><section></section>' + visible_heading + '</section>',
+                '<div style="visibility:hidden">' + visible_heading + '</div>',
+                '<template>' + visible_heading + '</template>',
+            )
+            for hidden in hidden_links:
+                bad = dict(packet, list_html_b64=base64.b64encode(
+                    hidden.encode("utf-8")).decode("ascii"))
+                with self.assertRaisesRegex(ValueError, "RAW_LIST_EXACT_ID_TITLE_HOLD"):
+                    inspect_raw_pair(bad, NOW)
+                clean = dict(packet, list_html_b64=base64.b64encode(
+                    (hidden + visible_link).encode("utf-8")).decode("ascii"))
+                self.assertEqual(inspect_raw_pair(clean, NOW)["accepted_fields"], 0)
+            for hidden in hidden_headings:
+                bad = dict(packet, detail_html_b64=base64.b64encode(
+                    hidden.encode("utf-8")).decode("ascii"))
+                with self.assertRaisesRegex(ValueError, "RAW_DETAIL_EXACT_TITLE_HOLD"):
+                    inspect_raw_pair(bad, NOW)
+                clean = dict(packet, detail_html_b64=base64.b64encode(
+                    (hidden + visible_heading).encode("utf-8")).decode("ascii"))
+                self.assertFalse(inspect_raw_pair(clean, NOW)["native_http_attested"])
+
+    def test_raw_pair_cannot_override_prior_review_lkg(self):
+        old = plan([tainex_packet()], as_of=NOW)["review_rows"]
+        result = plan([], previous=old, as_of=NOW,
+                      raw_pairs=[raw_pair_packet("tainex")])
+        self.assertEqual(result["raw_pair_identity_parsed_unattested"], 1)
+        self.assertEqual(result["retained_lkg"], 1)
+        self.assertEqual(result["new_review"], 0)
+        self.assertEqual(result["review_rows"], old)
+        self.assertEqual(result["independently_accepted_fields"], 0)
+
+
+    def test_dynamic_same_source_ids_beyond_frozen_historical_readers(self):
+        # Source/Core capability for multiple official namespace IDs.
+        # These HTML strings are synthetic, never official native evidence.
+        t = raw_pair_packet("tainex")
+        t["detail_url"] = "https://www.tainex.com.tw/event/692"
+        title_t = "Additional exhibition (synthetic, not verified)"
+        t["list_html_b64"] = base64.b64encode(
+            ('<a href="/event/692">' + title_t + '</a>').encode()).decode()
+        t["detail_html_b64"] = base64.b64encode(
+            ('<h1>' + title_t + '</h1>').encode()).decode()
+        f = raw_pair_packet("famiticket")
+        f["detail_url"] = REGISTRY["famiticket"]["module"].DETAIL + "X"
+        title_f = "Additional ticket activity (synthetic, not verified)"
+        f["list_html_b64"] = base64.b64encode(
+            ('<a href="' + f["detail_url"] + '">' + title_f + '</a>').encode()).decode()
+        f["detail_html_b64"] = base64.b64encode(
+            ('<h2>' + title_f + '</h2>').encode()).decode()
+        r = plan([], as_of=NOW, raw_pairs=[t, f])
+        self.assertEqual(r["raw_pair_identity_parsed_unattested"], 2)
+        self.assertEqual(r["raw_pair_reviews_unattested"][0]["source_event_id"], "692")
+        self.assertEqual(r["raw_pair_reviews_unattested"][1]["source_event_id"],
+                         f["detail_url"].split("/")[-1])
+        self.assertEqual(r["raw_pair_reviews_unattested"][0]["source_title_unattested"], title_t)
+        self.assertEqual(r["raw_pair_reviews_unattested"][1]["source_title_unattested"], title_f)
+        self.assertEqual(r["new_review"], 0)
+        self.assertEqual(r["independently_accepted_fields"], 0)
+        self.assertEqual(r["native_get"], 0)
+        self.assertFalse(r["commit_permitted"])
+
+    def test_dynamic_identity_host_namespace_and_duplicate_rejected(self):
+        p = raw_pair_packet("tainex")
+        for url in ("https://www.famiticket.com.tw/event/691",
+                    "https://www.tainex.com.tw:443/event/691",
+                    "https://www.tainex.com.tw/event/691?session=1",
+                    "https://www.tainex.com.tw/event/691/extra",
+                    "https://www.tainex.com.tw/event/abc",
+                    "https://www.tainex.com.tw/event/691#frag"):
+            with self.assertRaisesRegex(ValueError, "RAW_DETAIL_ID_NAMESPACE_HOLD"):
+                inspect_raw_pair(dict(p, detail_url=url), NOW)
+        result = plan([], as_of=NOW, raw_pairs=[p, dict(p)])
+        self.assertEqual(result["raw_pair_identity_parsed_unattested"], 1)
+        self.assertEqual(len(result["rejected"]), 1)
+        self.assertIn("RAW_PAIR_DUPLICATE_ID_HOLD", result["rejected"][0]["reason"])
+        self.assertEqual(result["new_review"], 0)
+        self.assertFalse(result["commit_permitted"])
+
+
+    def test_conflicting_raw_pairs_are_held_in_any_order_without_changing_lkg(self):
+        prior = plan([tainex_packet(), fami_packet()], as_of=NOW)["review_rows"]
+        for source, unaffected_source in (("tainex", "famiticket"),
+                                          ("famiticket", "tainex")):
+            first = raw_pair_packet(source)
+            conflict = dict(first)
+            # The other copy is still a valid same-ID/title pair, but it
+            # disagrees about the exact DETAIL evidence retained for this ID.
+            altered_body = base64.b64decode(first["detail_html_b64"]) + b"<p>Other evidence</p>"
+            conflict["detail_html_b64"] = base64.b64encode(altered_body).decode("ascii")
+            self.assertEqual(inspect_raw_pair(first, NOW)["record_id"],
+                             inspect_raw_pair(conflict, NOW)["record_id"])
+            unaffected = raw_pair_packet(unaffected_source)
+            identical = plan([], previous=prior, as_of=NOW,
+                             raw_pairs=[first, unaffected, dict(first)])
+            self.assertEqual(identical["raw_pair_reviews_unattested"],
+                             [inspect_raw_pair(first, NOW), inspect_raw_pair(unaffected, NOW)])
+            self.assertEqual(identical["rejected"],
+                             [{"index": "raw:2", "reason": "RAW_PAIR_DUPLICATE_ID_HOLD"}])
+            self.assertEqual(identical["review_rows"], prior)
+            for group in ((first, dict(first), conflict), (conflict, first, dict(first))):
+                with self.subTest(source=source, reversed=group[0] is conflict):
+                    result = plan([], previous=prior, as_of=NOW,
+                                  raw_pairs=[group[0], unaffected, *group[1:]])
+                    self.assertEqual(result["raw_pair_reviews_unattested"],
+                                     [inspect_raw_pair(unaffected, NOW)])
+                    self.assertEqual(result["raw_pair_identity_parsed_unattested"], 1)
+                    self.assertEqual(result["rejected"], [
+                        {"index": f"raw:{i}", "reason": "RAW_PAIR_CONFLICTING_ID_HOLD"}
+                        for i in (0, 2, 3)
+                    ])
+                    self.assertEqual(result["review_rows"], prior)
+                    self.assertEqual(result["retained_lkg"], 2)
+                    for field in ("new_review", "changed_review", "native_get",
+                                  "independently_accepted_fields", "published_delta"):
+                        self.assertEqual(result[field], 0)
+                    self.assertFalse(result["commit_permitted"])
+
+
+class IsolatedRawByteRetention(unittest.TestCase):
+    """Actual disk byte retention, not native HTTP/field attestation."""
+
+    def test_exact_bytes_survive_restart_without_promoting_source_authority(self):
+        import hashlib
+        for source in ("tainex", "famiticket"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as td:
+                packet = raw_pair_packet(source)
+                packet["native_http_attested"] = True  # Never trusted.
+                packet["published"] = True
+                saved = archive_raw_pair(
+                    packet, repo_root=td, archive_id="raw-pair-01", as_of=NOW)
+                readback = verify_raw_pair_archive(td, "raw-pair-01", NOW)
+                self.assertEqual(saved, readback)
+                for role in ("list", "detail"):
+                    original = base64.b64decode(packet[role + "_html_b64"])
+                    actual = (Path(td) / "_isolated_review" / "raw_pairs" /
+                              "raw-pair-01" / (role + ".html")).read_bytes()
+                    self.assertEqual(actual, original)
+                    self.assertEqual(
+                        hashlib.sha256(actual).hexdigest(),
+                        next(x["sha256"] for x in saved["raw_bodies"]
+                             if x["role"] == role.upper()))
+                self.assertTrue(saved["raw_html_retention_verified"])
+                self.assertFalse(saved["native_http_attested"])
+                self.assertFalse(saved["commit_permitted"])
+                self.assertFalse(saved["published"])
+                self.assertFalse(saved["lkg_promoted"])
+                self.assertEqual(saved["independently_accepted_fields"], 0)
+
+    def test_archive_is_write_once_and_fails_closed_on_tampering(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = raw_pair_packet("tainex")
+            archive_raw_pair(p, repo_root=td, archive_id="raw-pair-02", as_of=NOW)
+            with self.assertRaisesRegex(ValueError, "RAW_ARCHIVE_REPLAY_OR_COLLISION_HOLD"):
+                archive_raw_pair(p, repo_root=td, archive_id="raw-pair-02", as_of=NOW)
+            target = Path(td) / "_isolated_review" / "raw_pairs" / "raw-pair-02"
+            with (target / "detail.html").open("ab") as stream:
+                stream.write(b"tamper")
+            with self.assertRaisesRegex(ValueError, "RAW_ARCHIVE_HASH_OR_ID_HOLD"):
+                verify_raw_pair_archive(td, "raw-pair-02", NOW)
+            (target / "detail.html").write_bytes(
+                base64.b64decode(p["detail_html_b64"]))
+            manifest_path = target / "manifest.json"
+            manifest = __import__("json").loads(manifest_path.read_text())
+            manifest["native_http_attested"] = True
+            manifest_path.write_text(__import__("json").dumps(manifest))
+            with self.assertRaisesRegex(ValueError, "RAW_ARCHIVE_AUTHORITY_HOLD"):
+                verify_raw_pair_archive(td, "raw-pair-02", NOW)
+
+    def test_archive_path_and_symlink_cannot_escape_isolation(self):
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as outside:
+            p = raw_pair_packet("famiticket")
+            for bad_id in ("../docs", "a/b", "", ".hidden", "A", "x" * 65):
+                with self.assertRaisesRegex(ValueError, "RAW_ARCHIVE_ID_HOLD"):
+                    archive_raw_pair(p, repo_root=td, archive_id=bad_id, as_of=NOW)
+            base = Path(td) / "_isolated_review"
+            base.symlink_to(outside, target_is_directory=True) if not base.exists() else None
+            with self.assertRaisesRegex(ValueError, "RAW_ARCHIVE_SYMLINK_HOLD"):
+                archive_raw_pair(p, repo_root=td, archive_id="safe", as_of=NOW)
+
+
+
+# Source-claim provider contract tests; these are NOT source coverage or
+# official HTTP evidence. Real ruleset refusal and two-host race remain HOLD.
+class ProtectedClaimRefProvider(unittest.TestCase):
+    SHA = "4d207948526cd6a6e8ecd79ecd1251dcf44b31e8"
+
+    def candidate(self, source, anchor, api):
+        # Existing simulated collision tests are not a real Gate release.
+        from unittest.mock import patch
+        from scripts.p30_multisource_review_lkg import reserve_protected_claim
+        with patch("scripts.p30_multisource_review_lkg.CLAIM_REAL_ENFORCEMENT_RELEASED", True):
+            return reserve_protected_claim(source, anchor, api)
+
+    def test_claim_rest_credential_is_limited_to_protected_source_bucket_refs(self):
+        # Real source defect: the previous POST transport accepted arbitrary
+        # refs/heads/main or other unprotected branches. This checks that the
+        # network boundary rejects unsafe requests BEFORE any HTTP call.
+        # It does NOT certify live two-host competition or release native GET.
+        from unittest.mock import patch
+        from scripts.p30_multisource_review_lkg import GitHubClaimREST
+        transport = GitHubClaimREST("controlled-test-token-123456")
+        root = "/repos/easonliu714/event_scraper_public/"
+        bucket = "refs/heads/source-claims/tainex-b0000001234"
+        cases = (
+            ("POST", root + "git/refs",
+             {"ref": "refs/heads/main", "sha": self.SHA},
+             "CLAIM_REST_POST_UNPROTECTED_REF_HOLD"),
+            ("POST", root + "git/refs",
+             {"ref": "refs/heads/source-claims/validation-b0000001234",
+              "sha": self.SHA}, "CLAIM_REST_POST_UNPROTECTED_REF_HOLD"),
+            ("POST", root + "git/refs",
+             {"ref": bucket, "sha": self.SHA, "force": True},
+             "CLAIM_REST_POST_SCOPE_HOLD"),
+            ("POST", root + "git/refs",
+             {"ref": bucket, "sha": "invalid"},
+             "CLAIM_REST_POST_ANCHOR_HOLD"),
+            ("GET", root + "contents/docs/data.json", None,
+             "CLAIM_REST_GET_SCOPE_HOLD"),
+        )
+        with patch("urllib.request.build_opener",
+                   side_effect=AssertionError("UNAUTHORIZED_HTTP_CALL")):
+            for method, path, payload, expected in cases:
+                with self.subTest(method=method, path=path, expected=expected):
+                    with self.assertRaisesRegex(ValueError, expected):
+                        transport(method, path, payload)
+
+    def test_direct_rest_post_cannot_consume_real_source_claim_before_release(self):
+        # Real transport-layer defect: a direct valid POST previously bypassed
+        # reserve_protected_claim() and could consume a source Claim during HOLD.
+        # This is a no-network negative guard, NOT a two-host Claim PASS.
+        from unittest.mock import patch
+        from scripts.p30_multisource_review_lkg import GitHubClaimREST
+        transport = GitHubClaimREST("controlled-test-token-123456")
+        root = "/repos/easonliu714/event_scraper_public/git/refs"
+        payload = {"ref": "refs/heads/source-claims/tainex-b0000001234",
+                   "sha": self.SHA}
+        with patch("urllib.request.build_opener",
+                   side_effect=AssertionError("SOURCE_CLAIM_HTTP_FORBIDDEN")):
+            with self.assertRaisesRegex(
+                    ValueError, "CLAIM_REAL_ENFORCEMENT_UNVERIFIED_NO_RESERVATION_HOLD"):
+                transport("POST", root, payload)
+
+    def test_unverified_real_gate_never_consumes_claim_or_calls_api(self):
+        from scripts.p30_multisource_review_lkg import reserve_protected_claim
+        class ForbiddenNetwork:
+            def __call__(self, method, path, payload):
+                raise AssertionError("NO_NETWORK_OR_CLAIM_CONSUMPTION_ALLOWED")
+        with self.assertRaisesRegex(
+                ValueError, "CLAIM_REAL_ENFORCEMENT_UNVERIFIED_NO_RESERVATION_HOLD"):
+            reserve_protected_claim("tainex", self.SHA, ForbiddenNetwork())
+
+    class API:
+        def __init__(self, when, sha, rules=True, fail_second=False):
+            self.when, self.sha = when, sha
+            self.refs = {}
+            self.rules = rules
+            self.fail_second = fail_second
+            self.posts = 0
+
+        def __call__(self, method, path, payload):
+            at = self.when
+            if path.endswith("/rulesets") and method == "GET":
+                return 200, ([{"id": 1}] if self.rules else []), at
+            if path.endswith("/rulesets/1") and method == "GET":
+                return 200, {
+                    "target": "branch", "enforcement": "active",
+                    "conditions": {"ref_name": {
+                        "include": ["refs/heads/source-claims/*"],
+                        "exclude": []}},
+                    "bypass_actors": [],
+                    "current_user_can_bypass": "never",
+                    "rules": [{"type": v} for v in
+                              ("update", "deletion", "non_fast_forward")]
+                }, at
+            if path.endswith("/git/ref/heads/main") and method == "GET":
+                return 200, {"object": {"sha": self.sha}}, at
+            if path.endswith("/git/refs") and method == "POST":
+                self.posts += 1
+                ref = payload["ref"]
+                if ref in self.refs or (self.fail_second and self.posts == 2):
+                    return 422, {"message": "Reference already exists"}, at
+                self.refs[ref] = payload["sha"]
+                return 201, {"ref": ref, "object": {"sha": payload["sha"]}}, at
+            if "/git/ref/heads/source-claims/" in path and method == "GET":
+                ref = "refs/" + path.split("/git/ref/", 1)[1]
+                if ref not in self.refs:
+                    return 404, {}, at
+                return 200, {"ref": ref, "object": {"sha": self.refs[ref]}}, at
+            raise AssertionError((method, path))
+
+    def test_sliding_six_hour_cross_bucket_exclusion(self):
+        from datetime import timedelta
+        from scripts.p30_multisource_review_lkg import claim_ref_plan
+        start = datetime(2026, 11, 11, 5, 59, tzinfo=timezone.utc)
+        first = set(claim_ref_plan("tainex", start))
+        # All later starts within six hours, including a UTC bucket boundary,
+        # must compete for at least one same ref.
+        for minutes in range(0, 360):
+            second = set(claim_ref_plan(
+                "tainex", start + timedelta(minutes=minutes)))
+            self.assertTrue(first & second, minutes)
+        self.assertNotEqual(
+            claim_ref_plan("tainex", start),
+            claim_ref_plan("famiticket", start))
+
+    def test_two_host_collision_cannot_issue_two_claims(self):
+        from datetime import timedelta
+        from scripts.p30_multisource_review_lkg import reserve_protected_claim
+        start = datetime(2026, 11, 11, 5, 59, tzinfo=timezone.utc)
+        api = self.API(start, self.SHA)
+        first = self.candidate("tainex", self.SHA, api)
+        self.assertEqual(first["reserved_ref_count"], 2)
+        self.assertFalse(first["native_get_allowed"])
+        self.assertFalse(first["independent_cross_host_verified"])
+        self.assertEqual(len(api.refs), 2)
+        api.when = start + timedelta(minutes=2)  # next UTC 6h bucket
+        with self.assertRaisesRegex(ValueError, "CLAIM_CREATE_REF_COLLISION"):
+            self.candidate("tainex", self.SHA, api)
+        self.assertEqual(len(api.refs), 2)
+
+    def test_real_ruleset_scope_exclusion_and_actor_bypass_hold(self):
+        # Actual Ruleset 27026973 has one include, no exclusions and
+        # current_user_can_bypass=never. Regression protects this authority.
+        from scripts.p30_multisource_review_lkg import reserve_protected_claim
+        when = datetime(2026, 11, 11, tzinfo=timezone.utc)
+        for variant, expected in (
+            ("excluded_source", "CLAIM_RULESET_SCOPE_GAP_HOLD"),
+            ("extra_include", "CLAIM_RULESET_SCOPE_GAP_HOLD"),
+            ("actor_bypass", "CLAIM_RULESET_BYPASS_HOLD"),
+        ):
+            with self.subTest(variant=variant):
+                base = self.API(when, self.SHA)
+                class AlteredRuleset:
+                    def __init__(self):
+                        self.posts = 0
+                    def __call__(self, method, path, payload):
+                        status, data, stamp = base(method, path, payload)
+                        if method == "POST":
+                            self.posts += 1
+                        if path.endswith("/rulesets/1") and method == "GET":
+                            if variant == "excluded_source":
+                                data["conditions"]["ref_name"]["exclude"] = [
+                                    "refs/heads/source-claims/tainex-*"]
+                            elif variant == "extra_include":
+                                data["conditions"]["ref_name"]["include"].append(
+                                    "refs/heads/other/*")
+                            else:
+                                data["current_user_can_bypass"] = "always"
+                        return status, data, stamp
+                api = AlteredRuleset()
+                with self.assertRaisesRegex(ValueError, expected):
+                    self.candidate("tainex", self.SHA, api)
+                self.assertEqual(api.posts, 0)
+
+    def test_missing_ruleset_denies_all_create_refs(self):
+        from scripts.p30_multisource_review_lkg import reserve_protected_claim
+        api = self.API(datetime(2026, 11, 11, tzinfo=timezone.utc),
+                       self.SHA, rules=False)
+        with self.assertRaisesRegex(ValueError, "CLAIM_RULESET_NOT_EXACTLY_ONE"):
+            self.candidate("tainex", self.SHA, api)
+        self.assertEqual(api.posts, 0)
+
+    def test_partial_reservation_is_never_released_or_promoted(self):
+        from scripts.p30_multisource_review_lkg import reserve_protected_claim
+        api = self.API(datetime(2026, 11, 11, tzinfo=timezone.utc),
+                       self.SHA, fail_second=True)
+        with self.assertRaisesRegex(ValueError, "CLAIM_CREATE_REF_COLLISION"):
+            self.candidate("tainex", self.SHA, api)
+        self.assertEqual(api.posts, 2)
+        self.assertEqual(len(api.refs), 1)
+        self.assertTrue(next(iter(api.refs)).startswith(
+            "refs/heads/source-claims/tainex-b"))
+
+    def test_main_head_drift_denies_before_create(self):
+        from scripts.p30_multisource_review_lkg import reserve_protected_claim
+        api = self.API(datetime(2026, 11, 11, tzinfo=timezone.utc),
+                       "a" * 40)
+        with self.assertRaisesRegex(ValueError, "CLAIM_ANCHOR_MAIN_DRIFT"):
+            self.candidate("tainex", self.SHA, api)
+        self.assertEqual(api.posts, 0)
+
+
+
+class TaiNEXNativeP0Collector(unittest.TestCase):
+    """Source-specific transport safety, NOT official capture or SOURCE_READY."""
+
+    def test_owner_hold_prevents_all_official_requests_and_claim_consumption(self):
+        from scripts.p30_multisource_review_lkg import tainex_native_capture_once
+        calls = []
+        def forbidden_get(url):
+            calls.append(url)
+            raise AssertionError("OFFICIAL_GET_MUST_NOT_OCCUR")
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(
+                    ValueError, "TAINEX_OWNER_NATIVE_GET_NOT_RELEASED_HOLD"):
+                tainex_native_capture_once(
+                    claim={"source": "tainex", "native_get_allowed": True,
+                           "independent_cross_host_verified": True,
+                           "source_policy_verified": True,
+                           "source_request_budget": 3,
+                           "cleanup_allowed": False},
+                    repo_root=directory, archive_id="tainex-test",
+                    transport=forbidden_get)
+        self.assertEqual(calls, [])
+
+    def test_future_owner_release_cannot_inject_http_or_skip_robots_delay(self):
+        # Even a future separately approved release must not accept a fake
+        # transport or no-op sleep from a caller; no official GET occurs here.
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as source
+        with tempfile.TemporaryDirectory() as directory:
+            for kwargs in (
+                    {"transport": lambda url: (_ for _ in ()).throw(
+                        AssertionError("INJECTED_GET_MUST_NOT_RUN"))},
+                    {"pause": lambda seconds: None}):
+                with self.subTest(injection=tuple(kwargs)):
+                    with patch.object(source, "TAINEX_OWNER_LIVE_GET_RELEASED", True):
+                        with self.assertRaisesRegex(
+                                ValueError, "TAINEX_LIVE_IO_INJECTION_HOLD"):
+                            source.tainex_native_capture_once(
+                                claim={}, repo_root=directory,
+                                archive_id="not-created", **kwargs)
+            self.assertFalse((Path(directory) / "_isolated_review").exists())
+
+    def test_robots_and_http_receipt_fail_closed_before_detail(self):
+        from scripts.p30_multisource_review_lkg import (
+            _tainex_robots_delay, _tainex_verified_response)
+        self.assertEqual(_tainex_robots_delay(
+            b"User-agent: *\nDisallow:\nCrawl-delay: 12\n"), 12)
+        # Security regression: Python RobotFileParser ignores fractional
+        # Crawl-delay instead of enforcing it. Never silently use 10s.
+        for declared in (b"30.5", b"bogus", b"-1"):
+            with self.subTest(declared=declared):
+                with self.assertRaisesRegex(
+                        ValueError, "TAINEX_ROBOTS_DELAY_FORMAT_HOLD"):
+                    _tainex_robots_delay(
+                        b"User-agent: *\nDisallow:\nCrawl-delay: " +
+                        declared + b"\n")
+        # Production policy gap: Request-rate is a real robots directive.
+        # A 1/60 policy must not be treated as the default 10-second delay.
+        self.assertEqual(_tainex_robots_delay(
+            b"User-agent: *\nDisallow:\nRequest-rate: 1/60\n"), 60)
+        self.assertEqual(_tainex_robots_delay(
+            b"User-agent: *\nDisallow:\nCrawl-delay: 15\n"
+            b"Request-rate: 2/90\n"), 45)
+        self.assertEqual(_tainex_robots_delay(
+            b"User-agent: EventRadarSourceReview\nRequest-rate: 1/75\n"
+            b"\nUser-agent: *\nRequest-rate: 1/120\n"), 75)
+        for bad_rate in (b"bogus", b"1.5/60", b"0/60", b"1/0",
+                         b"999999999/1"):
+            with self.subTest(request_rate=bad_rate):
+                with self.assertRaisesRegex(
+                        ValueError, "TAINEX_ROBOTS_RATE_FORMAT_HOLD"):
+                    _tainex_robots_delay(
+                        b"User-agent: *\nDisallow:\nRequest-rate: " +
+                        bad_rate + b"\n")
+        with self.assertRaisesRegex(ValueError, "TAINEX_ROBOTS_RATE_HOLD"):
+            _tainex_robots_delay(
+                b"User-agent: *\nDisallow:\nRequest-rate: 1/301\n")
+        with self.assertRaisesRegex(ValueError, "TAINEX_ROBOTS_DISALLOW_HOLD"):
+            _tainex_robots_delay(
+                b"User-agent: *\nDisallow: /event\n")
+        with self.assertRaisesRegex(ValueError, "TAINEX_ROBOTS_DIRECTIVES_MISSING_HOLD"):
+            _tainex_robots_delay(b"unverified")
+        from scripts.p30_multisource_review_lkg import TAINEX_ROBOTS
+        stamp = datetime.now(timezone.utc).isoformat()
+        for status, url, expected in (
+            (403, TAINEX_ROBOTS, "HTTP_STATUS"),
+            (429, TAINEX_ROBOTS, "HTTP_STATUS"),
+            (200, "https://other.invalid/robots.txt", "REDIRECT_OR_URL"),
+        ):
+            with self.subTest(status=status, url=url):
+                with self.assertRaisesRegex(ValueError, expected):
+                    _tainex_verified_response(
+                        {"status": status, "url": url,
+                         "content_type": "text/plain",
+                         "body": b"User-agent: *\nDisallow:\n",
+                         "observed_at": stamp},
+                        TAINEX_ROBOTS, "ROBOTS")
+
+
+    def test_live_list_selects_new_id_and_rechecks_detail_robots(self):
+        # Product regression: LIST can advance beyond historical /event/691.
+        # Local HTML is synthetic; this does NOT count as official source bytes.
+        from scripts.p30_multisource_review_lkg import (
+            _tainex_select_list_detail, _tainex_robots_delay,
+            _tainex_bounded_http_get, REGISTRY)
+        listing = REGISTRY["tainex"]["module"].LIST
+        raw = (b'<a href="/event/692">Current Exhibition</a>'
+               b'<a href="/event/693">Other Exhibition</a>')
+        detail = _tainex_select_list_detail(raw, listing)
+        self.assertEqual(detail, "https://www.tainex.com.tw/event/692")
+        with self.assertRaisesRegex(ValueError, "TAINEX_ROBOTS_DISALLOW_HOLD"):
+            _tainex_robots_delay(
+                b"User-agent: *\nDisallow: /event/692\n", detail)
+        self.assertEqual(_tainex_robots_delay(
+            b"User-agent: *\nDisallow:\n", detail), 10)
+        for bad, reason in (
+            (b'<a href="/event/692">One</a><a href="/event/692">Two</a>',
+             "TAINEX_LIST_DUPLICATE_ID_HOLD"),
+            (b'<a href="https://evil.invalid/event/692">Wrong</a>',
+             "TAINEX_LIST_NO_CANONICAL_EVENT_HOLD"),
+            (b'<a href="/event/692?token=1">Wrong</a>',
+             "TAINEX_LIST_NO_CANONICAL_EVENT_HOLD"),
+            (b'<a href="/event/692"></a>', "TAINEX_LIST_TITLE_HOLD"),
+        ):
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    _tainex_select_list_detail(bad, listing)
+
+    def test_partial_http_429_keeps_exact_list_receipt_without_detail(self):
+        # A real 429 must remain inspectable after a failed attempt; this
+        # exercises the durable local journal only, never an official GET.
+        from scripts.p30_multisource_review_lkg import (
+            _tainex_attempt_directory, _tainex_journal_get,
+            REGISTRY)
+        with tempfile.TemporaryDirectory() as directory:
+            attempt = _tainex_attempt_directory(directory, "partial-429")
+            url = REGISTRY["tainex"]["module"].LIST
+            calls = []
+            def denied_get(requested):
+                calls.append(requested)
+                return {"status": 429, "url": requested,
+                        "content_type": "text/html", "body": b"rate limited",
+                        "observed_at": datetime.now(timezone.utc).isoformat()}
+            with self.assertRaisesRegex(ValueError, "TAINEX_LIST_HTTP_STATUS_HOLD"):
+                _tainex_journal_get(attempt, "LIST", url, denied_get)
+            self.assertEqual(calls, [url])
+            self.assertTrue((attempt / "list.intent.json").exists())
+            raw = (attempt / "list.body").read_bytes()
+            self.assertEqual(raw, b"rate limited")
+            receipt = json.loads((attempt / "list.receipt.json").read_text("utf-8"))
+            self.assertEqual(receipt["http_status"], 429)
+            self.assertFalse(receipt["native_source_accepted"])
+            self.assertEqual(receipt["body_sha256"], hashlib.sha256(raw).hexdigest())
+            self.assertFalse((attempt / "detail.intent.json").exists())
+            with self.assertRaisesRegex(ValueError, "TAINEX_ATTEMPT_REPLAY_HOLD"):
+                _tainex_attempt_directory(directory, "partial-429")
+
+    def test_directory_fsync_precedes_get_and_failure_blocks_get(self):
+        # Crash durability regression; no official GET, Claim or SOURCE_READY.
+        import os
+        from unittest.mock import patch
+        from scripts.p30_multisource_review_lkg import (
+            _tainex_attempt_directory, _tainex_journal_get,
+            _tainex_sync_directory, TAINEX_ROBOTS)
+        if (os.name != "posix" or not hasattr(os, "O_DIRECTORY")
+                or not hasattr(os, "O_NOFOLLOW")):
+            self.skipTest("POSIX directory fsync required; live GET stays HOLD")
+        with tempfile.TemporaryDirectory() as directory:
+            attempt = _tainex_attempt_directory(directory, "durable-intent")
+            order = []
+            def synced(path):
+                order.append("directory_fsync")
+                _tainex_sync_directory(path)
+            def crashed(_):
+                order.append("transport")
+                raise OSError("simulated transport loss")
+            with patch("scripts.p30_multisource_review_lkg._tainex_sync_directory",
+                       side_effect=synced):
+                with self.assertRaisesRegex(OSError, "simulated transport loss"):
+                    _tainex_journal_get(attempt, "ROBOTS", TAINEX_ROBOTS, crashed)
+            self.assertEqual(order, ["directory_fsync", "transport"])
+            self.assertTrue((attempt / "robots.intent.json").exists())
+            self.assertFalse((attempt / "robots.receipt.json").exists())
+            denied = _tainex_attempt_directory(directory, "sync-denied")
+            calls = []
+            with patch("scripts.p30_multisource_review_lkg._tainex_sync_directory",
+                       side_effect=ValueError("TAINEX_DIRECTORY_FSYNC_HOLD")):
+                with self.assertRaisesRegex(ValueError, "TAINEX_DIRECTORY_FSYNC_HOLD"):
+                    _tainex_journal_get(
+                        denied, "ROBOTS", TAINEX_ROBOTS,
+                        lambda url: calls.append(url))
+            self.assertEqual(calls, [])
+            self.assertTrue((denied / "robots.intent.json").exists())
+            self.assertFalse((denied / "robots.body").exists())
+
+    def test_transport_crash_retains_pre_get_intent_without_forged_receipt(self):
+        from scripts.p30_multisource_review_lkg import (
+            _tainex_attempt_directory, _tainex_journal_get, TAINEX_ROBOTS)
+        with tempfile.TemporaryDirectory() as directory:
+            attempt = _tainex_attempt_directory(directory, "crash-before-response")
+            def crashed(_):
+                raise OSError("simulated transport loss")
+            with self.assertRaises(OSError):
+                _tainex_journal_get(attempt, "ROBOTS", TAINEX_ROBOTS, crashed)
+            intent = json.loads((attempt / "robots.intent.json").read_text("utf-8"))
+            self.assertEqual(intent["url"], TAINEX_ROBOTS)
+            self.assertFalse(intent["native_source_accepted"])
+            self.assertFalse((attempt / "robots.body").exists())
+            self.assertFalse((attempt / "robots.receipt.json").exists())
+
+
+
+    def test_restart_rechecks_retained_list_detail_identity_without_network(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as bridge
+
+        cases = (
+            ("matching", 200, b"<h1>Fixture exhibition</h1>",
+             "REVIEW_RAW_PAIR_IDENTITY_ONLY", None),
+            ("wrong-title", 200, b"<h1>Another fixture exhibition</h1>",
+             "HOLD_RAW_PAIR_IDENTITY", "RAW_DETAIL_EXACT_TITLE_HOLD"),
+            ("rate-limit", 429, b"Rate limited",
+             "NOT_EVALUATED", "NO_COMPLETE_HTTP_200_PAIR"),
+            ("empty-forbidden", 403, b"",
+             "NOT_EVALUATED", "NO_COMPLETE_HTTP_200_PAIR"),
+            ("empty-rate-limit", 429, b"",
+             "NOT_EVALUATED", "NO_COMPLETE_HTTP_200_PAIR"),
+            ("empty-success", 200, b"", None, None),
+        )
+        as_of = datetime.now(timezone.utc) - timedelta(minutes=1)
+        for case, status, detail_body, decision, reason in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                attempt = bridge._tainex_attempt_directory(directory, case)
+                list_url = REGISTRY["tainex"]["module"].LIST
+                detail_url = list_url + "/692"
+                transactions = (
+                    ("ROBOTS", bridge.TAINEX_ROBOTS, 200, "text/plain",
+                     b"User-agent: *\nDisallow:\n"),
+                    ("LIST", list_url, 200, "text/html",
+                     b'<a href="/event/692">Fixture exhibition</a>'),
+                    ("DETAIL", detail_url, status, "text/html", detail_body),
+                )
+                transport_calls = []
+                for index, (role, url, code, media, body) in enumerate(transactions):
+                    stamp = as_of + timedelta(seconds=11 * index)
+
+                    def offline_transport(requested):
+                        self.assertEqual(requested, url)
+                        transport_calls.append(requested)
+                        return {"url": requested, "status": code, "content_type": media,
+                                "body": body, "observed_at": stamp.isoformat()}
+
+                    with patch.object(bridge, "datetime", wraps=datetime) as clock:
+                        clock.now.return_value = stamp
+                        if code == 200 and not body:
+                            with self.assertRaisesRegex(ValueError, "TAINEX_DETAIL_BODY_HOLD"):
+                                bridge._tainex_journal_get(attempt, role, url, offline_transport)
+                        elif code == 200:
+                            bridge._tainex_journal_get(attempt, role, url, offline_transport)
+                        else:
+                            with self.assertRaisesRegex(
+                                    ValueError, "TAINEX_DETAIL_HTTP_STATUS_HOLD"):
+                                bridge._tainex_journal_get(attempt, role, url, offline_transport)
+
+                with patch.object(bridge, "_tainex_bounded_http_get",
+                                  side_effect=AssertionError("Restart must never use HTTP")) as http:
+                    if case == "empty-success":
+                        with self.assertRaisesRegex(ValueError, "TAINEX_RESTART_BODY_HOLD"):
+                            bridge.verify_tainex_attempt_after_restart(directory, case)
+                        http.assert_not_called()
+                        self.assertEqual(len(transport_calls), 3)
+                        continue
+                    receipt = bridge.verify_tainex_attempt_after_restart(directory, case)
+                    http.assert_not_called()
+                self.assertEqual(len(transport_calls), 3)
+                if not detail_body:
+                    self.assertEqual(receipt["completed"][-1]["body_sha256"],
+                                     hashlib.sha256(b"").hexdigest())
+                    self.assertEqual(receipt["incomplete_roles"], [])
+                self.assertEqual([r["http_status"] for r in receipt["completed"]],
+                                 [200, 200, status])
+                self.assertEqual(receipt["pair_identity"]["decision"], decision)
+                self.assertEqual(receipt["pair_identity"]["reason"], reason)
+                self.assertEqual(receipt["pair_identity"].get("source_event_id"),
+                                 "692" if case == "matching" else None)
+                self.assertEqual(receipt["native_get_replayed"], 0)
+                self.assertEqual(receipt["accepted_fields"], 0)
+                for flag in ("claim_consumption_verified", "native_http_attested",
+                             "source_ready", "published", "commit_permitted"):
+                    self.assertFalse(receipt[flag])
+
+    def test_restart_rejects_ambiguous_or_noncanonical_journal_values(self):
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as bridge
+
+        cases = (
+            ("boolean-count", "receipt", {"body_bytes": False}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("float-count", "receipt", {"body_bytes": 0.0}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("informational-status", "receipt", {"http_status": 103}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("out-of-range-status", "receipt", {"http_status": 600}, None,
+             "TAINEX_RESTART_RECEIPT_HASH_HOLD"),
+            ("duplicate-count", "receipt", {}, '"body_bytes": 1,',
+             "TAINEX_RESTART_JSON_SCHEMA_HOLD"),
+            ("duplicate-role", "intent", {}, '"role": "LIST",',
+             "TAINEX_RESTART_JSON_SCHEMA_HOLD"),
+            ("non-json-constant", "receipt", {}, '"extra": NaN,',
+             "TAINEX_RESTART_JSON_SCHEMA_HOLD"),
+        )
+        for name, member, updates, prefix, reason in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as directory:
+                attempt = bridge._tainex_attempt_directory(directory, name)
+
+                def offline_denial(url):
+                    return {"url": url, "status": 429, "content_type": "text/plain",
+                            "body": b"", "observed_at": datetime.now(timezone.utc).isoformat()}
+
+                with self.assertRaisesRegex(ValueError, "TAINEX_ROBOTS_HTTP_STATUS_HOLD"):
+                    bridge._tainex_journal_get(attempt, "ROBOTS", bridge.TAINEX_ROBOTS,
+                                               offline_denial)
+                audit = bridge.verify_tainex_attempt_after_restart(directory, name)
+                self.assertEqual([r["http_status"] for r in audit["completed"]], [429])
+                self.assertEqual(audit["native_get_replayed"], 0)
+                journal = attempt / ("robots." + member + ".json")
+                obj = json.loads(journal.read_text("utf-8"))
+                obj.update(updates)
+                raw = json.dumps(obj)
+                if prefix is not None:
+                    raw = "{" + prefix + raw[1:]
+                journal.write_text(raw + "\n", encoding="utf-8")
+
+                with patch.object(bridge, "_tainex_bounded_http_get",
+                                  side_effect=AssertionError("Restart must never use HTTP")) as http:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        bridge.verify_tainex_attempt_after_restart(directory, name)
+                    http.assert_not_called()
+
+    def test_real_process_exit_and_fresh_restart_audit_never_replays_get(self):
+        """Actual os._exit after fsynced intent; no simulated exception or HTTP."""
+        import os
+        import subprocess
+        import sys
+        from scripts.p30_multisource_review_lkg import (
+            _tainex_attempt_directory, verify_tainex_attempt_after_restart)
+        if (os.name != "posix" or not hasattr(os, "O_DIRECTORY")
+                or not hasattr(os, "O_NOFOLLOW")):
+            self.skipTest("POSIX fsync host required; native GET remains HOLD")
+        with tempfile.TemporaryDirectory() as directory:
+            attempt = _tainex_attempt_directory(directory, "real-process-exit")
+            # The child exits from the transport call without creating a
+            # response. The durable intent must be independently readable.
+            code = (
+                "import os,sys\n"
+                "from pathlib import Path\n"
+                "from scripts.p30_multisource_review_lkg import "
+                "_tainex_journal_get, TAINEX_ROBOTS\n"
+                "_tainex_journal_get(Path(sys.argv[1]), 'ROBOTS', "
+                "TAINEX_ROBOTS, lambda url: os._exit(73))\n"
+            )
+            child = subprocess.run(
+                [sys.executable, "-c", code, str(attempt)],
+                cwd=Path(__file__).resolve().parents[2],
+                capture_output=True, text=True, timeout=15, check=False)
+            self.assertEqual(child.returncode, 73, child.stderr)
+            audit = verify_tainex_attempt_after_restart(
+                directory, "real-process-exit")
+            self.assertEqual(audit["completed"], [])
+            self.assertEqual(audit["incomplete_roles"], ["ROBOTS"])
+            self.assertEqual(audit["pair_identity"]["decision"], "NOT_EVALUATED")
+            self.assertEqual(audit["native_get_replayed"], 0)
+            self.assertFalse(audit["source_ready"])
+            self.assertFalse(audit["native_http_attested"])
+            self.assertFalse(audit["commit_permitted"])
+            self.assertFalse((attempt / "robots.body").exists())
+            with self.assertRaisesRegex(ValueError, "TAINEX_ATTEMPT_REPLAY_HOLD"):
+                _tainex_attempt_directory(directory, "real-process-exit")
+            # Tampering with the intent after restart cannot create authority.
+            intent = attempt / "robots.intent.json"
+            data = json.loads(intent.read_text("utf-8"))
+            data["url"] = "https://other.invalid/robots.txt"
+            intent.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "TAINEX_RESTART_INTENT_HOLD"):
+                verify_tainex_attempt_after_restart(
+                    directory, "real-process-exit")
+
+
+    def test_direct_native_http_transport_requires_both_real_release_gates(self):
+        """Actual production GET function cannot bypass either release gate."""
+        from unittest.mock import patch
+        from scripts.p30_multisource_review_lkg import (
+            _tainex_bounded_http_get, TAINEX_ROBOTS)
+        # No urllib request may be constructed/opened in any denied case.
+        with patch("urllib.request.build_opener") as opener, \
+             patch("urllib.request.urlopen") as urlopen:
+            for claim_released, source_released in (
+                    (False, False), (True, False), (False, True)):
+                with self.subTest(claim=claim_released, source=source_released):
+                    with patch("scripts.p30_multisource_review_lkg.CLAIM_REAL_ENFORCEMENT_RELEASED",
+                               claim_released), \
+                         patch("scripts.p30_multisource_review_lkg.TAINEX_OWNER_LIVE_GET_RELEASED",
+                               source_released):
+                        with self.assertRaisesRegex(
+                                ValueError, "TAINEX_NATIVE_TRANSPORT_RELEASE_HOLD"):
+                            _tainex_bounded_http_get(TAINEX_ROBOTS)
+            opener.assert_not_called()
+            urlopen.assert_not_called()
+
+
+
+
+
+class TaiNEXA2IntegratedAdmission(unittest.TestCase):
+    def test_sliding_boundary_starts_at_last_possible_or_response_not_reservation(self):
+        from scripts.p30_multisource_review_lkg import TaiNEXA2Ledger
+        with tempfile.TemporaryDirectory() as d, TaiNEXA2Ledger(d) as j:
+            def start(g, at, last):
+                j.intent(grant=g, seq=0, now_lower=at, possible_at=at+2,
+                         expires_at=at+60, imported_last=last)
+            with self.assertRaisesRegex(ValueError, "UNKNOWN_PRIOR_HISTORY"):
+                start("a"*64, 24000, None)
+            with self.assertRaisesRegex(ValueError, "SIX_HOUR_LAST_ATTEMPT"):
+                start("a"*64, 24000, 2401)
+            self.assertEqual(j.rows(), [])
+            start("a"*64, 24001, 2401)
+            j.complete("a"*64, 0, "c"*64, 24010, False)
+            with self.assertRaisesRegex(ValueError, "SIX_HOUR_LAST_ATTEMPT"):
+                start("b"*64, 45609, 2401)
+            start("b"*64, 45610, 2401)
+            self.assertEqual([r["possible_at"] for r in j.rows()], [24003, 45612])
+
+    def test_crash_on_the_candidate_entry_and_readback_cannot_replay(self):
+        import os
+        from scripts.p30_multisource_review_lkg import (
+            tainex_native_capture_once, verify_tainex_a2_rehearsal)
+        with tempfile.TemporaryDirectory() as d:
+            pid = os.fork()
+            if pid == 0:
+                tainex_native_capture_once(claim=None, repo_root=d, archive_id=None,
+                                           a2_rehearsal="crash")
+                os._exit(91)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 73)
+            row = tainex_native_capture_once(claim=None, repo_root=d, archive_id=None,
+                                            a2_rehearsal="recover")
+            raw = json.dumps(row, sort_keys=True).encode()
+            self.assertFalse(verify_tainex_a2_rehearsal(
+                raw, hashlib.sha256(raw).hexdigest())["native_get_allowed"])
+            with self.assertRaisesRegex(ValueError, "HANDOFF_DIGEST"):
+                verify_tainex_a2_rehearsal(raw, "0"*64)
+            with self.assertRaisesRegex(ValueError, "PENDING_CONSUMED_NO_REPLAY"):
+                tainex_native_capture_once(claim=None, repo_root=d, archive_id=None,
+                                           a2_rehearsal="crash")
+
+    def test_completed_step_does_not_allow_continuation_in_a_new_process_session(self):
+        from scripts.p30_multisource_review_lkg import TaiNEXA2Ledger
+        with tempfile.TemporaryDirectory() as d:
+            with TaiNEXA2Ledger(d) as j:
+                j.intent(grant="a"*64, seq=0, now_lower=24000, possible_at=24002,
+                         expires_at=24100, imported_last=2400)
+                j.complete("a"*64, 0, "b"*64, 24010, True)
+            with TaiNEXA2Ledger(d) as reopened:
+                with self.assertRaisesRegex(ValueError, "NO_CONTINUATION"):
+                    reopened.intent(grant="a"*64, seq=1, now_lower=24020, possible_at=24021,
+                                    expires_at=24100, imported_last=2400)
+                with self.assertRaisesRegex(ValueError, "CONSUMED_GRANT_NO_REPLAY"):
+                    reopened.intent(grant="a"*64, seq=0, now_lower=24020, possible_at=24021,
+                                    expires_at=24100, imported_last=2400)
+
+    def test_native_transport_rejects_ambient_proxy_before_constructing_opener(self):
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+        with (patch.object(src, "TAINEX_OWNER_LIVE_GET_RELEASED", True),
+                patch.object(src, "CLAIM_REAL_ENFORCEMENT_RELEASED", True),
+                patch.object(src, "TAINEX_A2_LIVE_PROVIDER", object()),
+                patch("urllib.request.build_opener") as opener):
+            for proxy in ("https", "http", "all"):
+                with self.subTest(proxy=proxy), patch("urllib.request.getproxies",
+                        return_value={proxy: "http://proxy.invalid", "no": "tainex.com.tw"}):
+                    with self.assertRaisesRegex(ValueError, "TAINEX_UNATTESTED_PROXY_HOLD"):
+                        src._tainex_bounded_http_get(src.TAINEX_ROBOTS)
+            opener.assert_not_called()
+
+    def test_ambient_proxy_does_not_acquire_live_provider_or_consume_grant(self):
+        from unittest.mock import patch, Mock
+        from scripts import p30_multisource_review_lkg as src
+        provider = Mock()
+        with (patch.object(src, "TAINEX_A2_LIVE_PROVIDER", provider),
+                patch("urllib.request.getproxies", return_value={"https": "http://proxy.invalid"})):
+            with self.assertRaisesRegex(ValueError, "TAINEX_UNATTESTED_PROXY_HOLD"):
+                src._tainex_a2_verified_native(None, None, None)
+        provider.assert_not_called()
+
+    def test_native_transport_does_not_reenable_ambient_proxy_when_opening(self):
+        from unittest.mock import MagicMock, patch
+        from urllib.request import ProxyHandler
+        from scripts import p30_multisource_review_lkg as src
+        with (patch.object(src, "TAINEX_OWNER_LIVE_GET_RELEASED", True),
+                patch.object(src, "CLAIM_REAL_ENFORCEMENT_RELEASED", True),
+                patch.object(src, "TAINEX_A2_LIVE_PROVIDER", object()),
+                patch("urllib.request.getproxies", return_value={"no": "localhost"}),
+                patch("urllib.request.build_opener") as opener):
+            reply = MagicMock()
+            reply.__enter__.return_value = reply
+            reply.status = 200
+            reply.geturl.return_value = src.TAINEX_ROBOTS
+            reply.headers = {"Content-Type": "text/plain"}
+            reply.read.return_value = b"User-agent: *\nDisallow: /"
+            opener.return_value.open.return_value = reply
+            result = src._tainex_bounded_http_get(src.TAINEX_ROBOTS)
+            handlers = [h for h in opener.call_args.args if isinstance(h, ProxyHandler)]
+            self.assertEqual([h.proxies for h in handlers], [{}])
+            self.assertEqual((result["url"], result["status"]), (src.TAINEX_ROBOTS, 200))
+            opener.return_value.open.assert_called_once()
+
+    def test_legacy_release_flags_and_caller_dict_are_not_a_provider(self):
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+        claim = {"source": "tainex", "native_get_allowed": True,
+                 "independent_cross_host_verified": True, "source_policy_verified": True,
+                 "source_request_budget": 3, "cleanup_allowed": False}
+        with tempfile.TemporaryDirectory() as d, patch.object(src, "TAINEX_OWNER_LIVE_GET_RELEASED", True), (
+                patch.object(src, "CLAIM_REAL_ENFORCEMENT_RELEASED", True)):
+            with self.assertRaisesRegex(ValueError, "A2_NATIVE_PROVIDER_NOT_CONFIGURED"):
+                src.tainex_native_capture_once(claim=claim, repo_root=d, archive_id="never")
+            with self.assertRaisesRegex(ValueError, "A2_NATIVE_PROVIDER_NOT_CONFIGURED"):
+                src._tainex_bounded_http_get(src.TAINEX_ROBOTS)
+            self.assertEqual(list(Path(d).iterdir()), [])
+
+
+class Tourism7778Candidate(unittest.TestCase):
+    # Synthetic record in the documented EventList shape. It is not a capture.
+    EVENT_ID = "Event_A15010000H_999999"
+    URL = "https://media.taiwan.net.tw/zh-tw/portal/travel/details/event_a15010000h_999999"
+    LIST = """<EventList xmlns="https://media.taiwan.net.tw/standard/schema/2.0">
+      <UpdateTime>2026-12-12T08:00:00+08:00</UpdateTime>
+      <Events><Event><EventID>Event_A15010000H_999999</EventID>
+      <EventName>測試市集</EventName><StartDateTime>2026-12-13T10:00:00+08:00</StartDateTime>
+      <EndDateTime>2026-12-13T15:45:00+08:00</EndDateTime>
+      <EventStatus>EventScheduled</EventStatus><UpdateTime>2026-12-11T08:00:00+08:00</UpdateTime>
+      <PostalAddress><City>臺北市</City><Town>中正區</Town><StreetAddress>測試路1號</StreetAddress></PostalAddress>
+      </Event></Events></EventList>""".encode()
+    DETAIL = """<main><p>ID: Event_A15010000H_999999</p><h1>測試市集</h1>
+      <dl><dt>郵政地址</dt><dd>100 臺北市中正區測試路1號</dd>
+      <dt>活動起始日期時間</dt><dd>2026-12-13 10:00</dd>
+      <dt>活動結束日期時間</dt><dd>2026-12-13 15:45</dd>
+      <dt>活動狀態</dt><dd>活動照期舉行</dd></dl></main>""".encode()
+
+    def _manifest(self, *, listing=None, detail=None):
+        import hashlib
+
+        listing = self.LIST if listing is None else listing
+        detail = self.DETAIL if detail is None else detail
+        return {"event_id": self.EVENT_ID, "detail_url": self.URL,
+                "as_of": "2026-12-12T15:00:00+08:00",
+                "list_file": "EventList.xml", "detail_file": "detail.html",
+                "list_sha256": hashlib.sha256(listing).hexdigest(),
+                "detail_sha256": hashlib.sha256(detail).hexdigest()}
+
+    def test_tourism_pair_has_attribution_period_and_candidate_fields_not_publication(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        manifest = self._manifest()
+        flags = {k: manifest[k] for k in ("event_id", "detail_url", "list_sha256", "detail_sha256")}
+        plan = src.tourism_7778_review(listing=self.LIST, detail=self.DETAIL,
+                   as_of=src.utc(manifest["as_of"]), **flags)
+        row, = plan["review_rows"]
+        self.assertEqual(row["_candidate"]["record_id"], "TOURISM7778:" + self.EVENT_ID)
+        self.assertEqual(row["_candidate"]["period_end_at"], "2026-12-13T07:45:00+00:00")
+        self.assertEqual((row["location"], row["date"], row["price"]),
+                         ("臺北市中正區測試路1號", "未確認", "未確認"))
+        self.assertEqual(plan["catalogue"], "https://data.gov.tw/dataset/7778")
+        self.assertIn("交通部觀光署", plan["attribution"])
+        self.assertEqual(plan["independently_accepted_fields"], 0)
+        self.assertEqual((plan["native_get"], plan["published_delta"]), (0, 0))
+        self.assertFalse(plan["source_ready"])
+
+    def test_tourism_file_cli_preserves_last_candidate_when_new_evidence_conflicts(self):
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            manifest = root / "manifest.json"
+            out = root / "_isolated_review" / "tourism" / "review.json"
+            (root / "EventList.xml").write_bytes(self.LIST)
+            (root / "detail.html").write_bytes(self.DETAIL)
+            manifest.write_text(json.dumps(self._manifest()), encoding="utf-8")
+            argv = ["bridge", "--tourism-7778", "--input", str(manifest), "--output", str(out)]
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(src.main(), 0)
+                    good = out.read_bytes()
+                    import hashlib
+                    with self.assertRaisesRegex(ValueError, "ORIGINAL_SHA"):
+                        src.main()
+                    argv.extend(["--previous-sha256", hashlib.sha256(good).hexdigest()])
+                    self.assertEqual(src.main(), 0)
+                    self.assertEqual(out.read_bytes(), good)
+                    conflict = self.DETAIL.replace(b"15:45", b"16:45")
+                    (root / "detail.html").write_bytes(conflict)
+                    manifest.write_text(json.dumps(self._manifest(detail=conflict)), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "DETAIL_PERIOD_MISMATCH"):
+                        src.main()
+                    self.assertEqual(out.read_bytes(), good)
+                    self.assertFalse((root / "docs").exists())
+            finally:
+                os.chdir(old_cwd)
+
+    def test_tourism_rejects_wrong_or_hidden_detail_and_non_live_list(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        cases = [
+            (self.LIST, self.DETAIL.replace(b"999999", b"999998"), "DETAIL_IDENTITY"),
+            (self.LIST, b"<div hidden>" + self.DETAIL + b"</div>", "DETAIL_IDENTITY"),
+            (self.LIST.replace(b"</Events>", self.LIST.split(b"<Events>", 1)[1].split(b"</Events>", 1)[0] + b"</Events>"),
+             self.DETAIL, "LIST_IDENTITY"),
+            (self.LIST.replace(b"EventScheduled", b"EventCancelled"), self.DETAIL, "STATUS_NOT_CONFIRMED"),
+            (b"<!DOCTYPE EventList [<!ENTITY payload 'x'>]>" + self.LIST, self.DETAIL, "XML_DECLARATION"),
+        ]
+        for listing, detail, error in cases:
+            m = self._manifest(listing=listing, detail=detail)
+            flags = {k: m[k] for k in ("event_id", "detail_url", "list_sha256", "detail_sha256")}
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                src.tourism_7778_review(listing=listing, detail=detail,
+                                       as_of=src.utc(m["as_of"]), **flags)
+        m = self._manifest()
+        flags = {k: m[k] for k in ("event_id", "detail_url", "list_sha256", "detail_sha256")}
+        for later in ("2026-12-13T16:00:00+08:00", "2026-12-14T15:00:00+08:00"):
+            with self.assertRaisesRegex(ValueError, "INACTIVE_OR_SNAPSHOT_STALE"):
+                src.tourism_7778_review(listing=self.LIST, detail=self.DETAIL,
+                                       as_of=src.utc(later), **flags)
+
+
+class NTPC123038Candidate(unittest.TestCase):
+    IDS = "a" * 32
+
+    def _inputs(self, *, author="新北市立圖書館", active_end="12/30/2026"):
+        import csv
+        import hashlib
+        import io
+        from scripts import p30_multisource_review_lkg as src
+
+        out = io.StringIO(newline="")
+        row = {"id":self.IDS, "title":"合成展覽", "activeDate":"12/01/2026",
+               "activeEndDate":active_end, "className":"藝文休閒", "author":author,
+               "place":"示範展覽室", "address":"新北市板橋區測試路1號",
+               "aboutUrl":src._NTPC_DETAIL+self.IDS, "modifiedDate":"2026-12-01",
+               "people1Mail":"unused@example.invalid"}
+        writer = csv.DictWriter(out, list(row))
+        writer.writeheader()
+        writer.writerow(row)
+        listing = out.getvalue().encode()
+        detail = ("<main><h1>合成展覽</h1><dl><dt>活動地址</dt>"
+                  "<dd>新北市板橋區測試路1號</dd></dl></main>").encode()
+        return {"listing":listing,"detail":detail,"list_url":src._NTPC_LIST+"?page=0&size=100",
+                "detail_url":row["aboutUrl"],"event_id":self.IDS,"list_sha256":hashlib.sha256(listing).hexdigest(),
+                "detail_sha256":hashlib.sha256(detail).hexdigest(),"as_of":src.utc("2026-12-12T15:00:00+08:00")}
+
+    def test_ntpc_file_only_cli_builds_attributed_preview_and_readback(self):
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+
+        inp = self._inputs()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            listing, detail = inp.pop("listing"), inp.pop("detail")
+            (root / "list.csv").write_bytes(listing)
+            (root / "detail.html").write_bytes(detail)
+            inp.update(list_file="list.csv",detail_file="detail.html",as_of=inp["as_of"].isoformat())
+            source = root / "input.json"
+            source.write_text(json.dumps(inp), encoding="utf-8")
+            dest = root / "_isolated_review" / "ntpc.json"
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with patch("sys.argv",["bridge","--ntpc-123038","--input",str(source),"--output",str(dest)]), (
+                        contextlib.redirect_stdout(io.StringIO())):
+                    self.assertEqual(src.main(),0)
+            finally:
+                os.chdir(previous_cwd)
+            payload = dest.read_text(encoding="utf-8")
+        result = json.loads(payload)
+        self.assertNotIn("unused@example.invalid",payload)
+        self.assertIn("研究發展考核委員會",result["attribution"])
+        self.assertFalse(result["source_ready"])
+        self.assertEqual((result["native_get"],result["published_delta"]),(0,0))
+        row, = result["review_rows"]
+        self.assertEqual(row["_candidate"]["source_event_id"],self.IDS)
+        self.assertEqual(row["_candidate"]["period_end_date"],"2026-12-30")
+        self.assertEqual(row["_candidate"]["field_evidence"]["Period"],"LIST_ONLY")
+        self.assertEqual((row["date"],row["price"]),("未確認","未確認"))
+
+    def test_ntpc_does_not_admit_test_office_expired_or_unbound_rows(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        for args, reason in [({"author":"測試機關"},"REQUIRED_FIELDS"),
+                             ({"active_end":"12/10/2026"},"DATE_RANGE")]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
+                src._ntpc_candidate_review(**self._inputs(**args))
+        inp = self._inputs()
+        inp["detail_url"] = src._NTPC_DETAIL + "b"*32
+        with self.assertRaisesRegex(ValueError,"SOURCE_URL"):
+            src._ntpc_candidate_review(**inp)
+        inp = self._inputs()
+        import hashlib
+        inp["detail"] = b"<aside hidden>" + inp["detail"] + b"</aside>"
+        inp["detail_sha256"] = hashlib.sha256(inp["detail"]).hexdigest()
+        with self.assertRaisesRegex(ValueError,"DETAIL_TITLE"):
+            src._ntpc_candidate_review(**inp)
+
+
+class OpenDataListOnlyCandidate(unittest.TestCase):
+    def _run_cli(self, root, source, output, adapter, *flags):
+        import os
+        import subprocess
+        import sys
+
+        from scripts import p30_multisource_review_lkg as src
+
+        checkout = Path(src.__file__).resolve().parent.parent
+        return subprocess.run(
+            [sys.executable, "-B", "-m", "scripts.p30_multisource_review_lkg", adapter,
+             "--input", str(source), "--output", str(output), *flags],
+            cwd=root, env={**os.environ, "PYTHONPATH": str(checkout)},
+            capture_output=True, text=True, timeout=5)
+
+    def test_tourism_cli_list_only_hold_original_lkg_promotion_no_downgrade(self):
+        import hashlib
+
+        case = Tourism7778Candidate()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            listing = root / "EventList.xml"
+            listing.write_bytes(case.LIST)
+            detail = root / "detail.html"
+            detail.write_bytes(case.DETAIL)
+            source = root / "manifest.json"
+            output = root / "_isolated_review" / "od.json"
+            pair = case._manifest()
+            only = {k: v for k, v in pair.items() if not k.startswith("detail_")}
+            only["detail_hold_reason"] = "ACCESS_DENIED"
+            source.write_text(json.dumps(only), encoding="utf-8")
+            r = self._run_cli(root, source, output, "--tourism-7778")
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertFalse(output.exists())  # Pair mode never silently downgrades.
+            r = self._run_cli(root, source, output, "--tourism-7778", "--open-data-list-only")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            old = output.read_bytes()
+            parsed = json.loads(old)
+            row, = parsed["review_rows"]
+            self.assertEqual(parsed["detail_decision"], "HOLD")
+            self.assertEqual(parsed["detail_hold_reason"], "ACCESS_DENIED")
+            self.assertEqual(parsed["evidence_mode"], "LIST_ONLY")
+            self.assertIsNone(parsed["detail_sha256"])
+            self.assertEqual(parsed["list_sha256"], hashlib.sha256(case.LIST).hexdigest())
+            self.assertEqual(row["url"], parsed["catalogue"])
+            self.assertEqual(row["_candidate"]["period_precision"], "LIST_TIMESTAMP_PERIOD_ONLY")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Period"], "LIST_ONLY")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Price"], "UNKNOWN")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Showtimes"], "UNKNOWN")
+            self.assertEqual((row["date"], row["price"]), ("未確認", "未確認"))
+            self.assertFalse(row["_candidate"]["formal_field_pass"])
+            self.assertEqual((parsed["native_get"], parsed["published_delta"]), (0, 0))
+
+            prev = hashlib.sha256(old).hexdigest()
+            source.write_text(json.dumps(pair), encoding="utf-8")
+            detail.write_bytes(case.DETAIL.replace(b"15:45", b"16:45"))
+            r = self._run_cli(root, source, output, "--tourism-7778", "--previous-sha256", prev)
+            self.assertIn("ORIGINAL_SHA", r.stderr)
+            self.assertEqual(output.read_bytes(), old)
+            detail.write_bytes(case.DETAIL)
+            r = self._run_cli(root, source, output, "--tourism-7778", "--previous-sha256", prev)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            promoted = output.read_bytes()
+            self.assertNotEqual(promoted, old)
+            self.assertEqual(json.loads(promoted)["detail_sha256"], pair["detail_sha256"])
+            source.write_text(json.dumps(only), encoding="utf-8")
+            r = self._run_cli(root, source, output, "--tourism-7778", "--open-data-list-only",
+                              "--previous-sha256", hashlib.sha256(promoted).hexdigest())
+            self.assertIn("EVIDENCE_DOWNGRADE_HOLD", r.stderr)
+            self.assertEqual(output.read_bytes(), promoted)
+            self.assertEqual(listing.read_bytes(), case.LIST)
+
+    def test_ntpc_csv_list_only_missing_detail_fields_and_never_overwrites_original(self):
+        import csv
+        import hashlib
+        import io
+
+        inp = NTPC123038Candidate()._inputs()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            isolated = root / "_isolated_review"
+            isolated.mkdir()
+            listing = isolated / "list.csv"
+            fields = {"address", "aboutUrl", "className"}
+            old_row, = csv.DictReader(io.StringIO(inp["listing"].decode()))
+            data = {k: v for k, v in old_row.items() if k not in fields}
+            buf = io.StringIO(newline="")
+            csvwriter = csv.DictWriter(buf, list(data))
+            csvwriter.writeheader()
+            csvwriter.writerow(data)
+            raw = buf.getvalue().encode()
+            listing.write_bytes(raw)
+            only = {"event_id": inp["event_id"], "list_url": inp["list_url"],
+                    "list_sha256": hashlib.sha256(raw).hexdigest(),
+                    "as_of": inp["as_of"].isoformat(), "list_file": listing.name,
+                    "detail_hold_reason": "NOT_AUTHORIZED"}
+            source = isolated / "input.json"
+            source.write_text(json.dumps(only), encoding="utf-8")
+            dest = isolated / "output.json"
+            args = ["--ntpc-123038", "--open-data-list-only"]
+            r = self._run_cli(root, source, listing, *args)
+            self.assertIn("ORIGINAL_OUTPUT_COLLISION_HOLD", r.stderr)
+            r = self._run_cli(root, source, source, *args)
+            self.assertIn("ORIGINAL_OUTPUT_COLLISION_HOLD", r.stderr)
+            r = self._run_cli(root, source, dest, *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            payload = dest.read_text()
+            self.assertNotIn("unused@example.invalid", payload)
+            result = json.loads(payload)
+            self.assertIn("研究發展考核委員會", result["attribution"])
+            row, = result["review_rows"]
+            self.assertEqual(row["_candidate"]["field_evidence"]["Category"], "UNKNOWN")
+            self.assertEqual(row["location"], data["place"])
+            self.assertEqual(row["_candidate"]["period_end_date"], "2026-12-30")
+            self.assertNotIn("detail_license", result)
+            self.assertEqual(listing.read_bytes(), raw)
+            for extra, why in (({"detail_url": inp["detail_url"]}, "AMBIGUOUS_DETAIL"),
+                               ({"detail_hold_reason": "PASS"}, "DETAIL_HOLD_REASON_INVALID"),
+                               ({"list_sha256": "0" * 64}, "ORIGINAL_SHA")):
+                source.write_text(json.dumps({**only, **extra}), encoding="utf-8")
+                r = self._run_cli(root, source, dest, *args)
+                self.assertIn(why, r.stderr)
+                self.assertEqual(dest.read_text(), payload)
+
+
+from scripts.p30_multisource_review_lkg import (
+    DAY, TRIAL, FirstCapturePlan, GovOpenDataLedger, PilotActivation, TrustedClockBounds,
+    government_open_data_admission, review_government_open_data_robots,
+)
+
+import unittest
+from unittest.mock import patch
+
+
+
+LIST = "https://data.example.gov/api/events?page=0"
+ROBOTS = "https://data.example.gov/robots.txt"
+
+
+def packet(status=200, *, raw=b"User-agent: *\nDisallow:\n", headers=None, **changes):
+    reply = {"status": status, "body": raw,
+             "headers": {"Content-Type": "text/plain"} if headers is None else headers,
+             "url": ROBOTS, "redirected": False, "route_verified": True}
+    reply.update(changes)
+    return {"endpoint_url": LIST, "approved_url": LIST,
+            "endpoint_kind": "OFFICIAL_OPEN_API", "reply": reply,
+            "official_route_verified": True, "access_and_reuse_verified": True,
+            "prior_denial_clear": True, "clean_missing_verified": True}
+
+
+class GovOpenDataRobotsTest(unittest.TestCase):
+    def check(self, expected, state="HOLD", **case):
+        result = review_government_open_data_robots(**case)
+        self.assertEqual((result["state"], result["reason"]), (state, expected))
+        self.assertIs(result["live_get_allowed"], False)
+        return result
+
+    def test_clean_404_only_allows_robots_opinion(self):
+        result = self.check("GOV_OD_MACHINE_ROBOTS_CLEAN_404", "ROBOTS_ONLY_PASS",
+                            **packet(404, raw=b"404 Not Found\n"))
+        self.assertEqual(result["spacing_seconds"], 10)
+        self.check("GOV_OD_MACHINE_ROBOTS_CLEAN_404", "ROBOTS_ONLY_PASS",
+                   **dict(packet(404, raw=b"", headers={}), endpoint_kind="OFFICIAL_OPEN_DOWNLOAD"))
+
+    def test_404_is_strict_and_preserves_ordinary_html_hold(self):
+        baseline = packet(404, raw=b"not found")
+        for changed in ({"clean_missing_verified": False}, {"clean_missing_verified": "true"},
+                        {"endpoint_kind": "HTML_DETAIL"}, {"endpoint_kind": "UNKNOWN"}):
+            with self.subTest(changed=changed):
+                self.check("GOV_OD_ROBOTS_404_UNVERIFIED", **(baseline | changed))
+        for headers in ({"Content-Type": "text/html"}, {"Content-Type": "text/plain", "Via": "cache"},
+                        {"Content-Type": "text/plain", "Age": "30"},
+                        {"Content-Type": "text/plain", "Retry-After": "300"},
+                        {"Content-Type": "text/plain", "Content-Encoding": "gzip"}):
+            with self.subTest(headers=headers):
+                self.check("GOV_OD_ROBOTS_404_UNVERIFIED",
+                           **packet(404, raw=b"not found", headers=headers))
+        self.check("GOV_OD_ROBOTS_404_UNVERIFIED", **packet(404, raw=b"proxy supplied this page"))
+
+    def test_masked_rejections_are_explicit_stops(self):
+        for status in (200, 404):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_MASKED_REJECTION", "STOP", **packet(
+                    status, raw=b"<html>Verify you are human</html>"))
+                self.check("GOV_OD_ROBOTS_REJECTED", "STOP", **packet(
+                    status, raw=b"", headers={"cf-mitigated": "challenge"}))
+
+    def test_401_403_and_terms_are_rejections(self):
+        for status in (401, 403, 407, 451, 511):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_REJECTED", "STOP", **packet(status, raw=b""))
+        self.check("GOV_OD_ENDPOINT_KNOWN_DENY", "STOP",
+                   **dict(packet(404, raw=b""), known_policy_deny=True))
+
+    def test_429_ends_round_and_preserves_retry_after(self):
+        result = self.check("GOV_OD_ROBOTS_RATE_LIMITED", "STOP",
+                            **packet(429, raw=b"", headers={"Retry-After": "300"}))
+        self.assertEqual(result["retry_after"], "300")
+        self.assertIsNone(result["spacing_seconds"])
+
+    def test_unreachable_network_and_unrecognized_http_hold(self):
+        for status in (500, 502, 503, 504):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_UNREACHABLE", **packet(status))
+        for failure in ("DNS", "TLS", "TIMEOUT"):
+            with self.subTest(failure=failure):
+                self.check("GOV_OD_ROBOTS_UNREACHABLE",
+                           **packet(None, transport_error=failure))
+        for status in (400, 408, 410):
+            with self.subTest(status=status):
+                self.check("GOV_OD_ROBOTS_RESPONSE_UNEXPECTED", **packet(status))
+
+    def test_robots_must_be_same_exact_authority_and_unredirected(self):
+        for bad in ({"url": "https://www.example.gov/robots.txt"},
+                    {"url": ROBOTS + "?next=1"}, {"route_verified": False},
+                    {"redirected": True}, {"redirected": None}):
+            with self.subTest(bad=bad):
+                self.check("GOV_OD_ROBOTS_AUTHORITY_OR_ROUTE_UNVERIFIED", **packet(**bad))
+        self.check("GOV_OD_ROBOTS_REDIRECT",
+                   **packet(301, headers={"Location": "https://else.example/robots.txt"}))
+        self.check("GOV_OD_ROBOTS_REDIRECT", **packet(200, headers={"Refresh": "10"}))
+
+    def test_4xx_permission_is_not_inferred_from_unverified_licence_or_history(self):
+        for changed in ({"approved_url": LIST + "&signed=1"},
+                        {"official_route_verified": False},
+                        {"access_and_reuse_verified": None}, {"prior_denial_clear": False}):
+            with self.subTest(changed=changed):
+                self.check("GOV_OD_ENDPOINT_OR_TERMS_UNVERIFIED",
+                           **(packet(404, raw=b"") | changed))
+
+    def test_robots_honors_group_merging_specificity_and_stricter_delay(self):
+        raw = (b"User-agent: *\nDisallow: /\n"
+               b"User-agent: EventRadarSourceReview\nDisallow: /api/\n"
+               b"Sitemap: https://irrelevant.example/sitemap.xml\n"
+               b"User-agent: eventradarsourcereview\nAllow: /api/events\n"
+               b"Crawl-delay: 28\nRequest-rate: 2/61\n")
+        result = self.check("GOV_OD_ROBOTS_RULES_CHECKED", "ROBOTS_ONLY_PASS", **packet(raw=raw))
+        self.assertEqual(result["spacing_seconds"], 31)
+        self.check("GOV_OD_ROBOTS_RULE_DISALLOW", "STOP",
+                   **packet(raw=raw + b"\nDisallow: /api/events?page=0$\n"))
+
+    def test_extension_directives_do_not_split_standard_user_agent_group(self):
+        raw = (b"User-agent: EventRadarSourceReview\nCrawl-delay: 20\n"
+               b"User-agent: OtherBot\nDisallow: /api\n")
+        self.check("GOV_OD_ROBOTS_RULE_DISALLOW", "STOP", **packet(raw=raw))
+
+    def test_robots_rate_uses_closed_rolling_window_spacing(self):
+        raw = b"User-agent: *\nDisallow:\nRequest-rate: 2/60\n"
+        result = self.check("GOV_OD_ROBOTS_RULES_CHECKED", "ROBOTS_ONLY_PASS", **packet(raw=raw))
+        self.assertEqual(result["spacing_seconds"], 31)
+
+    def test_robots_wildcards_end_anchor_query_and_percent_normalization(self):
+        base = b"User-agent: *\n"
+        for rule in (b"/api/*v*ts?page=0$", b"/api/%65vents?", b"/api/events"):
+            with self.subTest(rule=rule):
+                self.check("GOV_OD_ROBOTS_RULE_DISALLOW", "STOP",
+                           **packet(raw=base + b"Disallow: " + rule))
+        self.check("GOV_OD_ROBOTS_RULES_CHECKED", "ROBOTS_ONLY_PASS",
+                   **packet(raw=base + b"Disallow: /api/events$"))
+
+    def test_robots_malformed_fails_closed_without_obscuring_disallow(self):
+        for raw, reason in ((b"", "GOV_OD_ROBOTS_BODY_SIZE_HOLD"),
+                            (b"hello", "GOV_OD_ROBOTS_AMBIGUOUS_DIRECTIVE_HOLD"),
+                            (b"\xff", "GOV_OD_ROBOTS_ENCODING_HOLD"),
+                            (b"Sitemap: https://x.example/map", "GOV_OD_ROBOTS_GROUP_MISSING_HOLD"),
+                            (b"User-agent: *\nCrawl-delay: 30.5", "GOV_OD_ROBOTS_DELAY_FORMAT_HOLD"),
+                            (b"User-agent: *\nDisallow: /api/a%ZZ", "GOV_OD_ROBOTS_PERCENT_ENCODING_HOLD")):
+            with self.subTest(raw=raw):
+                self.check(reason, **packet(raw=raw))
+
+    def test_pre_activation_never_egresses_even_when_presented_with_clean_receipt(self):
+        with patch("socket.socket", side_effect=AssertionError("network prohibited")), patch(
+                "socket.getaddrinfo", side_effect=AssertionError("DNS prohibited")):
+            for case in (packet(), packet(404, raw=b""), packet(403)):
+                with self.subTest(case=case["reply"]["status"]):
+                    result = government_open_data_admission(**case)
+                    self.assertEqual(result["decision"], "HOLD_GOV_OD_PILOT_NOT_ACTIVATED")
+                    self.assertFalse(result["pilot_active"])
+                    self.assertFalse(result["live_get_allowed"])
+                    self.assertEqual((result["native_get"], result["source_claims"],
+                                      result["published_delta"]), (0, 0, 0))
+
+
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+BASE = 1_800_000_000
+ACT = PilotActivation(BASE, BASE + TRIAL, "a"*64, "b"*64, "c"*64)
+RECEIPT = "d"*64
+
+
+def C(delta, upper_offset=0):
+    return TrustedClockBounds(BASE + delta, BASE + delta + upper_offset)
+
+
+def P(i, *, host=None, detail=False, gap=10):
+    return FirstCapturePlan(f"gov:{i}", "e"*64, f"https://{host or f'h{i}.gov.tw'}/api/events?page=0",
+                            "https://detail.gov.tw/api/events/" if detail else None, gap)
+
+
+class LedgerTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "private"
+        self.root.mkdir(mode=0o700)
+        self.net_guard = patch.object(socket, "socket", side_effect=AssertionError("network forbidden"))
+        self.net_guard.start()
+        self.addCleanup(self.net_guard.stop)
+
+    def open_new(self):
+        return GovOpenDataLedger(self.root, ACT, bootstrap_offline=True)
+
+    @staticmethod
+    def finish(ledger, plan, seq, when, proceed=True, selected_list_id=None):
+        ledger.leave_receipt(dataset=plan.dataset, seq=seq, clock=C(when), receipt_sha256=RECEIPT,
+                             proceed=proceed, selected_list_id=selected_list_id)
+
+    def event(self, ledger, plan, when, stop=True):
+        result = ledger.claim_pending(plan=plan, seq=0, clock=C(when))
+        self.finish(ledger, plan, 0, when, not stop)
+        self.assertFalse(result["production_authority"])
+        return result
+
+    def test_absent_record_missing_db_wrong_activation_and_outside_window(self):
+        with self.assertRaisesRegex(ValueError, "OD_NOT_ACTIVE"):
+            GovOpenDataLedger(self.root, None)
+        with self.assertRaisesRegex(ValueError, "OD_MISSING_LEDGER"):
+            GovOpenDataLedger(self.root, ACT, expected_id="a"*64)
+        with self.open_new() as ledger:
+            for clock in (C(-1), C(TRIAL), C(TRIAL-3,3), C(0,6), TrustedClockBounds(True,1)):
+                with self.assertRaisesRegex(ValueError, "OD_CLOCK_HOLD"):
+                    ledger.claim_pending(plan=P(1), seq=0, clock=clock)
+            self.assertEqual(ledger.readback(), [])
+            ledger_id = ledger.ledger_id
+        with self.assertRaisesRegex(ValueError, "OD_LEDGER_IDENTITY"):
+            GovOpenDataLedger(self.root, PilotActivation(BASE+1,BASE+1+TRIAL,"a"*64,"b"*64,"c"*64),
+                              expected_id=ledger_id)
+        with self.assertRaisesRegex(ValueError, "OD_ACTIVATION_HOLD"):
+            GovOpenDataLedger(self.root, PilotActivation(BASE,BASE+TRIAL+1,"a"*64,"b"*64,"c"*64),
+                              expected_id=ledger_id)
+
+    def test_exact_four_stage_sequence_and_historical_no_replay(self):
+        plan = P(1, detail=True)
+        with self.open_new() as ledger:
+            expected = ["https://h1.gov.tw/robots.txt","https://h1.gov.tw/api/events?page=0",
+                        "https://detail.gov.tw/robots.txt","https://detail.gov.tw/api/events/Abc-23"]
+            for seq, url in enumerate(expected):
+                t = seq*12
+                args = {"detail_id":"Abc-23"} if seq==3 else {}
+                row = ledger.claim_pending(plan=plan, seq=seq, clock=C(t), **args)
+                self.assertEqual(row["url"], url)
+                self.assertEqual(ledger.readback()[-1]["state"], "PENDING")
+                self.finish(ledger,plan,seq,t,selected_list_id="Abc-23" if seq == 1 else None)
+            for seq in (0,4):
+                with self.assertRaisesRegex(ValueError, "OD_(CONSUMED|SEQUENCE)"):
+                    ledger.claim_pending(plan=plan, seq=seq, clock=C(DAY*3))
+            with self.assertRaisesRegex(ValueError, "OD_CONSUMED_DATASET"):
+                ledger.claim_pending(plan=P(1,host="newhost.gov.tw"), seq=0, clock=C(3*DAY))
+            self.assertEqual(len(ledger.readback()),4)
+
+    def test_detail_authority_refusal_preserves_list_and_stops_detail(self):
+        plan = P(1, detail=True)
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+            r = ledger.claim_pending(plan=plan, seq=0, clock=C(0))
+            self.assertEqual(r["role"], "ROBOTS")
+            self.finish(ledger, plan, 0, 0)
+            r = ledger.claim_pending(plan=plan, seq=1, clock=C(10))
+            self.assertEqual(r["role"], "LIST")
+            self.finish(ledger, plan, 1, 10, selected_list_id="same-123")
+            r = ledger.claim_pending(plan=plan, seq=2, clock=C(20))
+            self.assertEqual(r["url"], "https://detail.gov.tw/robots.txt")
+            ledger.leave_receipt(dataset=plan.dataset, seq=2, clock=C(20),
+                                 receipt_sha256="f"*64, proceed=False)
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=plan, seq=3, clock=C(30), detail_id="same-123")
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            rows = ledger.readback()
+            self.assertEqual([(r["role"],r["state"]) for r in rows],
+                             [("ROBOTS","PROCEED_RECORDED"),("LIST","PROCEED_RECORDED"),
+                              ("ROBOTS","STOP_RECORDED")])
+            self.assertEqual(rows[1]["receipt_sha256"], RECEIPT)
+            with self.assertRaisesRegex(ValueError, "OD_CONSUMED_DATASET"):
+                ledger.claim_pending(plan=plan, seq=0, clock=C(30))
+
+    def test_same_authority_detail_has_only_one_robots_stage(self):
+        plan = FirstCapturePlan("gov:1", "e"*64, "https://h1.gov.tw/api/events?page=0",
+                                "https://h1.gov.tw/api/events/")
+        self.assertEqual(plan.stages(), [("ROBOTS","https://h1.gov.tw/robots.txt"),
+                                         ("LIST",plan.list_url),("DETAIL",plan.detail_prefix)])
+        with self.open_new() as ledger:
+            for seq, role in enumerate(("ROBOTS","LIST","DETAIL")):
+                r = ledger.claim_pending(plan=plan, seq=seq, clock=C(seq*10),
+                                         detail_id="same-123" if role=="DETAIL" else None)
+                self.assertEqual(r["role"],role)
+                self.finish(ledger, plan, seq, seq*10, selected_list_id="same-123" if role=="LIST" else None)
+            self.assertEqual([r["role"] for r in ledger.readback()].count("ROBOTS"),1)
+
+    def test_unknown_pending_cannot_be_replayed_or_completed_after_restart(self):
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+            ledger.claim_pending(plan=P(1), seq=0, clock=C(0))
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            self.assertEqual(ledger.readback()[0]["state"],"PENDING")
+            for plan,seq in ((P(1),0),(P(1),1),(P(2),0)):
+                with self.assertRaisesRegex(ValueError, "OD_(CONSUMED|UNCERTAIN)"):
+                    ledger.claim_pending(plan=plan, seq=seq, clock=C(DAY*8))
+            with self.assertRaisesRegex(ValueError, "OD_RECEIPT_FENCE"):
+                self.finish(ledger,P(1),0,20)
+
+    def test_stop_fences_same_session_stage_and_restart_does_not_resume(self):
+        with self.open_new() as ledger:
+            ledger_id=ledger.ledger_id
+            self.event(ledger,P(1),0)
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=P(1), seq=1, clock=C(10))
+            self.event(ledger,P(2),10,stop=False)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=P(2), seq=1, clock=C(20))
+            self.event(ledger,P(3),20)
+
+    def test_private_store_no_second_writer_or_copy_to_other_inode(self):
+        with self.open_new() as ledger:
+            ledger_id=ledger.ledger_id
+            with self.assertRaisesRegex(ValueError, "OD_SECOND_WRITER"):
+                GovOpenDataLedger(self.root, ACT, expected_id=ledger_id)
+        cloned = self.root.parent/"copied"
+        shutil.copytree(self.root,cloned)
+        with self.assertRaisesRegex(ValueError, "OD_LEDGER_IDENTITY"):
+            GovOpenDataLedger(cloned, ACT, expected_id=ledger_id)
+        os.chmod(self.root,0o755)
+        with self.assertRaisesRegex(ValueError, "OD_PRIVATE_ROOT"):
+            GovOpenDataLedger(self.root, ACT, expected_id=ledger_id)
+
+    def test_actual_process_death_leaves_pending_and_blocks_restart(self):
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+        child = """
+import os,sys
+from scripts.p30_multisource_review_lkg import *
+a=PilotActivation(1800000000,1800000000+TRIAL,"a"*64,"b"*64,"c"*64)
+p=FirstCapturePlan("gov:1","e"*64,"https://h1.gov.tw/api/events?page=0")
+ledger=GovOpenDataLedger(sys.argv[1],a,expected_id=sys.argv[2])
+ledger.claim_pending(plan=p,seq=0,clock=TrustedClockBounds(1800000000,1800000000))
+os._exit(73)
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", child, str(self.root), ledger_id],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            self.assertEqual(ledger.readback()[0]["state"], "PENDING")
+            with self.assertRaisesRegex(ValueError, "OD_UNCERTAIN"):
+                self.event(ledger, P(2), DAY)
+
+    def test_429_cooldown_and_site_gap_survive_intervening_hosts(self):
+        with self.open_new() as ledger:
+            ledger_id = ledger.ledger_id
+            p = P(1, host="same.gov.tw", gap=100)
+            ledger.claim_pending(plan=p, seq=0, clock=C(0))
+            ledger.leave_receipt(dataset=p.dataset, seq=0, clock=C(0), receipt_sha256=RECEIPT,
+                                 proceed=False, retry_after_upper=BASE+400)
+            self.event(ledger,P(2),100)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            with self.assertRaisesRegex(ValueError, "OD_RETRY_AFTER_HOLD"):
+                self.event(ledger,P(3,host="same.gov.tw"),399)
+            self.event(ledger,P(3,host="same.gov.tw"),400)
+        with GovOpenDataLedger(self.root, ACT, expected_id=ledger_id) as ledger:
+            self.event(ledger,P(4,host="another.gov.tw",gap=100),500)
+            self.event(ledger,P(5),600)
+            # The global 10s floor is still active after a different authority.
+            with self.assertRaisesRegex(ValueError, "OD_DELAY"):
+                self.event(ledger,P(6,host="another.gov.tw"),608)
+
+    def test_root_and_file_aliases_rejected(self):
+        target = self.root/"unsafe"
+        target.touch()
+        (self.root/"od-ledger.db").symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "OD_LEDGER_PATH"):
+            self.open_new()
+
+    def test_clock_gap_uses_prior_completion_and_maximum_stricter_window(self):
+        with self.open_new() as ledger:
+            first=P(1,gap=25)
+            ledger.claim_pending(plan=first,seq=0,clock=C(0,2))
+            with self.assertRaisesRegex(ValueError,"OD_RECEIPT_FENCE"):
+                self.finish(ledger,first,0,1)
+            ledger.leave_receipt(dataset=first.dataset,seq=0,clock=C(4,2),receipt_sha256=RECEIPT,proceed=False)
+            with self.assertRaisesRegex(ValueError,"OD_DELAY"):
+                self.event(ledger,P(2),30)
+            self.event(ledger,P(2),31)
+
+    def test_per_origin_rolling_24_at_exact_boundary(self):
+        with self.open_new() as ledger:
+            for i in range(4):
+                self.event(ledger,P(i,host="same.gov.tw"),i*10)
+            with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                self.event(ledger,P(4,host="same.gov.tw"),DAY-1)
+            self.event(ledger,P(4,host="same.gov.tw"),DAY)
+
+    def test_global_24_and_week_roll_from_possible_upper_not_calendar_day(self):
+        with self.open_new() as ledger:
+            for d in range(3):
+                for n in range(8):
+                    self.event(ledger,P(8*d+n),d*DAY+n*10)
+                with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                    self.event(ledger,P(100+d),(d+1)*DAY-1)
+            with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                self.event(ledger,P(133),7*DAY-1)
+            self.event(ledger,P(133),7*DAY)
+
+    def test_rolling_quota_never_ages_from_pre_send_intent_when_completion_is_later(self):
+        with self.open_new() as ledger:
+            p=P(1,host="same.gov.tw")
+            ledger.claim_pending(plan=p,seq=0,clock=C(0))
+            self.finish(ledger,p,0,90,proceed=False)
+            for i in range(2,5):
+                self.event(ledger,P(i,host="same.gov.tw"),90+(i-1)*10)
+            with self.assertRaisesRegex(ValueError,"OD_ROLLING_QUOTA"):
+                self.event(ledger,P(5,host="same.gov.tw"),DAY+89)
+            self.event(ledger,P(5,host="same.gov.tw"),DAY+90)
+
+    def test_selection_required_before_second_host_and_detail_must_match_exact_id(self):
+        with self.open_new() as ledger:
+            a=P(1,detail=True)
+            ledger.claim_pending(plan=a,seq=0,clock=C(0))
+            with self.assertRaisesRegex(ValueError,"OD_LIST_DETAIL_SELECTION"):
+                self.finish(ledger,a,0,0,selected_list_id="Untrusted")
+            self.finish(ledger,a,0,0)
+            ledger.claim_pending(plan=a,seq=1,clock=C(10))
+            self.finish(ledger,a,1,10)
+            with self.assertRaisesRegex(ValueError,"OD_LIST_DETAIL_SELECTION"):
+                ledger.claim_pending(plan=a,seq=2,clock=C(20))
+            self.assertEqual(ledger.readback()[-1]["role"],"LIST")
+            b=P(2,detail=True)
+            for seq in range(3):
+                t=20+seq*10
+                ledger.claim_pending(plan=b,seq=seq,clock=C(t))
+                self.finish(ledger,b,seq,t,selected_list_id="Valid-99" if seq==1 else None)
+            for wrong in ("valid-99","Valid-98"):
+                with self.assertRaisesRegex(ValueError,"OD_SAME_ID_REQUIRED"):
+                    ledger.claim_pending(plan=b,seq=3,clock=C(50),detail_id=wrong)
+            self.assertEqual(ledger.claim_pending(plan=b,seq=3,clock=C(50),
+                                                 detail_id="Valid-99")["role"],"DETAIL")
+
+    def test_alias_gates_and_manifest_sequence_mutation(self):
+        with self.open_new() as ledger:
+            for p in (P("123038"), P("7778"), P("tainex"), P(9,host="data.ntpc.gov.tw"),
+                      P(9,host="media.taiwan.net.tw"), P(9,host="userinfo@foo.gov.tw"),
+                      P(9,host="foo.gov.tw:444"), P(9,host="www.tainex.com.tw")):
+                with self.assertRaisesRegex(ValueError,"OD_(MANIFEST|ORIGIN)"):
+                    self.event(ledger,p,0)
+            self.assertFalse(ledger.readback())
+            self.event(ledger,P(1),0,stop=False)
+            with self.assertRaisesRegex(ValueError,"OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=P(1,host="newhost.gov.tw"), seq=1, clock=C(10))
+            ledger.claim_pending(plan=P(1), seq=1, clock=C(10))
+
+
+class GovOpenDataLedgerPolicyBindingTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "private-government"
+        self.root.mkdir(mode=0o700)
+        self.plan = P(100, host="independent.gov.tw")
+
+    def reply(self, *, body=b"User-agent: *\nCrawl-delay: 40\nDisallow:\n", status=200,
+              headers=None):
+        return dict(body=body, status=status, url=self.plan.stages()[0][1], redirected=False,
+                    route_verified=True, headers=headers or {"Content-Type": "text/plain"})
+
+    def bind(self, ledger, reply, plan=None):
+        from scripts.p30_multisource_review_lkg import bind_government_open_data_list_robots_rehearsal
+        return bind_government_open_data_list_robots_rehearsal(
+            ledger=ledger, plan=plan or self.plan, clock=C(1), reply=reply,
+            endpoint_kind="OFFICIAL_OPEN_API", archive_sha256=RECEIPT,
+            evidence={"official_route_verified": True, "access_and_reuse_verified": True,
+                      "prior_denial_clear": True, "clean_missing_verified": True})
+
+    def test_robots_acceptance_keeps_discovered_rate_past_durable_receipt(self):
+        with GovOpenDataLedger(self.root, ACT, bootstrap_offline=True) as ledger:
+            ledger.claim_pending(plan=self.plan, seq=0, clock=C(0))
+            result = self.bind(ledger, self.reply())
+            self.assertEqual(result["state"], "ROBOTS_ONLY_PASS")
+            self.assertFalse(result["live_get_allowed"])
+            self.assertFalse(result["pilot_active"])
+            self.assertEqual(ledger.readback()[0]["receipt_sha256"], RECEIPT)
+            with self.assertRaisesRegex(ValueError, "OD_DELAY"):
+                ledger.claim_pending(plan=self.plan, seq=1, clock=C(40))
+            self.assertEqual(ledger.claim_pending(plan=self.plan, seq=1, clock=C(41))["role"], "LIST")
+            ledger.leave_receipt(dataset=self.plan.dataset, seq=1, clock=C(42),
+                                 receipt_sha256=RECEIPT, proceed=False)
+            local = P(101, host="independent.gov.tw")
+            with self.assertRaisesRegex(ValueError, "OD_DELAY|OD_HOST_DELAY"):
+                ledger.claim_pending(plan=local, seq=0, clock=C(60))
+            self.assertEqual(ledger.claim_pending(plan=local, seq=0, clock=C(82))["role"], "ROBOTS")
+
+    def test_wrong_plan_cannot_complete_and_soft_refusal_disallows_list(self):
+        with GovOpenDataLedger(self.root, ACT, bootstrap_offline=True) as ledger:
+            ledger.claim_pending(plan=self.plan, seq=0, clock=C(0))
+            with self.assertRaisesRegex(ValueError, "OD_ROBOTS_INTENT_BINDING"):
+                self.bind(ledger, self.reply(), plan=P(777))
+            self.assertEqual(ledger.readback()[0]["state"], "PENDING")
+            reply = self.reply(body=b"<html><title>Request Rejected</title></html>",
+                               headers={"Content-Type": "text/html"})
+            self.assertEqual(self.bind(ledger, reply)["state"], "STOP")
+            self.assertEqual(ledger.readback()[0]["state"], "STOP_RECORDED")
+            with self.assertRaisesRegex(ValueError, "OD_NO_CONTINUATION"):
+                ledger.claim_pending(plan=self.plan, seq=1, clock=C(120))
+            with self.assertRaisesRegex(ValueError, "OD_RETRY_AFTER"):
+                ledger.claim_pending(plan=P(99, host="independent.gov.tw"), seq=0, clock=C(120))
+
+    def test_429_missing_recovery_deadline_persists_host_quarantine(self):
+        with GovOpenDataLedger(self.root, ACT, bootstrap_offline=True) as ledger:
+            ledger.claim_pending(plan=self.plan, seq=0, clock=C(0))
+            self.assertEqual(self.bind(ledger, self.reply(status=429))["state"], "STOP")
+            lid = ledger.ledger_id
+        with GovOpenDataLedger(self.root, ACT, expected_id=lid) as ledger:
+            self.assertEqual(ledger.readback()[0]["retry_after_upper"], 2**63-1)
+            with self.assertRaisesRegex(ValueError, "OD_RETRY_AFTER"):
+                ledger.claim_pending(plan=P(99, host="independent.gov.tw"), seq=0, clock=C(120))
+
+
+class CultureExpress151940FileOnlyTest(unittest.TestCase):
+    catalogue = "https://data.gov.tw/dataset/151940"
+    as_of = "2026-12-12T09:00:00+00:00"
+
+    @staticmethod
+    def row(event_id, **overrides):
+        return dict({"ID": event_id, "Caption": "合成展覽", "Venue": "文化場館",
+                     "Category": "展覽", "StartDate": "2026/12/12", "EndDate": "2026-12-18",
+                     "ContactPerson": "PRIVATE_NAME", "ContactTel": "02-1234-5678",
+                     "ImageFile": "https://unsuitable.invalid/pic", "TicketPrice": 50,
+                     "SessionStartDate": "2026-12-12T10:00:00"}, **overrides)
+
+    def run_cli(self, cwd, *flags):
+        import subprocess, sys, os
+        repo = Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable, "-B", "-m", "scripts.p30_multisource_review_lkg",
+                        "--taipei-151940", "--input", "m.json", "--output", "_isolated_review/ce.json", *flags],
+                        cwd=cwd, env={**os.environ, "PYTHONPATH": str(repo) + os.pathsep
+                                     + os.environ.get("PYTHONPATH","")},
+                        text=True, capture_output=True, check=False)
+
+    def manifest(self, root, raw, stamp=None, **changes):
+        path = root / "original.json"
+        path.write_bytes(raw)
+        m = dict(list_file=path.name, list_sha256=hashlib.sha256(raw).hexdigest(),
+                 catalogue=self.catalogue, observed_at=stamp or self.as_of, as_of=self.as_of)
+        m.update(changes)
+        (root / "m.json").write_text(json.dumps(m), encoding="utf-8")
+
+    def test_file_cli_coverage_privacy_and_conflicting_ids(self):
+        rows=[self.row(11),self.row(11),self.row(12),self.row(12,Venue="其他場館"),
+              self.row(14,EndDate="2026-12-11",StartDate="2026-12-01"),
+              self.row(15,Category=""),self.row(16,Caption="聯絡 0912-345-678"),
+              self.row(17,StartDate="2026-12/12")]
+        raw=json.dumps(rows,ensure_ascii=False).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.manifest(root,raw)
+            cmd=self.run_cli(root)
+            self.assertEqual(cmd.returncode,0,cmd.stderr)
+            receipt=json.loads(cmd.stdout)
+            doc=(root/"_isolated_review/ce.json").read_text()
+            d=json.loads(doc)
+            self.assertEqual(receipt["coverage"],{"input_rows":8,"invalid_rows":2,"expired_rows":1,
+                "duplicate_identical_rows":1,"ambiguous_ids":1,"candidate_rows":2,
+                "category_present":1,"price_verified":0,"showtimes_verified":0})
+            self.assertEqual(receipt["detail_decision"],"HOLD")
+            self.assertEqual(receipt["native_get"],0)
+            self.assertEqual([r["_candidate"]["source_event_id"] for r in d["review_rows"]],["11","15"])
+            self.assertEqual([r["_candidate"]["field_evidence"]["Category"] for r in d["review_rows"]],
+                             ["LIST_ONLY","UNKNOWN"])
+            self.assertTrue(all(r["_candidate"]["field_evidence"]["Price"]=="UNKNOWN"
+                                and r["_candidate"]["field_evidence"]["Showtimes"]=="UNKNOWN"
+                                for r in d["review_rows"]))
+            for s in ("PRIVATE_NAME","0912","1234-5678","unsuitable.invalid","TicketPrice", "SessionStartDate"):
+                self.assertNotIn(s,doc)
+            self.assertEqual((root/"original.json").read_bytes(),raw)
+            self.assertEqual(d["input_authority"],"PRESERVED_FILES_UNATTESTED_ACQUISITION")
+
+    def test_pinned_lkg_survives_malformed_stale_or_empty_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            raw=json.dumps([self.row("a")]).encode()
+            self.manifest(root,raw,"2026-12-12T08:00:00+00:00")
+            good=self.run_cli(root)
+            self.assertEqual(good.returncode,0,good.stderr)
+            target=root/"_isolated_review/ce.json"
+            baseline=target.read_bytes()
+            digest=json.loads(good.stdout)["isolated_sha256"]
+            self.assertEqual(self.run_cli(root,"--previous-sha256",digest).returncode,0)
+            for payload,stamp,error in [
+                (b'[{"ID":"a","ID":"b"}]', self.as_of,"CE_DUPLICATE_JSON_KEY"),
+                (b'{"results":[]}',self.as_of,"CE_UNVERIFIED_JSON_ENVELOPE"),
+                (json.dumps([self.row("a",Caption="更早的版本")]).encode(),
+                 "2026-12-12T07:00:00+00:00","CE_NON_ADVANCING"),
+                (json.dumps([self.row("a",EndDate="2026-12-11")]).encode(),
+                 self.as_of,"CE_NO_ACTIVE_CANDIDATES"),
+            ]:
+                self.manifest(root,payload,stamp)
+                failed=self.run_cli(root,"--previous-sha256",digest)
+                self.assertNotEqual(failed.returncode,0)
+                self.assertIn(error,failed.stderr)
+                self.assertEqual(target.read_bytes(),baseline)
+            self.manifest(root,raw,detail_url="https://irrelevant.invalid/")
+            self.assertIn("CE_FILE_OR_DETAIL_HOLD",self.run_cli(root,"--previous-sha256",digest).stderr)
+
+
+class OpenDataReviewBoardCLI(unittest.TestCase):
+    stamp="2026-12-12T10:00:00+00:00"
+
+    def packets(self, *, second=False, venue="示範展覽室"):
+        from scripts import p30_multisource_review_lkg as src
+        x=NTPC123038Candidate()._inputs()
+        ntpc=src._ntpc_candidate_review(**{k:v for k,v in x.items() if not k.startswith("detail")},
+                                        detail_hold="NOT_ATTEMPTED")
+        ce=CultureExpress151940FileOnlyTest()
+        row=ce.row("board-1",Venue=venue,StartDate="2026-12-01",EndDate="2026-12-30")
+        more=[row,dict(row,ID="board-2")] if second else [row]
+        raw=json.dumps(more,ensure_ascii=False).encode()
+        taipei=src.cultureexpress_151940_list_review(raw=raw,list_sha256=hashlib.sha256(raw).hexdigest(),
+                 catalogue=ce.catalogue,observed_at=src.utc(self.stamp),as_of=src.utc(self.stamp))
+        return ntpc,taipei
+
+    def stage(self, root, docs, now=None):
+        iso=root/"_isolated_review"
+        iso.mkdir(exist_ok=True)
+        entries=[]
+        for j,doc in enumerate(docs):
+            path=iso/f"source-{j}.json"
+            blob=json.dumps(doc,ensure_ascii=False).encode()
+            path.write_bytes(blob)
+            entries.append({"file":path.name,"sha256":hashlib.sha256(blob).hexdigest()})
+        (root/"board-input.json").write_text(json.dumps({"as_of":now or self.stamp,"snapshots":entries}))
+        return iso/"board.json",entries
+
+    def run_board(self, root, *flags):
+        repo=Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--open-data-review-board","--input","board-input.json","--output","_isolated_review/board.json",*flags],
+                cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=6)
+
+    def test_review_only_groups_two_sources_without_identity_merge(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            dest,entries=self.stage(root,self.packets())
+            r=self.run_board(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            report=json.loads(r.stdout)
+            board=json.loads(dest.read_text())
+            self.assertEqual(report["coverage"],{"sources":2,"input_rows":2,"expired_rows":0,"display_cards":1,
+                                                  "possible_duplicate_groups":1,"retained_source_rows":2})
+            self.assertEqual(board["identity_merges"],0)
+            card,=board["cards"]
+            self.assertEqual(card["group_decision"],"POSSIBLE_DUPLICATE_REVIEW")
+            self.assertEqual([m["source_id"] for m in card["members"]],["NTPC123038","TAIPEI151940"])
+            self.assertTrue(all(m["attribution"] and m["license"] for m in card["members"]))
+            self.assertEqual((card["price"],card["showtimes"],card["detail"]),("UNKNOWN","UNKNOWN","HOLD"))
+            self.assertEqual([i["snapshot_sha256"] for i in board["inputs"]],[e["sha256"] for e in entries])
+
+    def test_same_publisher_collision_or_distinct_place_stays_separate(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n,opts,expected,count in (("a",{"second":True},"AMBIGUOUS_RETAIN_SEPARATE",3),
+                                         ("b",{"venue":"不同場館"},"SINGLE",2)):
+                root=Path(d)/n
+                root.mkdir()
+                dest,_=self.stage(root,self.packets(**opts))
+                r=self.run_board(root)
+                self.assertEqual(r.returncode,0,r.stderr)
+                board=json.loads(dest.read_text())
+                self.assertEqual(len(board["cards"]),count)
+                self.assertEqual({c["group_decision"] for c in board["cards"]},{expected})
+                self.assertEqual(board["coverage"]["retained_source_rows"],count)
+
+    def test_tampered_snapshot_and_missing_source_leave_board_lkg_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packets=self.packets()
+            dest,entries=self.stage(root,packets)
+            r=self.run_board(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            first=dest.read_bytes()
+            sha=json.loads(r.stdout)["isolated_sha256"]
+            self.assertEqual(self.run_board(root,"--previous-sha256",sha).returncode,0)
+            (root/"_isolated_review"/entries[0]["file"]).write_text("{}")
+            self.assertNotEqual(self.run_board(root,"--previous-sha256",sha).returncode,0)
+            self.assertEqual(dest.read_bytes(),first)
+            self.stage(root,packets[1:],"2026-12-12T10:01:00+00:00")
+            self.assertIn("MISSING_SOURCE_RETAIN_LKG",self.run_board(root,"--previous-sha256",sha).stderr)
+            self.assertEqual(dest.read_bytes(),first)
+            tampered=copy.deepcopy(packets[1])
+            tampered["review_rows"][0]["_candidate"]["published"]=True
+            self.stage(root,[packets[0],tampered],"2026-12-12T10:02:00+00:00")
+            self.assertIn("ROW_BINDING_HOLD",self.run_board(root,"--previous-sha256",sha).stderr)
+            self.assertEqual(dest.read_bytes(),first)
+
+
+class OpenDataReviewPreviewCLI(unittest.TestCase):
+    def stage(self, root):
+        from scripts import p30_multisource_review_lkg as src
+        case=OpenDataReviewBoardCLI()
+        blobs=[json.dumps(d,ensure_ascii=False).encode() for d in case.packets()]
+        result=src._build_open_data_review_board([(b,hashlib.sha256(b).hexdigest()) for b in blobs],
+                                                  src.utc(case.stamp))
+        self.write_manifest(root,result)
+        return result
+
+    def write_manifest(self, root, result):
+        p=root/"_isolated_review"
+        p.mkdir(exist_ok=True)
+        raw=json.dumps(result,ensure_ascii=False).encode()
+        (p/"board.json").write_bytes(raw)
+        (root/"preview-input.json").write_text(json.dumps({"file":"board.json",
+                                                              "sha256":hashlib.sha256(raw).hexdigest()}))
+
+    def run_cli(self, root, output="_isolated_review/preview.html"):
+        repo=Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--open-data-review-preview","--input","preview-input.json","--output",output],
+                cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=6)
+
+    def test_actual_cli_renders_unknowns_two_attributions_and_no_network_markup(self):
+        from html.parser import HTMLParser
+        class Tags(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.types=[]
+                self.external=[]
+            def handle_starttag(self, tag, attrs):
+                self.types.append(tag)
+                self.external.extend((tag,k,v) for k,v in attrs if k in ("src","href","action","srcset"))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            self.stage(root)
+            r=self.run_cli(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            target=root/"_isolated_review/preview.html"
+            raw=target.read_bytes()
+            doc=raw.decode()
+            self.assertEqual(json.loads(r.stdout)["html_sha256"],hashlib.sha256(raw).hexdigest())
+            for word in ("未發布・原件取得未驗證","可能重複・待審閱","未知／未知",
+                         "待驗（HOLD）","來源與顯名（2）","臺北市政府文化局","新北市政府研究發展考核委員會"):
+                self.assertIn(word,doc)
+            self.assertIn("default-src 'none'",doc)
+            tags=Tags()
+            tags.feed(doc)
+            self.assertNotIn("script",tags.types)
+            self.assertEqual(tags.types.count("details"),1)
+            self.assertEqual(tags.external,[])
+            self.assertEqual(self.run_cli(root).returncode,0)
+            self.assertEqual(raw,target.read_bytes())
+
+    def test_bad_digest_promotion_or_untrusted_markup_do_not_replace_existing_preview(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            board=self.stage(root)
+            dest=root/"_isolated_review/preview.html"
+            self.assertEqual(self.run_cli(root).returncode,0)
+            original=dest.read_bytes()
+            board_path=root/"_isolated_review/board.json"
+            board_path.write_text("{}")
+            self.assertNotEqual(self.run_cli(root).returncode,0)
+            self.assertEqual(dest.read_bytes(),original)
+            for fn,err in (
+                (lambda b:b.update(identity_merges=1),"OD_PREVIEW_BOARD_AUTHORITY_HOLD"),
+                (lambda b:b["cards"][0].update(title='<img src="https://invalid/">'),"OD_PREVIEW_CARD_SCHEMA_HOLD"),
+                (lambda b:b["cards"][0]["members"][0].update(catalogue="https://invalid/"),"OD_PREVIEW_SOURCE_BINDING_HOLD"),
+            ):
+                edited=copy.deepcopy(board)
+                fn(edited)
+                self.write_manifest(root,edited)
+                self.assertIn(err,self.run_cli(root).stderr)
+                self.assertEqual(dest.read_bytes(),original)
+            self.write_manifest(root,board)
+            self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",self.run_cli(root,"formal.html").stderr)
+
+
+class OpenDataActivationReadbackTest(unittest.TestCase):
+    second=BASE+80
+
+    def create_attestations(self, root):
+        from scripts import p30_multisource_review_lkg as src
+        def openssl(*args):
+            return subprocess.run(["/usr/bin/openssl",*args],cwd=root,input=None,capture_output=True,
+                                  timeout=6,check=True,env={"PATH":"/usr/bin:/bin","LANG":"C",
+                                                            "OPENSSL_CONF":"/dev/null"}).stdout
+        signer_keys={}
+        for name in ("activate","readback","clock"):
+            private=root/(name+".key")
+            openssl("genpkey","-algorithm","ed25519","-out",str(private))
+            signer_keys[name]=openssl("pkey","-in",str(private),"-pubout","-outform","DER")
+        def sign(role,body,key):
+            msg=src._gov_od_attestation_bytes(role,body)
+            file=root/"to-sign"
+            file.write_bytes(msg)
+            sig=openssl("pkeyutl","-sign","-rawin","-inkey",str(root/(key+".key")),"-in",str(file))
+            return base64.b64encode(sig).decode(),hashlib.sha256(msg+sig).hexdigest()
+        pins={k:hashlib.sha256(("synthetic:"+k).encode()).hexdigest() for k in src._GOV_OD_PIN_FIELDS}
+        pins["activator_key_sha256"]=hashlib.sha256(signer_keys["activate"]).hexdigest()
+        pins["verifier_key_sha256"]=hashlib.sha256(signer_keys["readback"]).hexdigest()
+        pins["clock_authority_sha256"]=hashlib.sha256(signer_keys["clock"]).hexdigest()
+        (root/"clock-public.der").write_bytes(signer_keys["clock"])
+        activation={k:pins[k] for k in src._GOV_OD_PIN_FIELDS}
+        activation.update(kind=src._GOV_OD_ACTIVATION_KIND,recorded_at_utc=BASE)
+        signature,h=sign("ACTIVATE",activation,"activate")
+        rb={k:pins[k] for k in ("activation_id","ledger_revision_sha256",
+                               "ledger_identity_sha256","clock_authority_sha256")}
+        rb.update(kind=src._GOV_OD_READBACK_KIND,activation_attestation_sha256=h,readback_at_utc=self.second)
+        rbsig,_=sign("READBACK",rb,"readback")
+        payload={"activation":activation,"readback":rb,"activation_signature":signature,
+                 "readback_signature":rbsig,"activator_public_der":base64.b64encode(signer_keys["activate"]).decode(),
+                 "verifier_public_der":base64.b64encode(signer_keys["readback"]).decode(),
+                 "trust_pins":pins,"clock":{"lower":self.second,"upper":self.second+2}}
+        return payload,sign
+
+    def run_rehearsal(self,root,packet):
+        repo=Path(__file__).resolve().parents[2]
+        (root/"signed-rehearsal.json").write_text(json.dumps(packet))
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--open-data-activation-rehearsal","--input","signed-rehearsal.json",
+                "--output","_isolated_review/attestation.json"],
+                cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=8)
+
+    def test_signed_readback_contract_derives_only_simulation_window(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packet,_=self.create_attestations(root)
+            r=self.run_rehearsal(root,packet)
+            self.assertEqual(r.returncode,0,r.stderr)
+            result=json.loads((root/"_isolated_review/attestation.json").read_text())
+            self.assertEqual((result["effective_at_utc"],result["expires_at_utc"]),(None,None))
+            self.assertFalse(result["pilot_active"])
+            self.assertFalse(result["production_authority"])
+            self.assertEqual(result["simulated_effective_at_utc"],self.second)
+            self.assertEqual(result["simulated_expires_at_utc"],self.second+90*24*3600)
+            self.assertEqual((result["native_get"],result["source_claims"],result["published_delta"]),(0,0,0))
+
+    def test_signed_clock_requires_fresh_bound_challenge_and_cannot_start_pilot(self):
+        from scripts import p30_multisource_review_lkg as src
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packet,sign=self.create_attestations(root)
+            key=(root/"clock-public.der").read_bytes()
+            pin=packet["trust_pins"]
+            nonce="3"*64
+            message={"kind":src._GOV_OD_CLOCK_KIND,"purpose":"PILOT_READBACK",
+                     "nonce_sha256":nonce,"activation_id":pin["activation_id"],
+                     "ledger_revision_sha256":pin["ledger_revision_sha256"],
+                     "lower_utc":self.second,"upper_utc":self.second+1}
+            sig,proof=sign("CLOCK",message,"clock")
+            packet["clock"]={"envelope":message,"signature":sig,
+                             "clock_public_der":base64.b64encode(key).decode(),
+                             "nonce_sha256":nonce,"sent_mono_ns":0,"received_mono_ns":600000000,
+                             "current_mono_ns":1800000000}
+            bounds,actual=src.verify_government_open_data_clock_envelope(
+                **dict(packet["clock"],clock_public_der=key),authority_sha256=pin["clock_authority_sha256"],
+                activation_id=pin["activation_id"],ledger_revision_sha256=pin["ledger_revision_sha256"],
+                purpose="PILOT_READBACK")
+            self.assertEqual(actual,proof)
+            self.assertEqual((bounds.lower,bounds.upper),(self.second+1,self.second+3))
+            ok=self.run_rehearsal(root,packet)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            target=root/"_isolated_review/attestation.json"
+            prior=target.read_bytes()
+            result=json.loads(prior)
+            self.assertEqual(result["clock_mode"],"SIGNED_CHALLENGE_REHEARSAL")
+            self.assertEqual(result["clock_attestation_sha256"],proof)
+            self.assertIsNone(result["effective_at_utc"])
+            self.assertFalse(result["production_authority"])
+            for override,error in (
+                ({"nonce_sha256":"4"*64},"OD_UTC_CLOCK_CHALLENGE_HOLD"),
+                ({"current_mono_ns":6000000000},"OD_UTC_CLOCK_SPAN_HOLD"),
+                ({"current_mono_ns":599999999},"OD_UTC_CLOCK_SPAN_HOLD"),
+                ({"clock_public_der":packet["verifier_public_der"]},"OD_UTC_CLOCK_AUTHORITY_HOLD"),
+                ({"signature":sign("READBACK",message,"clock")[0]},"OD_ATTESTATION_SIGNATURE_HOLD"),
+                ({"envelope":dict(message,ledger_revision_sha256="f"*64)},"OD_UTC_CLOCK_CHALLENGE_HOLD"),
+            ):
+                r=self.run_rehearsal(root,dict(packet,clock=dict(packet["clock"],**override)))
+                self.assertNotEqual(r.returncode,0)
+                self.assertIn(error,r.stderr)
+                self.assertEqual(target.read_bytes(),prior)
+
+    def test_signed_wrong_epoch_swapped_authority_and_expiration_fail_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packet,sign=self.create_attestations(root)
+            ok=self.run_rehearsal(root,packet)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            target=root/"_isolated_review/attestation.json"
+            prior=target.read_bytes()
+            signed_bad_readback=copy.deepcopy(packet)
+            signed_bad_readback["readback"]["ledger_revision_sha256"]="f"*64
+            signed_bad_readback["readback_signature"],_=sign("READBACK",signed_bad_readback["readback"],"readback")
+            swapped=dict(packet,verifier_public_der=packet["activator_public_der"])
+            forged=dict(packet,readback_signature=packet["activation_signature"])
+            expired=dict(packet,clock={"lower":self.second+TRIAL-1,"upper":self.second+TRIAL})
+            notyet=dict(packet,clock={"lower":self.second-1,"upper":self.second})
+            for payload,key in ((signed_bad_readback,"OD_INDEPENDENT_READBACK_BINDING_HOLD"),
+                                (swapped,"OD_ACTIVATION_TRUST_PINS_HOLD"),(forged,"OD_ATTESTATION_SIGNATURE_HOLD"),
+                                (expired,"OD_CLOCK_HOLD"),(notyet,"OD_CLOCK_HOLD")):
+                r=self.run_rehearsal(root,payload)
+                self.assertNotEqual(r.returncode,0)
+                self.assertIn(key,r.stderr)
+                self.assertEqual(target.read_bytes(),prior)
+
+
+class GovOpenDataRegistryTest(unittest.TestCase):
+    @staticmethod
+    def entry(**changes):
+        entry={"catalogue_id":"161234","catalogue_url":"https://data.gov.tw/dataset/161234",
+               "publisher_key":"city-test","attribution":"測試機關","license_url":"https://data.gov.tw/license",
+               "catalogue_evidence_sha256":"1"*64,"retention_terms_sha256":"2"*64,
+               "schema_evidence_sha256":"3"*64,
+               "list_url":"https://fixture.gov.tw/api/v1/events?page=0&limit=100","format":"JSON",
+               "list_kind":"API_FIRST_PAGE","max_rows":100,"max_bytes":50000,"minimum_interval":15,
+               "aliases":["catalogue:city-culture"]}
+        entry.update(changes)
+        return entry
+
+    @staticmethod
+    def packet(*entries):
+        raw=json.dumps({"kind":"EVENTRADAR_GOV_OD_LIST_REGISTRY_V1","entries":entries},
+                       ensure_ascii=False).encode()
+        return raw, hashlib.sha256(raw).hexdigest()
+
+    def verify(self,*entries):
+        from scripts.p30_multisource_review_lkg import validate_government_open_data_registry
+        return validate_government_open_data_registry(*self.packet(*entries))
+
+    def test_alias_and_changed_endpoint_keep_catalogue_consumption_key(self):
+        first, aliases=self.verify(self.entry())
+        canonical=aliases["catalogue:city-culture"]
+        p=first[canonical]
+        self.assertEqual(canonical,"data.gov.tw:161234")
+        self.assertEqual(p.stages()[1],("LIST","https://fixture.gov.tw/api/v1/events?page=0&limit=100"))
+        self.assertIsNone(p.detail_prefix)
+        later,_=self.verify(self.entry(publisher_key="renamed-agency",
+                                      list_url="https://new.fixture.gov.tw/events?page=1&limit=50"))
+        q=later[canonical]
+        self.assertNotEqual(p.manifest_sha256,q.manifest_sha256)
+        with tempfile.TemporaryDirectory() as path:
+            with GovOpenDataLedger(path,ACT,bootstrap_offline=True) as ledger:
+                ledger.claim_pending(plan=p,seq=0,clock=C(0))
+                ledger.leave_receipt(dataset=p.dataset,seq=0,clock=C(0),receipt_sha256=RECEIPT,proceed=False)
+                with self.assertRaisesRegex(ValueError,"OD_CONSUMED_DATASET"):
+                    ledger.claim_pending(plan=q,seq=0,clock=C(DAY))
+
+    def test_blocked_alias_overlap_or_split_budget_rejected(self):
+        a=self.entry()
+        b=self.entry(catalogue_id="161987",catalogue_url="https://data.gov.tw/dataset/161987",
+                     aliases=["catalogue:second"],list_url="https://fixture.gov.tw/api/v1/events?limit=25")
+        for history in ("other:7778","other:000123038","museum:tai-nex"):
+            with self.assertRaisesRegex(ValueError,"OD_REGISTRY_ALIAS"):
+                self.verify(self.entry(aliases=[history]))
+        with self.assertRaisesRegex(ValueError,"OD_REGISTRY_SHARED_PAYLOAD"):
+            self.verify(a,b)
+        b["list_url"]="https://fixture.gov.tw/api/v2/events?limit=25"
+        b["aliases"]=a["aliases"]
+        with self.assertRaisesRegex(ValueError,"OD_REGISTRY_ALIAS"):
+            self.verify(a,b)
+        with self.assertRaisesRegex(ValueError,"OD_ORIGIN"):
+            self.verify(self.entry(list_url="https://data.ntpc.gov.tw/events?limit=50"))
+
+    def test_refuses_ambiguous_first_page_or_unlicensed_metadata(self):
+        for query in ("page=2&limit=80","limit=101","limit=50&LIMIT=40","offset=1&limit=50",
+                      "token=123&limit=50","page=0&limit=50&offset=0","limit=50&top=50"):
+            with self.subTest(query=query):
+                with self.assertRaisesRegex(ValueError,"OD_REGISTRY_(QUERY|FIRST_PAGE)"):
+                    self.verify(self.entry(list_url="https://fixture.gov.tw/events?"+query))
+        for changes in ({"license_url":"https://fixture.gov.tw/about"},
+                        {"attribution":"foo@example.invalid"}, {"retention_terms_sha256":"unknown"}):
+            with self.assertRaisesRegex(ValueError,"OD_REGISTRY_LICENSE"):
+                self.verify(self.entry(**changes))
+        with self.assertRaisesRegex(ValueError,"OD_REGISTRY_START_URL"):
+            self.verify(self.entry(list_url="https://fixture.gov.tw/%2e%2e/events?limit=50"))
+        self.verify(self.entry(list_url="https://fixture.gov.tw/files/events.json",
+                               list_kind="SINGLE_DOWNLOAD",max_rows=None))
+
+    def test_cli_pinned_registry_cannot_activate_or_replace_receipt_on_bad_pin(self):
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path)
+            raw,pin=self.packet(self.entry())
+            (root/"registry.json").write_bytes(raw)
+            output=root/"_isolated_review/admission.json"
+            command=[sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                     "--open-data-manifest-rehearsal","--input","registry.json","--output",str(output),
+                     "--registry-sha256"]
+            env=dict(os.environ,PYTHONPATH=os.pathsep.join([str(Path(__file__).resolve().parents[2]),
+                                                           os.environ.get("PYTHONPATH","")]))
+            ok=subprocess.run(command+[pin],cwd=root,env=env,capture_output=True,text=True,timeout=10)
+            self.assertEqual(ok.returncode,0,ok.stderr)
+            prior=output.read_bytes()
+            result=json.loads(prior)
+            self.assertEqual(result["decision"],"REGISTRY_REHEARSAL_NOT_ACTIVE")
+            self.assertEqual(result["native_get"],0)
+            self.assertNotIn("fixture.gov.tw",prior.decode())
+            bad=subprocess.run(command+["e"*64],cwd=root,env=env,capture_output=True,text=True,timeout=10)
+            self.assertNotEqual(bad.returncode,0)
+            self.assertIn("OD_REGISTRY_PIN_HOLD",bad.stderr)
+            self.assertEqual(output.read_bytes(),prior)
+
+
+class GovOpenDataLocalCASTest(unittest.TestCase):
+    def test_real_two_process_siblings_only_one_ref_winner_and_stale_retry_rejected(self):
+        with tempfile.TemporaryDirectory() as path:
+            root=Path(path)
+            sandbox=root/"_od_cas_rehearsal"
+            sandbox.mkdir(mode=0o700)
+            repo=sandbox/"pilot-proof.git"
+            subprocess.run(["/usr/bin/git","init","--bare","--object-format=sha1",str(repo)],
+                           capture_output=True,check=True,timeout=10)
+            repo.chmod(0o700)
+            env=dict(os.environ,PYTHONPATH=os.pathsep.join([str(Path(__file__).resolve().parents[2]),
+                                                           os.environ.get("PYTHONPATH","")]))
+            def cmd(label, expected, stamp):
+                i=root/(label+".json")
+                i.write_text(json.dumps({"kind":"EVENTRADAR_GOV_OD_LOCAL_CAS_REHEARSAL_V1",
+                    "ledger":repo.name,"expected":expected,"receipt_sha256":stamp*64,
+                    "intent_nonce_sha256":hashlib.sha256(label.encode()).hexdigest()}))
+                out=root/"_isolated_review"/(label+".json")
+                return [sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                        "--open-data-cas-rehearsal","--input",str(i),"--output",str(out)]
+            genesis=subprocess.run(cmd("genesis","0"*40,"a"),env=env,cwd=root,
+                                   capture_output=True,text=True,timeout=12)
+            self.assertEqual(genesis.returncode,0,genesis.stderr)
+            parent=json.loads(genesis.stdout)["readback"]
+            commands=[cmd("worker-a",parent,"b"),cmd("worker-b",parent,"c")]
+            children=[subprocess.Popen(a,env=env,cwd=root,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                                       text=True) for a in commands]
+            results=[]
+            for child in children:
+                out,err=child.communicate(timeout=15)
+                self.assertEqual(child.returncode,0,err)
+                results.append(json.loads(out))
+            wins=[r for r in results if r["decision"]=="LOCAL_CAS_COMMIT_READBACK_ONLY"]
+            losses=[r for r in results if r["decision"]=="LOCAL_CAS_NO_OWNERSHIP_HOLD"]
+            self.assertEqual((len(wins),len(losses)),(1,1))
+            self.assertNotEqual(wins[0]["candidate"],losses[0]["candidate"])
+            self.assertIn(losses[0]["readback"], {parent,wins[0]["candidate"]})
+            self.assertTrue(all(not r["pilot_active"] and r["native_get"]==r["source_claims"]==0 for r in results))
+            fresh=subprocess.run(["/usr/bin/git","--git-dir="+str(repo),"rev-list","--parents",
+                                  "--max-count=1","refs/eventradar/rehearsal/government-open-data"],
+                                  capture_output=True,check=True,text=True,timeout=10)
+            self.assertEqual(fresh.stdout.split(),[wins[0]["candidate"],parent])
+            stale=subprocess.run(cmd("stale",parent,"d"),env=env,cwd=root,
+                                capture_output=True,text=True,timeout=12)
+            self.assertEqual(stale.returncode,0,stale.stderr)
+            self.assertEqual(json.loads(stale.stdout)["decision"],"LOCAL_CAS_NO_OWNERSHIP_HOLD")
+            self.assertEqual(json.loads(stale.stdout)["readback"],wins[0]["candidate"])
+            repo.chmod(0o755)
+            unsafe=subprocess.run(cmd("unsafe",parent,"e"),env=env,cwd=root,
+                                 capture_output=True,text=True,timeout=12)
+            self.assertNotEqual(unsafe.returncode,0)
+            self.assertIn("OD_CAS_PRIVATE_REPO_HOLD",unsafe.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

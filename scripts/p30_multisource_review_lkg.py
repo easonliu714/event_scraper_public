@@ -1,0 +1,3723 @@
+"""Deterministic two-source REVIEW/LKG bridge; never a native GET or Publisher.
+
+Ports independently developed TaiNEX #217 and FamiTicket #221 source-reader
+contracts to the existing main candidate Core. Source-reader records are
+historical, reconstructed observations, NOT independently reattested HTML.
+No field is promoted to formal ACCEPTED; exhibition periods are not showtimes.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import argparse
+import os
+import secrets
+import sqlite3
+import stat
+import base64
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+from scripts import p30_venue02bo_tainex_exhibition as tainex
+from scripts import p30_l9dc_famiticket_teca as famiticket
+from scripts.p30_candidate_review_pipeline import build_candidate_dataset
+from scripts.p30_tainex_archived_native_bridge import (
+    SOURCE_CLASS as NATIVE_AUDIT_CLASS, archived_inputs,
+    inspect_archived_native, validate_archived_prior,
+)
+
+HOLD = "HARD_HOLD_NO_PUBLICATION"
+# Both reused readers are 2026-11-02 historical observations, not live adapters.
+# The next local midnight is an upper bound, NOT a native evidence timestamp.
+# Reject later caller-supplied clocks rather than laundering a replay into a
+# newer LKG revision; fresh source data requires a separately attested adapter.
+HISTORICAL_REPLAY_END_UTC = datetime(2026, 11, 2, 16, 0, tzinfo=timezone.utc)
+REGISTRY = {
+    "tainex": {"module": tainex, "platform_id": "TAINEX",
+               "platform": "台北南港展覽館", "gate": "P30-VENUE-02BO",
+               "expected_decision": "REVIEW", "expected_fields": 6,
+               "namespace": "event", "source_pr": 217,
+               "replay_clock": "2026-11-02T06:57:00+08:00"},
+    "famiticket": {"module": famiticket, "platform_id": "FAMITICKET",
+                   "platform": "FamiTicket", "gate": "P30-L9-DC",
+                   "expected_decision": "REVIEW_WITH_HOLD", "expected_fields": 9,
+                   "namespace": "Home/Activity/Info", "source_pr": 221,
+                   "replay_clock": "2026-11-02T06:55:00+08:00"},
+}
+
+
+def utc(value):
+    if not isinstance(value, str):
+        raise ValueError("OBSERVED_AT_MISSING_HOLD")
+    t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if t.tzinfo is None or t.utcoffset() is None:
+        raise ValueError("OBSERVED_AT_TIMEZONE_HOLD")
+    return t.astimezone(timezone.utc)
+
+
+def inspect_one(packet, as_of):
+    """Reuse exact legacy source readers, then enforce a common role boundary."""
+    if not isinstance(packet, dict) or packet.get("source") not in REGISTRY:
+        raise ValueError("UNREGISTERED_SOURCE_HOLD")
+    spec = REGISTRY[packet["source"]]
+    obs = packet.get("observation")
+    observed_at = packet.get("observed_at")
+    seen_at = utc(observed_at)
+    if seen_at > as_of:
+        raise ValueError("FUTURE_OBSERVATION_HOLD")
+    if seen_at >= HISTORICAL_REPLAY_END_UTC:
+        raise ValueError("HISTORICAL_REPLAY_CLOCK_ESCALATION_HOLD")
+    # A caller cannot backdate or advance the old reconstructed observation
+    # within the historical day to replace a retained LKG. This clock is a
+    # fixed replay reference, NOT an independently attested HTTP timestamp.
+    if seen_at != utc(spec["replay_clock"]):
+        raise ValueError("HISTORICAL_REPLAY_CLOCK_BINDING_HOLD")
+    inspected = spec["module"].inspect(obs, observed_at)
+    if (inspected.get("decision") != spec["expected_decision"]
+            or inspected.get("acceptedFields") != 0
+            or inspected.get("goldenAccepted") != 0
+            or inspected.get("published") is not False
+            or inspected.get("releaseState") != HOLD):
+        raise ValueError("SOURCE_READER_ROLE_OR_IDENTITY_HOLD")
+    fields = inspected.get("candidateFields")
+    if not isinstance(fields, list) or len(fields) != spec["expected_fields"]:
+        raise ValueError("SOURCE_FIELD_COUNT_HOLD")
+    if (not isinstance(obs, dict) or obs.get("list_url") != spec["module"].LIST
+            or obs.get("list_detail_href") != spec["module"].DETAIL
+            or obs.get("detail_url") != spec["module"].DETAIL):
+        raise ValueError("LIST_DETAIL_IDENTITY_HOLD")
+    if any(not isinstance(f, dict) or f.get("decision") != "REVIEW"
+           or f.get("observed_at") != observed_at or
+           f.get("source") not in (spec["module"].DETAIL, spec["module"].LIST)
+           for f in fields):
+        raise ValueError("SOURCE_FIELD_PROVENANCE_HOLD")
+    # A ticket product, presale or exhibition period cannot be promoted into
+    # a showtime, available inventory or general minimum admission price.
+    if any(f.get("role") in ("SHOW_START", "TICKET_SESSION_ID",
+                             "EVENT_GENERAL_ADMISSION_MIN_PRICE")
+           for f in fields):
+        raise ValueError("UNAUTHORIZED_FIELD_ROLE_HOLD")
+    u = urlsplit(spec["module"].DETAIL)
+    if u.scheme != "https" or u.query or u.fragment:
+        raise ValueError("DETAIL_NAMESPACE_HOLD")
+    prefix = "/" + spec["namespace"] + "/"
+    if not u.path.startswith(prefix):
+        raise ValueError("DETAIL_NAMESPACE_HOLD")
+    event_id = u.path[len(prefix):]
+    if not event_id or "/" in event_id:
+        raise ValueError("SOURCE_ID_HOLD")
+    # Only the exact original source-reader's same-ID title is carried into
+    # the review card. Optional PWA fields stay unknown until role acceptance.
+    title = obs["detail_title"]
+    candidate = {
+        "title": title, "url": spec["module"].DETAIL,
+        "platform": spec["platform"], "type": "展覽",
+        "scraped_at": observed_at, "date": "未確認",
+        "location": "未確認", "price": "未確認",
+        "_candidate": {
+            "scope": "CANDIDATE_PREVIEW_ONLY",
+            "decision": "REVIEW_WITH_HOLD",
+            "platform_id": spec["platform_id"],
+            "source_event_id": event_id,
+            "record_id": spec["platform_id"] + ":" + spec["namespace"] + ":" + event_id,
+            "source_class": "HISTORICAL_SOURCE_READER_REPLAY",
+            "sources": [spec["module"].LIST, spec["module"].DETAIL],
+            "hold_reasons": [
+                "SOURCE_READER_NOT_INDEPENDENT_NATIVE_ATTESTATION",
+                "HISTORICAL_OBSERVATION_NOT_CURRENT_SOURCE",
+                "EXHIBITION_PERIOD_NOT_SHOW_START",
+                "TICKET_SESSION_AND_GENERAL_MIN_PRICE_NOT_ACCEPTED",
+            ],
+            "field_evidence": {},
+            "formal_field_pass": False, "golden_accepted": False,
+            "published": False, "ticket_session_id": None, "inventory": None,
+        },
+    }
+    return {"candidate": candidate, "gate": spec["gate"],
+            "source_pr": spec["source_pr"],
+            "source_reader_fields": fields,
+            "source_reader_decision": inspected["decision"],
+            "freshness": "HISTORICAL_REPLAY_ONLY",
+            "native_http_attested": False}
+
+
+def validate_prior_binding(row, as_of):
+    """Reject forged/stale historical LKG even if the generic preview schema accepts it."""
+    meta = row["_candidate"]
+    if meta.get("source_class") == NATIVE_AUDIT_CLASS:
+        validate_archived_prior(row, as_of)
+        return
+    specs = [spec for spec in REGISTRY.values()
+             if spec["platform_id"] == meta.get("platform_id")]
+    if len(specs) != 1:
+        raise ValueError("PRIOR_LKG_SOURCE_BINDING_HOLD")
+    spec = specs[0]
+    detail = spec["module"].DETAIL
+    url = urlsplit(detail)
+    event_id = url.path[len("/" + spec["namespace"] + "/"):]
+    required_holds = {
+        "SOURCE_READER_NOT_INDEPENDENT_NATIVE_ATTESTATION",
+        "HISTORICAL_OBSERVATION_NOT_CURRENT_SOURCE",
+        "EXHIBITION_PERIOD_NOT_SHOW_START",
+        "TICKET_SESSION_AND_GENERAL_MIN_PRICE_NOT_ACCEPTED",
+    }
+    if (row.get("url") != detail or row.get("title") != spec["module"].TITLE
+            or row.get("platform") != spec["platform"]
+            or row.get("type") != "展覽"
+            or meta.get("source_event_id") != event_id
+            or meta.get("record_id") != (
+                spec["platform_id"] + ":" + spec["namespace"] + ":" + event_id)
+            or meta.get("source_class") != "HISTORICAL_SOURCE_READER_REPLAY"
+            or meta.get("sources") != [spec["module"].LIST, detail]
+            or not required_holds.issubset(set(meta.get("hold_reasons", [])))
+            or meta.get("field_evidence") != {}
+            or any(row.get(k) != "未確認" for k in ("date", "price", "location"))
+            or utc(row["scraped_at"]) > as_of
+            or utc(row["scraped_at"]) >= HISTORICAL_REPLAY_END_UTC
+            or utc(row["scraped_at"]) != utc(spec["replay_clock"])):
+        raise ValueError("PRIOR_LKG_SOURCE_BINDING_HOLD")
+
+
+
+class _RawPairHTML(HTMLParser):
+    """Parse visible source LIST links and DETAIL headings only.
+
+    Hidden DOM cannot attest identity. Supplied bytes remain UNATTESTED,
+    with no native HTTP, field acceptance, LKG or publication authority.
+    """
+    _VOID = frozenset(("area", "base", "br", "col", "embed", "hr",
+                       "img", "input", "link", "meta", "param", "source",
+                       "track", "wbr"))
+    _NON_RENDERED = frozenset(("script", "style", "noscript", "template"))
+    _HIDDEN_CLASSES = frozenset(("hidden", "sr-only", "visually-hidden",
+                                 "d-none", "display-none", "invisible",
+                                 "is-hidden", "ng-hide"))
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links, self.headings, self.stack = [], [], []
+        self.blocked_stack = []
+        self.declared_bases = []
+
+    @classmethod
+    def _not_visible(cls, tag, attrs):
+        attributes = dict(attrs)
+        style = attributes.get("style") or ""
+        classes = set((attributes.get("class") or "").lower().split())
+        return (
+            tag in cls._NON_RENDERED
+            or "hidden" in attributes or "inert" in attributes
+            or (attributes.get("aria-hidden") or "").strip().lower() == "true"
+            or bool(classes & cls._HIDDEN_CLASSES)
+            or bool(re.search(
+                r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|"
+                r"content-visibility\s*:\s*hidden)\b",
+                style, flags=re.IGNORECASE,
+            ))
+        )
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "base":
+            self.declared_bases.extend(value for name, value in attrs if name == "href")
+        if self.blocked_stack:
+            # Track EVERY non-void descendant while a hidden parent is open.
+            # Otherwise an inner </div> can expose forged LIST/DETAIL identity.
+            if tag not in self._VOID:
+                self.blocked_stack.append(tag)
+            return
+        if self._not_visible(tag, attrs):
+            # Void hidden elements do not create a blocking subtree.
+            if tag not in self._VOID:
+                self.blocked_stack.append(tag)
+            return
+        if tag == "a":
+            self.stack.append((tag, dict(attrs).get("href"), []))
+        elif tag in ("h1", "h2", "h3"):
+            self.stack.append((tag, None, []))
+
+    def handle_data(self, data):
+        if not self.blocked_stack:
+            for item in self.stack:
+                item[2].append(data)
+
+    def handle_endtag(self, tag):
+        if self.blocked_stack:
+            if tag in self.blocked_stack:
+                while self.blocked_stack:
+                    if self.blocked_stack.pop() == tag:
+                        break
+            return
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                kind, href, chunks = self.stack.pop(i)
+                value = " ".join("".join(chunks).split())
+                if kind == "a":
+                    self.links.append((href, value))
+                else:
+                    self.headings.append(value)
+                break
+
+    def list_link_url(self, listing_url, href):
+        """Do not infer relative event edges under an unverified document base."""
+        if not isinstance(href, str):
+            return None
+        if self.declared_bases and self.declared_bases != [listing_url]:
+            # A different or ambiguous base may change what a relative edge
+            # identifies. Explicit HTTPS edges still pass the existing exact
+            # source host and event namespace checks.
+            return href if href.startswith("https://") else None
+        return urljoin(listing_url, href)
+
+
+def _raw_source_detail_id(spec, detail_url):
+    """Validate a source-local event ID, not a caller-asserted ticket identity.
+
+    Unlike historical frozen readers, this isolated raw-byte adapter accepts
+    additional IDs under the exact official host and source-specific namespace.
+    No HTTP origin, freshness, field, LKG, or publication authority is granted.
+    """
+    if not isinstance(detail_url, str):
+        raise ValueError("RAW_DETAIL_ID_NAMESPACE_HOLD")
+    try:
+        actual = urlsplit(detail_url)
+        expected = urlsplit(spec["module"].DETAIL)
+        prefix = "/" + spec["namespace"] + "/"
+        if (actual.scheme != "https" or actual.netloc != expected.netloc
+                or actual.username is not None or actual.password is not None
+                or actual.port is not None or actual.query or actual.fragment
+                or not actual.path.startswith(prefix)
+                or detail_url != "https://" + expected.netloc + actual.path):
+            raise ValueError("RAW_DETAIL_ID_NAMESPACE_HOLD")
+        event_id = actual.path[len(prefix):]
+        pattern = (r"[0-9]{1,8}" if spec["platform_id"] == "TAINEX"
+                   else r"[A-Za-z0-9_-]{16,256}")
+        if not re.fullmatch(pattern, event_id, flags=re.ASCII):
+            raise ValueError("RAW_DETAIL_ID_NAMESPACE_HOLD")
+        return event_id
+    except (ValueError, TypeError) as exc:
+        raise ValueError("RAW_DETAIL_ID_NAMESPACE_HOLD") from exc
+
+
+def inspect_raw_pair(packet, as_of):
+    """Parse caller-supplied raw LIST/DETAIL bytes without claiming HTTP provenance.
+
+    The raw bytes and clock are not an independently attested native capture.
+    Never merge this result into accepted fields or REVIEW LKG. A separate
+    source collector must preserve original bytes and prove origin, timing,
+    source-specific policy and cross-host Claim before any promotion.
+    """
+    if not isinstance(packet, dict) or packet.get("source") not in REGISTRY:
+        raise ValueError("RAW_SOURCE_ALLOWLIST_HOLD")
+    spec = REGISTRY[packet["source"]]
+    list_url, detail_url = spec["module"].LIST, packet.get("detail_url")
+    if packet.get("list_url") != list_url:
+        raise ValueError("RAW_URL_EXACT_HOLD")
+    event_id = _raw_source_detail_id(spec, detail_url)
+    if not isinstance(packet.get("observed_at"), str):
+        raise ValueError("RAW_CLOCK_MISSING_HOLD")
+    seen = utc(packet["observed_at"])
+    if as_of.tzinfo is None or as_of.utcoffset() is None or seen > as_of.astimezone(timezone.utc):
+        raise ValueError("RAW_CLOCK_FUTURE_HOLD")
+    bodies, parsed = [], []
+    for role in ("list", "detail"):
+        encoded = packet.get(role + "_html_b64")
+        if not isinstance(encoded, str):
+            raise ValueError("RAW_BODY_MISSING_HOLD")
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+            if not 0 < len(raw) <= 1048576 or b"\x00" in raw:
+                raise ValueError("RAW_BODY_SIZE_OR_BINARY_HOLD")
+            html = raw.decode("utf-8", errors="strict")
+        except (ValueError, UnicodeError, base64.binascii.Error) as exc:
+            raise ValueError("RAW_BODY_ENCODING_HOLD") from exc
+        p = _RawPairHTML()
+        p.feed(html)
+        p.close()
+        bodies.append({"role": role.upper(), "sha256": hashlib.sha256(raw).hexdigest(),
+                       "bytes": len(raw)})
+        parsed.append(p)
+    exact_links = [
+        label for href, label in parsed[0].links
+        if parsed[0].list_link_url(list_url, href) == detail_url
+    ]
+    # Title is derived from the actual supplied LIST bytes, never from
+    # caller metadata or the frozen historical single-event constants.
+    if len(exact_links) != 1 or not 0 < len(exact_links[0]) <= 200:
+        raise ValueError("RAW_LIST_EXACT_ID_TITLE_HOLD")
+    title = exact_links[0]
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in title):
+        raise ValueError("RAW_LIST_EXACT_ID_TITLE_HOLD")
+    if parsed[1].headings.count(title) != 1:
+        raise ValueError("RAW_DETAIL_EXACT_TITLE_HOLD")
+    return {
+        "source": packet["source"], "record_id": spec["platform_id"] + ":" +
+        spec["namespace"] + ":" + event_id, "source_event_id": event_id,
+        "list_url": list_url, "detail_url": detail_url,
+        "source_title_unattested": title, "raw_bodies": bodies,
+        "observed_at_claimed": packet["observed_at"],
+        "decision": "REVIEW_RAW_PAIR_IDENTITY_ONLY",
+        "source_authority": "CALLER_SUPPLIED_UNATTESTED_BYTES",
+        "source_time_authority": "UNATTESTED",
+        "raw_html_retention_verified": False, "native_http_attested": False,
+        "accepted_fields": 0, "lkg_promoted": False, "published": False,
+        "commit_permitted": False,
+    }
+
+
+def _raw_archive_directory(repo_root, archive_id):
+    """Return an isolated unique archive path, never a formal or shared path."""
+    if not isinstance(archive_id, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9_-]{0,63}", archive_id, flags=re.ASCII):
+        raise ValueError("RAW_ARCHIVE_ID_HOLD")
+    root = Path(repo_root).resolve(strict=True)
+    isolated = root / "_isolated_review"
+    if isolated.is_symlink():
+        raise ValueError("RAW_ARCHIVE_SYMLINK_HOLD")
+    isolated.mkdir(exist_ok=True)
+    base = isolated / "raw_pairs"
+    if base.is_symlink():
+        raise ValueError("RAW_ARCHIVE_SYMLINK_HOLD")
+    base.mkdir(exist_ok=True)
+    if not base.resolve().is_relative_to(root) or base.resolve() == root:
+        raise ValueError("RAW_ARCHIVE_ISOLATION_HOLD")
+    target = base / archive_id
+    if target.is_symlink():
+        raise ValueError("RAW_ARCHIVE_SYMLINK_HOLD")
+    return target
+
+
+def verify_raw_pair_archive(repo_root, archive_id, as_of):
+    """Independently read back exact retained bytes; HTTP origin remains UNATTESTED."""
+    target = _raw_archive_directory(repo_root, archive_id)
+    if not target.is_dir() or target.is_symlink():
+        raise ValueError("RAW_ARCHIVE_MISSING_HOLD")
+    names = {"list.html", "detail.html", "manifest.json"}
+    if {p.name for p in target.iterdir()} != names:
+        raise ValueError("RAW_ARCHIVE_MEMBER_SET_HOLD")
+    if any((target / name).is_symlink() for name in names):
+        raise ValueError("RAW_ARCHIVE_SYMLINK_HOLD")
+    try:
+        raw_manifest = (target / "manifest.json").read_bytes()
+        if len(raw_manifest) > 8192:
+            raise ValueError("RAW_ARCHIVE_MANIFEST_SIZE_HOLD")
+        manifest = json.loads(raw_manifest.decode("utf-8"))
+        if not isinstance(manifest, dict) or manifest.get("kind") != (
+                "EVENTRADAR_ISOLATED_RAW_PAIR_RETENTION_V1"):
+            raise ValueError("RAW_ARCHIVE_MANIFEST_HOLD")
+        if manifest.get("archive_id") != archive_id:
+            raise ValueError("RAW_ARCHIVE_ID_MISMATCH_HOLD")
+        if (manifest.get("native_http_attested") is not False
+                or manifest.get("source_authority") != "CALLER_SUPPLIED_UNATTESTED_BYTES"
+                or manifest.get("commit_permitted") is not False
+                or manifest.get("published") is not False
+                or manifest.get("accepted_fields") != 0):
+            raise ValueError("RAW_ARCHIVE_AUTHORITY_HOLD")
+        packet = {key: manifest[key] for key in
+                  ("source", "list_url", "detail_url", "observed_at")}
+        for role in ("list", "detail"):
+            raw = (target / (role + ".html")).read_bytes()
+            packet[role + "_html_b64"] = base64.b64encode(raw).decode("ascii")
+        inspected = inspect_raw_pair(packet, as_of)
+        if (manifest.get("record_id") != inspected["record_id"]
+                or manifest.get("raw_bodies") != inspected["raw_bodies"]):
+            raise ValueError("RAW_ARCHIVE_HASH_OR_ID_HOLD")
+    except (OSError, UnicodeError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("RAW_ARCHIVE_UNREADABLE_HOLD") from exc
+    return {
+        "archive_id": archive_id,
+        "record_id": inspected["record_id"],
+        "raw_bodies": inspected["raw_bodies"],
+        "manifest_sha256": hashlib.sha256(raw_manifest).hexdigest(),
+        "raw_html_retention_verified": True,
+        "native_http_attested": False,
+        "source_authority": "CALLER_SUPPLIED_UNATTESTED_BYTES",
+        "independently_accepted_fields": 0,
+        "lkg_promoted": False,
+        "commit_permitted": False,
+        "published": False,
+    }
+
+
+def archive_raw_pair(packet, *, repo_root, archive_id, as_of):
+    """Persist exact supplied LIST/DETAIL bytes in a new isolated directory.
+
+    This closes the missing *byte-retention mechanism*, not the independent
+    HTTP provenance/Claim Gate. A future authorized collector must attest
+    source response, rate budget and cross-host Claim separately. Never GET.
+    """
+    import os
+    inspected = inspect_raw_pair(packet, as_of)
+    target = _raw_archive_directory(repo_root, archive_id)
+    try:
+        target.mkdir(exist_ok=False)
+    except FileExistsError as exc:
+        raise ValueError("RAW_ARCHIVE_REPLAY_OR_COLLISION_HOLD") from exc
+    manifest = {
+        "kind": "EVENTRADAR_ISOLATED_RAW_PAIR_RETENTION_V1",
+        "archive_id": archive_id,
+        "source": packet["source"],
+        "list_url": inspected["list_url"],
+        "detail_url": inspected["detail_url"],
+        "observed_at": packet["observed_at"],
+        "record_id": inspected["record_id"],
+        "raw_bodies": inspected["raw_bodies"],
+        "source_authority": "CALLER_SUPPLIED_UNATTESTED_BYTES",
+        "native_http_attested": False,
+        "accepted_fields": 0,
+        "commit_permitted": False,
+        "published": False,
+    }
+    for role in ("list", "detail"):
+        raw = base64.b64decode(packet[role + "_html_b64"], validate=True)
+        # Exclusive creation and fsync prevent silently replacing evidence.
+        with (target / (role + ".html")).open("xb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+    encoded = (json.dumps(manifest, ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":")) + "\n").encode("utf-8")
+    with (target / "manifest.json").open("xb") as stream:
+        stream.write(encoded)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return verify_raw_pair_archive(repo_root, archive_id, as_of)
+
+
+def plan(packets, *, previous=None, as_of, archived_native=None, raw_pairs=None):
+    """Pure multi-source REVIEW merge, with fail-closed non-destructive LKG."""
+    if as_of.tzinfo is None or as_of.utcoffset() is None:
+        raise ValueError("CLOCK_TIMEZONE_HOLD")
+    now = as_of.astimezone(timezone.utc)
+    if not isinstance(packets, list) or len(packets) > 2000:
+        raise ValueError("SOURCE_INPUT_CAP_HOLD")
+    if previous is None:
+        previous = []
+    if not isinstance(previous, list):
+        raise ValueError("PRIOR_LKG_SCHEMA_HOLD")
+    prior, prior_report = build_candidate_dataset(previous)
+    if prior_report["rejectedRows"] or len(prior) != len(previous):
+        raise ValueError("PRIOR_LKG_INTEGRITY_HOLD")
+    # The generic candidate Core may intentionally strip unsupported keys.
+    # For a durable LKG input, silent sanitization would conceal a forged
+    # field receipt or publication claim. Require exact canonical round-trip.
+    for raw_row, old_row in zip(previous, prior):
+        if raw_row != old_row:
+            raise ValueError("PRIOR_LKG_NONCANONICAL_HOLD")
+        validate_prior_binding(old_row, now)
+    receipts, rejected = [], []
+    for index, packet in enumerate(packets):
+        try:
+            receipts.append(inspect_one(packet, now))
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            rejected.append({"index": index, "reason": str(exc)})
+    # Historical official native audit JSON, SHA-pinned to two independent
+    # earlier GitHub artifacts. Original HTML was NOT retained; REVIEW only.
+    if archived_native is None:
+        archived_native = []
+    if not isinstance(archived_native, list) or len(archived_native) > 2:
+        raise ValueError("ARCHIVED_NATIVE_INPUT_CAP_HOLD")
+    native_receipts, native_ids = [], set()
+    for index, item in enumerate(archived_native):
+        try:
+            if not isinstance(item, dict):
+                raise ValueError("ARCHIVED_NATIVE_INPUT_HOLD")
+            receipt = inspect_archived_native(
+                item.get("id"), item.get("audit_bytes"), now)
+            record_id = receipt["candidate"]["_candidate"]["record_id"]
+            # Only validated SHA-pinned receipts can occupy the identity.
+            # The exported evidence list and the qualified count must agree.
+            if record_id in native_ids:
+                raise ValueError("ARCHIVED_NATIVE_DUPLICATE_ID_HOLD")
+            native_ids.add(record_id)
+            native_receipts.append(receipt)
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            rejected.append({"index": "native:" + str(index), "reason": str(exc)})
+    # Raw HTML parsing is a real adapter capability, but caller-supplied
+    # bytes cannot establish origin or retention. Do not add these records to
+    # REVIEW LKG or independently accepted fields without a separate Gate.
+    if raw_pairs is None:
+        raw_pairs = []
+    if not isinstance(raw_pairs, list) or len(raw_pairs) > 20:
+        raise ValueError("RAW_PAIR_INPUT_CAP_HOLD")
+    raw_pair_reviews, raw_groups, raw_rejected = [], {}, {}
+    for index, pair in enumerate(raw_pairs):
+        try:
+            parsed_pair = inspect_raw_pair(pair, now)
+            raw_groups.setdefault(parsed_pair["record_id"], []).append((index, parsed_pair))
+        except (ValueError, TypeError, KeyError, OverflowError) as exc:
+            raw_rejected[index] = str(exc)
+    for group in raw_groups.values():
+        first = group[0][1]
+        # Identical receipts deduplicate as before. If any body hash, title
+        # or claimed observation differs, do not choose evidence by arrival.
+        if any(parsed != first for _, parsed in group[1:]):
+            for index, _ in group:
+                raw_rejected[index] = "RAW_PAIR_CONFLICTING_ID_HOLD"
+            continue
+        raw_pair_reviews.append(first)
+        for index, _ in group[1:]:
+            raw_rejected[index] = "RAW_PAIR_DUPLICATE_ID_HOLD"
+    rejected.extend({"index": "raw:" + str(index), "reason": reason}
+                    for index, reason in sorted(raw_rejected.items()))
+    candidates, quality = build_candidate_dataset(
+        [r["candidate"] for r in receipts + native_receipts])
+    if quality["rejectedRows"]:
+        rejected.extend({"index": x["index"], "reason": ",".join(x["reasons"])}
+                        for x in quality["rejected"])
+    # Keep the source reader's role/value/URL/observed_at receipts in the
+    # isolated plan. The generic PWA Core deliberately drops unsupported
+    # roles; these receipts are REVIEW only, not native HTML attestation.
+    qualified_ids = {x["_candidate"]["record_id"] for x in candidates}
+    source_receipts, audited_ids = [], set()
+    for receipt in receipts:
+        meta = receipt["candidate"]["_candidate"]
+        record_id = meta["record_id"]
+        if record_id not in qualified_ids or record_id in audited_ids:
+            continue
+        audited_ids.add(record_id)
+        fields = receipt["source_reader_fields"]
+        encoded = json.dumps(fields, ensure_ascii=False, sort_keys=True,
+                             separators=(",", ":")).encode("utf-8")
+        source_receipts.append({
+            "record_id": record_id,
+            "source_gate": receipt["gate"],
+            "source_pr": receipt["source_pr"],
+            "source_reader_decision": receipt["source_reader_decision"],
+            "source_reader_fields": fields,
+            "source_reader_fields_sha256": hashlib.sha256(encoded).hexdigest(),
+            "native_http_attested": False,
+            "formal_field_accepted": False,
+        })
+    source_receipts.sort(key=lambda x: x["record_id"])
+    old = {(x["_candidate"]["platform_id"], x["_candidate"]["source_event_id"]): x
+           for x in prior}
+    merged = dict(old)
+    added = changed = unchanged = retained = 0
+    for candidate in candidates:
+        key = (candidate["_candidate"]["platform_id"],
+               candidate["_candidate"]["source_event_id"])
+        before = merged.get(key)
+        if before is None:
+            merged[key] = candidate
+            added += 1
+        elif utc(candidate["scraped_at"]) > utc(before["scraped_at"]):
+            merged[key] = candidate
+            changed += 1
+        else:
+            unchanged += 1
+    retained = sum(key not in {(x["_candidate"]["platform_id"],
+                                x["_candidate"]["source_event_id"]) for x in candidates}
+                   for key in old)
+    rows = [merged[k] for k in sorted(merged)]
+    return {
+        "kind": "EVENTRADAR_MULTISOURCE_HISTORICAL_REVIEW_LKG_V1",
+        "decision": "REVIEW_ONLY" if candidates else "HOLD_NO_VALID_NEW_SOURCE",
+        "source_reader_qualified": len({
+            r["candidate"]["_candidate"]["record_id"] for r in receipts
+            if r["candidate"]["_candidate"]["record_id"] in qualified_ids
+        }),
+        "archived_native_receipt_qualified": len({
+            r["candidate"]["_candidate"]["record_id"] for r in native_receipts
+            if r["candidate"]["_candidate"]["record_id"] in qualified_ids
+        }),
+        "source_platforms": sorted({x["_candidate"]["platform_id"] for x in candidates}),
+        "source_gates": sorted({r["gate"] for r in receipts + native_receipts}),
+        "new_review": added, "changed_review": changed,
+        "unchanged_review": unchanged, "retained_lkg": retained,
+        "review_rows": rows, "rejected": rejected,
+        "raw_pair_reviews_unattested": raw_pair_reviews,
+        "raw_pair_identity_parsed_unattested": len(raw_pair_reviews),
+        "source_review_receipts": source_receipts,
+        "archived_native_receipts": [
+            {k: v for k, v in r.items() if k != "candidate"}
+            for r in native_receipts
+            if r["candidate"]["_candidate"]["record_id"] in qualified_ids
+        ],
+        "source_review_field_count": sum(
+            len(x["source_reader_fields"]) for x in source_receipts),
+        "independent_native_detail_new": 0,
+        "independently_accepted_fields": 0,
+        "published_delta": 0, "native_get": 0,
+        "cross_host_cas_attested": False,
+        "commit_permitted": False, "scheduler_enabled": False,
+        "formal_data_mutated": False,
+        "release_state": HOLD,
+    }
+
+
+def _isolated_snapshot_path(path, repo_root, *, boundary_error):
+    """Bind local REVIEW snapshots to the real repository isolation directory."""
+    root = Path(repo_root).resolve()
+    allowed = root / "_isolated_review"
+    # Resolving a symlinked isolation root before testing containment would
+    # redefine the trusted boundary. Reject it before any read or write.
+    if allowed.is_symlink() or allowed.resolve() != allowed:
+        raise ValueError("ISOLATED_ROOT_SYMLINK_HOLD")
+    target = Path(path).resolve()
+    if not target.is_relative_to(allowed) or target == allowed:
+        raise ValueError(boundary_error)
+    return target
+
+
+_ISOLATED_SNAPSHOT_MAX_BYTES = 10_000_000
+
+
+def write_isolated(plan_data, out, repo_root):
+    """Atomic local artifact only; explicitly NOT a cross-host CAS/claim."""
+    import os
+    import tempfile
+    target = _isolated_snapshot_path(
+        out, repo_root, boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    if plan_data.get("commit_permitted") is not False:
+        raise ValueError("PUBLICATION_AUTHORITY_HOLD")
+    data = (json.dumps(plan_data, ensure_ascii=False, indent=2, sort_keys=True)
+            + "\n").encode("utf-8")
+    if len(data) > _ISOLATED_SNAPSHOT_MAX_BYTES:
+        # Never replace the last usable snapshot with one restart cannot load.
+        raise ValueError("ISOLATED_SNAPSHOT_SIZE_HOLD")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".review-", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return hashlib.sha256(data).hexdigest()
+
+
+def load_previous_snapshot(path, expected_sha256, repo_root):
+    """Load a SHA-pinned isolated LKG snapshot; never treat it as global CAS."""
+    target = _isolated_snapshot_path(
+        path, repo_root, boundary_error="PRIOR_SNAPSHOT_ISOLATION_HOLD")
+    if (not isinstance(expected_sha256, str)
+            or len(expected_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in expected_sha256)):
+        raise ValueError("PRIOR_SNAPSHOT_SHA_FORMAT_HOLD")
+    try:
+        if target.stat().st_size > _ISOLATED_SNAPSHOT_MAX_BYTES:
+            raise ValueError("PRIOR_SNAPSHOT_SIZE_HOLD")
+        with target.open("rb") as stream:
+            raw = stream.read(_ISOLATED_SNAPSHOT_MAX_BYTES + 1)
+    except OSError as exc:
+        raise ValueError("PRIOR_SNAPSHOT_UNREADABLE_HOLD") from exc
+    if len(raw) > _ISOLATED_SNAPSHOT_MAX_BYTES:
+        raise ValueError("PRIOR_SNAPSHOT_SIZE_HOLD")
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("PRIOR_SNAPSHOT_SHA_MISMATCH_HOLD")
+    try:
+        previous = json.loads(raw)
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError("PRIOR_SNAPSHOT_JSON_HOLD") from exc
+    if (not isinstance(previous, dict)
+            or previous.get("kind") != "EVENTRADAR_MULTISOURCE_HISTORICAL_REVIEW_LKG_V1"
+            or previous.get("release_state") != HOLD
+            or previous.get("decision") not in ("REVIEW_ONLY", "HOLD_NO_VALID_NEW_SOURCE")
+            or any(previous.get(k) is not False for k in
+                   ("commit_permitted", "scheduler_enabled", "formal_data_mutated",
+                    "cross_host_cas_attested"))
+            or any(type(previous.get(k)) is not int or previous[k] != 0
+                   for k in ("native_get", "published_delta",
+                             "independently_accepted_fields"))
+            or not isinstance(previous.get("review_rows"), list)
+            or len(previous["review_rows"]) > 2000):
+        raise ValueError("PRIOR_SNAPSHOT_AUTHORITY_HOLD")
+    rows = previous["review_rows"]
+    ids = [r.get("_candidate", {}).get("record_id") for r in rows
+           if isinstance(r, dict) and isinstance(r.get("_candidate"), dict)]
+    if len(ids) != len(rows) or len(set(ids)) != len(ids):
+        raise ValueError("PRIOR_SNAPSHOT_IDENTITY_HOLD")
+    # plan() independently revalidates each retained row's source binding.
+    return rows
+
+
+# Public catalogue 7778, Tourism Administration. The published EventList XML
+# distribution and the Portal detail record are separate authorities for the
+# same EventID. This adapter accepts preserved files only, and never fetches.
+_TOURISM_7778 = "https://data.gov.tw/dataset/7778"
+_TOURISM_LICENSE = "https://data.gov.tw/license"
+_TOURISM_ID = re.compile(r"Event_[A-Z0-9]{10}_[0-9]{6}")
+_TOURISM_TZ = timezone(timedelta(hours=8))
+_TOURISM_LIST_CAP = 24 * 1024 * 1024
+_TOURISM_DETAIL_CAP = 2 * 1024 * 1024
+
+
+def _tourism_read(path, cap):
+    with Path(path).open("rb") as f:
+        blob = f.read(cap + 1)
+    if not blob or len(blob) > cap:
+        raise ValueError("TOURISM_ORIGINAL_SIZE_HOLD")
+    return blob
+
+
+def _tourism_match_hash(raw, digest):
+    if (not isinstance(raw, bytes) or not isinstance(digest, str)
+            or hashlib.sha256(raw).hexdigest() != digest):
+        raise ValueError("TOURISM_ORIGINAL_SHA_HOLD")
+
+
+def _tourism_list_record(raw, event_id):
+    from xml.etree import ElementTree as ET
+
+    body = raw.decode("utf-8-sig", errors="strict")
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", body, flags=re.I):
+        raise ValueError("TOURISM_XML_DECLARATION_HOLD")
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError as exc:
+        raise ValueError("TOURISM_XML_SYNTAX_HOLD") from exc
+    namespaces = ("https://media.taiwan.net.tw/standard/schema/2.0",
+                  "https://media.taiwan.net.tw/standard/schema/2.1")
+    ns = next(("{" + n + "}" for n in namespaces if root.tag == "{" + n + "}EventList"), None)
+    if ns is None:
+        raise ValueError("TOURISM_EVENTLIST_SCHEMA_HOLD")
+
+    def one(node, tag, *, child=False):
+        if node is None:
+            raise ValueError("TOURISM_FIELD_HOLD:" + tag)
+        matches = node.findall(ns + tag)
+        if len(matches) != 1:
+            raise ValueError("TOURISM_FIELD_HOLD:" + tag)
+        if child:
+            return matches[0]
+        value = " ".join((matches[0].text or "").split())
+        if not value or len(value) > 300 or len(matches[0]):
+            raise ValueError("TOURISM_FIELD_HOLD:" + tag)
+        return value
+
+    events = one(root, "Events", child=True)
+    rows = [r for r in events.findall(ns + "Event")
+            if any((v.text or "").strip() == event_id for v in r.findall(ns + "EventID"))]
+    if len(rows) != 1 or one(rows[0], "EventID") != event_id:
+        raise ValueError("TOURISM_LIST_IDENTITY_HOLD")
+    row = rows[0]
+    addr = one(row, "PostalAddress", child=True)
+    return {"title": one(row, "EventName"),
+            "start": utc(one(row, "StartDateTime")), "end": utc(one(row, "EndDateTime")),
+            "status": one(row, "EventStatus"), "updated": utc(one(row, "UpdateTime")),
+            "venue": one(addr, "City") + one(addr, "Town") + one(addr, "StreetAddress"),
+            "list_updated": utc(one(root, "UpdateTime"))}
+
+
+class _TourismDetail(_RawPairHTML):
+    def __init__(self):
+        super().__init__()
+        self.visible = []
+        self.first_level = []
+
+    def handle_data(self, data):
+        super().handle_data(data)
+        if not self.blocked_stack:
+            if data.strip():
+                self.visible.append(data.strip())
+
+    def handle_endtag(self, tag):
+        if tag == "h1" and not self.blocked_stack:
+            self.first_level.extend(" ".join("".join(i[2]).split()) for i in self.stack if i[0] == "h1")
+        super().handle_endtag(tag)
+
+
+def _tourism_detail_bound(raw, event_id, rec):
+    page = _TourismDetail()
+    page.feed(raw.decode("utf-8-sig", errors="strict"))
+    page.close()
+    visible = " ".join(" ".join(page.visible).split())
+    id_rows = re.findall(r"\bID\s*[:：]\s*(Event_[A-Z0-9]{10}_[0-9]{6})(?![A-Za-z0-9_])", visible, flags=re.I)
+    if not id_rows or {v.lower() for v in id_rows} != {event_id.lower()} or page.first_level != [rec["title"]]:
+        raise ValueError("TOURISM_DETAIL_IDENTITY_HOLD")
+    # The public portal displays local minute precision. Never infer seconds,
+    # individual sessions, prices, or title from unrelated navigation text.
+    for label, key in [("活動起始日期時間", "start"), ("活動結束日期時間", "end")]:
+        value = rec[key].astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
+        seen = re.findall(re.escape(label) + r"\s*[:：]?\s*(\d{4}-\d\d-\d\d\s+\d\d:\d\d)(?![\d:])", visible)
+        if not seen or {" ".join(v.split()) for v in seen} != {value}:
+            raise ValueError("TOURISM_DETAIL_PERIOD_MISMATCH_HOLD")
+    if not re.search(r"郵政地址\s*[:：]?\s*(?:\d{3,6}\s*)?" + re.escape(rec["venue"]), visible):
+        raise ValueError("TOURISM_DETAIL_ADDRESS_MISMATCH_HOLD")
+    status = {"EventScheduled": "活動照期舉行", "EventRescheduled": "活動改期"}.get(rec["status"])
+    if status is None or not re.search(r"活動狀態\s*[:：]?\s*" + status, visible):
+        raise ValueError("TOURISM_STATUS_NOT_CONFIRMED_HOLD")
+
+
+_OPEN_DATA_DETAIL_HOLDS = frozenset({"NOT_ATTEMPTED", "NOT_AVAILABLE", "NOT_AUTHORIZED", "ACCESS_DENIED"})
+
+
+def _open_data_detail_is_held(detail, detail_url, detail_hash, detail_hold):
+    if detail_hold is None:
+        return False  # Pair mode never falls back on missing or failed DETAIL.
+    if not isinstance(detail_hold, str) or detail_hold not in _OPEN_DATA_DETAIL_HOLDS:
+        raise ValueError("OPEN_DATA_DETAIL_HOLD_REASON_INVALID")
+    if any(value is not None for value in (detail, detail_url, detail_hash)):
+        raise ValueError("OPEN_DATA_LIST_ONLY_AMBIGUOUS_DETAIL_HOLD")
+    return True
+
+
+def _mark_open_data_list_only(result, reason, precision):
+    row, = result["review_rows"]
+    candidate = row["_candidate"]
+    result.update(evidence_mode="LIST_ONLY", detail_decision="HOLD", detail_hold_reason=reason,
+                  detail_sha256=None)
+    # No DETAIL-dependent claim survives this explicit evidence mode.
+    result.pop("detail_license", None)
+    candidate.update(evidence_mode="LIST_ONLY", detail_decision="HOLD", detail_hold_reason=reason,
+                     period_precision=precision,
+                     field_evidence={"SourceID": "LIST_ONLY", "Title": "LIST_ONLY",
+                                     "Location": "LIST_ONLY", "Period": "LIST_ONLY",
+                                     "Category": "LIST_ONLY" if candidate.get("source_category") else "UNKNOWN",
+                                     "Price": "UNKNOWN", "Showtimes": "UNKNOWN", "Detail": "HOLD"})
+    return result
+
+
+def tourism_7778_review(*, listing, event_id, as_of, list_sha256, detail=None,
+                        detail_url=None, detail_sha256=None, detail_hold=None):
+    """File-only candidate; input SHA pins prove byte identity, not acquisition."""
+    if not isinstance(event_id, str) or not _TOURISM_ID.fullmatch(event_id):
+        raise ValueError("TOURISM_ID_FORMAT_HOLD")
+    expected = "https://media.taiwan.net.tw/zh-tw/portal/travel/details/" + event_id.lower()
+    list_only = _open_data_detail_is_held(detail, detail_url, detail_sha256, detail_hold)
+    if not list_only and detail_url != expected:
+        raise ValueError("TOURISM_DETAIL_ORIGIN_HOLD")
+    if (not isinstance(listing, bytes) or not 0 < len(listing) <= _TOURISM_LIST_CAP
+            or (not list_only and (not isinstance(detail, bytes)
+                                   or not 0 < len(detail) <= _TOURISM_DETAIL_CAP))):
+        raise ValueError("TOURISM_ORIGINAL_SIZE_HOLD")
+    _tourism_match_hash(listing, list_sha256)
+    rec = _tourism_list_record(listing, event_id)
+    # UpdateTime is the source's version stamp, not a request timestamp.
+    if (not isinstance(as_of, datetime) or as_of.utcoffset() is None
+            or not rec["start"] < rec["end"] or rec["end"] <= as_of
+            or not rec["updated"] <= rec["list_updated"] <= as_of
+            or as_of - rec["list_updated"] > timedelta(hours=48)):
+        raise ValueError("TOURISM_EVENT_INACTIVE_OR_SNAPSHOT_STALE_HOLD")
+    if rec["status"] not in ("EventScheduled", "EventRescheduled"):
+        raise ValueError("TOURISM_STATUS_NOT_CONFIRMED_HOLD")
+    if not list_only:
+        _tourism_match_hash(detail, detail_sha256)
+        _tourism_detail_bound(detail, event_id, rec)
+    result = {
+        "kind": "EVENTRADAR_TOURISM_7778_ISOLATED_REVIEW_V1",
+        "decision": "REVIEW_ONLY", "release_state": HOLD, "source_ready": False,
+        "commit_permitted": False, "formal_data_mutated": False,
+        "native_get": 0, "published_delta": 0, "independently_accepted_fields": 0,
+        "catalogue": _TOURISM_7778, "license": _TOURISM_LICENSE,
+        "attribution": "資料來源：交通部觀光署，活動－觀光資訊資料庫",
+        "input_authority": "PRESERVED_FILES_UNATTESTED_ACQUISITION",
+        "list_sha256": list_sha256, "detail_sha256": detail_sha256,
+        "list_source_updated_at": rec["list_updated"].isoformat(),
+        "review_rows": [{
+            "title": rec["title"], "location": rec["venue"], "date": "未確認",
+            "price": "未確認", "url": _TOURISM_7778 if list_only else expected,
+            "platform": "交通部觀光署開放資料", "type": "活動",
+            "_candidate": {
+                "record_id": "TOURISM7778:" + event_id,
+                "source_event_id": event_id, "platform_id": "TOURISM7778",
+                "scope": "CANDIDATE_PREVIEW_ONLY", "decision": "REVIEW_WITH_HOLD",
+                "formal_field_pass": False, "published": False,
+                "period_start_at": rec["start"].isoformat(),
+                "period_end_at": rec["end"].isoformat(),
+                "period_precision": "LIST_SECONDS_DETAIL_MINUTES",
+                "showtimes_verified": False, "field_evidence": {
+                    "Title": "LIST_DETAIL_EXACT", "Location": "LIST_DETAIL_EXACT",
+                    "Period": "LIST_DETAIL_MINUTE_MATCH", "Price": "HOLD",
+                },
+            },
+        }],
+    }
+
+    return _mark_open_data_list_only(result, detail_hold, "LIST_TIMESTAMP_PERIOD_ONLY") if list_only else result
+
+
+# Documented government CSV distribution + publisher's separately linked
+# detail. This path cannot fetch; the preview catalogue is not a raw LIST.
+_NTPC_LIST = "https://data.ntpc.gov.tw/api/datasets/029e3fc2-1927-4534-8702-da7323be969b/csv"
+_NTPC_CATALOGUE = "https://data.gov.tw/dataset/123038"
+_NTPC_DETAIL = "https://www.ntpc.gov.tw/ch/home.jsp?id=31&dataserno="
+_NTPC_SITE_LICENSE = "https://www.ntpc.gov.tw/ch/home.jsp?id=a1e9c949d23835d7"
+_NTPC_ID = re.compile(r"[0-9a-f]{32}")
+_NTPC_HEADERS = frozenset({"id", "title", "activeDate", "activeEndDate", "className",
+                           "author", "place", "address", "aboutUrl", "modifiedDate"})
+
+
+def _ntpc_day(v):
+    if isinstance(v, str):
+        v = v.strip()
+        for rx, fmt in [(r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d"),
+                        (r"\d{1,2}/\d{1,2}/\d{4}", "%m/%d/%Y")]:
+            if re.fullmatch(rx, v):
+                return datetime.strptime(v, fmt).date()
+    raise ValueError("NTPC_DATE_HOLD")
+
+
+def _ntpc_candidate_review(*, listing, list_url, event_id, list_sha256, as_of,
+                           detail=None, detail_url=None, detail_sha256=None, detail_hold=None):
+    import csv
+    import io
+
+    list_only = _open_data_detail_is_held(detail, detail_url, detail_sha256, detail_hold)
+    if (not isinstance(listing, bytes) or not 0 < len(listing) <= _TOURISM_LIST_CAP
+            or (not list_only and (not isinstance(detail, bytes)
+                                   or not 0 < len(detail) <= _TOURISM_DETAIL_CAP))):
+        raise ValueError("NTPC_ORIGINAL_SIZE_HOLD")
+    if not isinstance(event_id, str) or not _NTPC_ID.fullmatch(event_id):
+        raise ValueError("NTPC_ID_FORMAT_HOLD")
+    # The OAS defaults are page 0, size 100. Only an explicitly qualified first
+    # page is accepted; never claim this gives coverage of the entire dataset.
+    if (list_url != _NTPC_LIST + "?page=0&size=100"
+            or (not list_only and detail_url != _NTPC_DETAIL + event_id)):
+        raise ValueError("NTPC_SOURCE_URL_HOLD")
+    _tourism_match_hash(listing, list_sha256)
+    try:
+        csv_rows = csv.DictReader(io.StringIO(listing.decode("utf-8-sig", "strict")), strict=True)
+        headers = csv_rows.fieldnames or []
+        required_headers = _NTPC_HEADERS - {"address", "aboutUrl", "className"} if list_only else _NTPC_HEADERS
+        if len(headers) != len(set(headers)) or not required_headers <= set(headers):
+            raise ValueError("NTPC_CSV_SCHEMA_HOLD")
+        rows = list(csv_rows)
+    except (UnicodeError, csv.Error) as exc:
+        raise ValueError("NTPC_CSV_PARSE_HOLD") from exc
+    if not 0 < len(rows) <= 100 or any(None in row or any(v is None for v in row.values()) for row in rows):
+        raise ValueError("NTPC_CSV_ROWS_HOLD")
+    matches = [row for row in rows if row["id"] == event_id]
+    if len(matches) != 1 or (not list_only and matches[0]["aboutUrl"].strip() != detail_url):
+        raise ValueError("NTPC_LIST_DETAIL_IDENTITY_HOLD")
+    row = matches[0]
+    title, address, venue, category, author = (
+        " ".join(row.get(key, "").split()) for key in ("title","address","place","className","author"))
+    required = (title, venue, author) if list_only else (title, address, venue, category, author)
+    if (not all(0 < len(v) <= 300 for v in required) or len(category) > 300
+            or author == "測試機關"):
+        raise ValueError("NTPC_REQUIRED_FIELDS_HOLD")
+    start, end, modified = (_ntpc_day(row[key]) for key in ("activeDate","activeEndDate","modifiedDate"))
+    if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+        raise ValueError("NTPC_REVIEW_CLOCK_HOLD")
+    today = as_of.astimezone(_TOURISM_TZ).date()
+    if end < max(start, today) or modified > today:
+        raise ValueError("NTPC_EVENT_DATE_RANGE_HOLD")
+    matched_address = False
+    if not list_only:
+        _tourism_match_hash(detail, detail_sha256)
+        p = _TourismDetail()
+        p.feed(detail.decode("utf-8-sig", "strict"))
+        p.close()
+        if title not in p.first_level:
+            raise ValueError("NTPC_DETAIL_TITLE_HOLD")
+        visible = " ".join(" ".join(p.visible).split())
+        venue_re = r"\s*".join(re.escape(c) for c in venue if not c.isspace())
+        address_re = r"\s*".join(re.escape(c) for c in address if not c.isspace())
+        matched_place = bool(re.search(r"(?:活動場地|活動地點|場地)\s*[:：]?\s*" + venue_re, visible))
+        matched_address = bool(re.search(r"(?:活動地址|活動地點|地址)\s*[:：]?\s*" + address_re, visible))
+        if not (matched_place or matched_address):
+            raise ValueError("NTPC_DETAIL_LOCATION_HOLD")
+
+    # Date-only API fields are not event times and a missing price is not free.
+    # Detail location confirms either venue or address, not both. Do not copy
+    # contact details, images, descriptions, linked downloads or third-party material.
+    result = {
+        "kind":"EVENTRADAR_NTPC_123038_ISOLATED_REVIEW_V1", "decision":"REVIEW_ONLY",
+        "release_state":HOLD, "source_ready":False, "commit_permitted":False,
+        "formal_data_mutated":False, "native_get":0, "published_delta":0,
+        "independently_accepted_fields":0, "input_authority":"PRESERVED_FILES_UNATTESTED_ACQUISITION",
+        "catalogue":_NTPC_CATALOGUE, "license":_TOURISM_LICENSE, "detail_license":_NTPC_SITE_LICENSE,
+        "attribution":"資料來源：新北市政府研究發展考核委員會，政府近期活動",
+        "list_url":list_url, "list_sha256":list_sha256, "detail_sha256":detail_sha256,
+        "list_page_rows":len(rows), "list_source_updated_at":
+          datetime.combine(modified, datetime.min.time(), tzinfo=_TOURISM_TZ).isoformat(),
+        "review_rows":[{
+            "title":title, "location":address if matched_address else venue, "date":"未確認",
+            "price":"未確認", "type":"活動", "url":_NTPC_CATALOGUE if list_only else detail_url, "platform":"新北市政府開放資料",
+            "_candidate":{
+                "record_id":"NTPC123038:"+event_id, "source_event_id":event_id,
+                "platform_id":"NTPC123038", "scope":"CANDIDATE_PREVIEW_ONLY",
+                "decision":"REVIEW_WITH_HOLD","formal_field_pass":False,"published":False,
+                "period_start_date":start.isoformat(), "period_end_date":end.isoformat(),
+                "period_precision":"LIST_CALENDAR_DAYS_ONLY", "showtimes_verified":False,
+                "source_category":category or None,
+                "field_evidence":{"Title":"LIST_DETAIL_TITLE_MATCH",
+                    "Location":"LIST_DETAIL_ADDRESS_MATCH" if matched_address else "LIST_DETAIL_VENUE_MATCH",
+                    "Period":"LIST_ONLY","Price":"HOLD","Category":"LIST_ONLY"},
+            },
+        }],
+    }
+
+    return _mark_open_data_list_only(result, detail_hold, "LIST_CALENDAR_DAYS_ONLY") if list_only else result
+
+
+def _open_data_file_review(source, manifest_path, *, municipal=False, list_only=False, output=None):
+    detail_keys = ("detail_file", "detail_url", "detail_sha256")
+    if list_only and any(k in source for k in detail_keys):
+        raise ValueError("OPEN_DATA_LIST_ONLY_AMBIGUOUS_DETAIL_HOLD")
+    if not list_only and "detail_hold_reason" in source:
+        raise ValueError("OPEN_DATA_DETAIL_HOLD_REQUIRES_LIST_ONLY")
+    names = ("list_file",) if list_only else ("list_file", "detail_file")
+    if not all(isinstance(source.get(name), str) and source[name] for name in names):
+        raise ValueError("TOURISM_ORIGINAL_FILE_REQUIRED")
+    directory = manifest_path.resolve().parent
+    inputs = []
+    for name in names:
+        requested = Path(source[name])
+        if requested.name != source[name] or source[name] in (".", ".."):
+            raise ValueError("TOURISM_ORIGINAL_MUST_BE_ADJACENT_HOLD")
+        actual = directory / requested
+        if actual.is_symlink() or not actual.is_file():
+            raise ValueError("TOURISM_ORIGINAL_NOT_REGULAR_HOLD")
+        inputs.append(actual)
+    if output is not None:
+        target = Path(output).resolve()
+        if {manifest_path.resolve(), *inputs} & {target}:
+            raise ValueError("OPEN_DATA_ORIGINAL_OUTPUT_COLLISION_HOLD")
+    listing = _tourism_read(inputs[0], _TOURISM_LIST_CAP)
+    extra = {"list_url": source["list_url"]} if municipal else {}
+    if list_only:
+        reason = source.get("detail_hold_reason", "NOT_ATTEMPTED")
+        if not isinstance(reason, str) or reason not in _OPEN_DATA_DETAIL_HOLDS:
+            raise ValueError("OPEN_DATA_DETAIL_HOLD_REASON_INVALID")
+        extra["detail_hold"] = reason
+    else:
+        extra.update(detail=_tourism_read(inputs[1], _TOURISM_DETAIL_CAP),
+                     detail_url=source["detail_url"], detail_sha256=source["detail_sha256"])
+    collector = _ntpc_candidate_review if municipal else tourism_7778_review
+    return collector(listing=listing, event_id=source["event_id"],
+                     as_of=utc(source["as_of"]), list_sha256=source["list_sha256"], **extra)
+
+
+def _write_tourism_lkg(result, output, root, expected_sha256):
+    # Operates under the existing single local writer contract. No remote CAS.
+    target = _isolated_snapshot_path(output, root, boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    if not target.exists():
+        if expected_sha256 is not None:
+            raise ValueError("TOURISM_PRIOR_SNAPSHOT_MISSING_HOLD")
+        return write_isolated(result, output, root)
+    raw = _tourism_read(target, _ISOLATED_SNAPSHOT_MAX_BYTES)
+    _tourism_match_hash(raw, expected_sha256)
+    try:
+        prior = json.loads(raw)
+        prior_row, = prior["review_rows"]
+        new_row, = result["review_rows"]
+        if (prior["kind"] != result["kind"] or prior["commit_permitted"] is not False
+                or prior["native_get"] != 0 or prior["published_delta"] != 0
+                or prior_row["_candidate"]["record_id"] != new_row["_candidate"]["record_id"]):
+            raise ValueError
+        old_seen = utc(prior["list_source_updated_at"])
+        new_seen = utc(result["list_source_updated_at"])
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ValueError("TOURISM_PRIOR_SNAPSHOT_BINDING_HOLD") from exc
+    if result == prior:
+        return expected_sha256
+    old_list_only = prior.get("evidence_mode") == "LIST_ONLY"
+    new_list_only = result.get("evidence_mode") == "LIST_ONLY"
+    if new_list_only and not old_list_only:
+        raise ValueError("OPEN_DATA_LKG_EVIDENCE_DOWNGRADE_HOLD")
+    same_list_promotion = (old_list_only and not new_list_only and new_seen == old_seen
+                           and result["list_sha256"] == prior.get("list_sha256"))
+    if new_seen <= old_seen and not same_list_promotion:
+        raise ValueError("TOURISM_NON_ADVANCING_REVISION_HOLD")
+    return write_isolated(result, output, root)
+
+
+_CE_CATALOGUE = "https://data.gov.tw/dataset/151940"
+_CE_KIND = "EVENTRADAR_TAIPEI_151940_FILE_LIST_ONLY_V1"
+_CE_CAP = 4 * 1024**2
+_CE_MAX_ROWS = 5000
+_CE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}", re.ASCII)
+_CE_CONTACT = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+|(?:\+?886[- .]?)?0\d[() .-]*\d(?:[() .-]*\d){6,9}")
+
+
+def _ce_safe_text(value, cap):
+    if (not isinstance(value, str) or len(value) > cap * 2
+            or any(ord(c) < 32 and c not in "\t\n\r" or 127 <= ord(c) <= 159
+                   or 0xd800 <= ord(c) <= 0xdfff or 0x202a <= ord(c) <= 0x202e
+                   or 0x2066 <= ord(c) <= 0x2069 for c in value)):
+        return None
+    v = " ".join(value.split())
+    if not v or len(v) > cap or any(c in v for c in "<>") or _CE_CONTACT.search(v):
+        return None
+    return v
+
+
+def _ce_day(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}([-\/])\d{2}\1\d{2}", value):
+        raise ValueError("CE_PERIOD_HOLD")
+    return datetime.strptime(value.replace("/","-"), "%Y-%m-%d").date()
+
+
+def _ce_json(raw):
+    def unique_pairs(pairs):
+        node = {}
+        for key, value in pairs:
+            if key in node:
+                raise ValueError("CE_DUPLICATE_JSON_KEY_HOLD")
+            node[key] = value
+        return node
+    def reject_constant(_):
+        raise ValueError("CE_NON_JSON_NUMBER_HOLD")
+    try:
+        return json.loads(raw.decode("utf-8-sig", "strict"), object_pairs_hook=unique_pairs,
+                          parse_constant=reject_constant)
+    except (UnicodeError, RecursionError) as e:
+        raise ValueError("CE_JSON_FORMAT_HOLD") from e
+
+
+def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_at, as_of):
+    """File-only mapper for catalogue-declared fields, not an acquisition receipt."""
+    if (catalogue != _CE_CATALOGUE or not isinstance(raw, bytes) or not 0 < len(raw) <= _CE_CAP
+            or not isinstance(observed_at, datetime) or observed_at.utcoffset() is None
+            or not isinstance(as_of, datetime) or as_of.utcoffset() is None
+            or observed_at > as_of or as_of-observed_at > timedelta(days=2)):
+        raise ValueError("CE_MANIFEST_CLOCK_OR_SIZE_HOLD")
+    _tourism_match_hash(raw, list_sha256)
+    rows = _ce_json(raw)
+    if not isinstance(rows, list) or not 0 < len(rows) <= _CE_MAX_ROWS:
+        raise ValueError("CE_UNVERIFIED_JSON_ENVELOPE_HOLD")
+    today=as_of.astimezone(_TOURISM_TZ).date()
+    parsed, seen, blocked = {}, set(), set()
+    counts = {"input_rows":len(rows),"invalid_rows":0,"expired_rows":0,
+              "duplicate_identical_rows":0,"ambiguous_ids":0,"candidate_rows":0,
+              "category_present":0,"price_verified":0,"showtimes_verified":0}
+    for row in rows:
+        if not isinstance(row, dict):
+            counts["invalid_rows"] += 1
+            continue
+        key = row.get("ID")
+        # Do not silently coerce floats, booleans, case, padding or legacy IDs.
+        if type(key) is int and 0 < key < 10**30:
+            key = str(key)
+        if not isinstance(key,str) or not _CE_ID.fullmatch(key):
+            counts["invalid_rows"] += 1
+            continue
+        duplicate = key in seen
+        seen.add(key)
+        try:
+            title=_ce_safe_text(row.get("Caption"),160)
+            venue=_ce_safe_text(row.get("Venue"),160)
+            category=_ce_safe_text(row.get("Category"),80)
+            begin,end=(_ce_day(row.get(k)) for k in ("StartDate","EndDate"))
+            if not title or not venue or end<begin:
+                raise ValueError("CE_REQUIRED_FIELD_HOLD")
+        except ValueError:
+            counts["invalid_rows"] += 1
+            if duplicate:
+                blocked.add(key)
+            continue
+        # Compare all rows including expired duplicates before hiding them.
+        evidence=(title,venue,begin,end,category)
+        if duplicate:
+            if parsed.get(key)==evidence and key not in blocked:
+                counts["duplicate_identical_rows"]+=1
+            else:
+                blocked.add(key)
+        else:
+            parsed[key]=evidence
+        if end<today:
+            counts["expired_rows"] += 1
+    candidates=[]
+    for key, (title,venue,begin,end,category) in sorted(parsed.items()):
+        if key in blocked or end<today:
+            continue
+        counts["category_present"] += category is not None
+        row={"title":title,"location":venue,"date":"未確認","price":"未確認","type":"活動",
+             "platform":"臺北市文化快遞","url":_CE_CATALOGUE,
+             "_candidate":{"record_id":"TAIPEI151940:"+key,"source_event_id":key,
+                 "platform_id":"TAIPEI151940","scope":"CANDIDATE_PREVIEW_ONLY",
+                 "decision":"REVIEW_WITH_HOLD","formal_field_pass":False,"published":False,
+                 "period_start_date":begin.isoformat(),"period_end_date":end.isoformat(),
+                 "period_precision":"LIST_CALENDAR_DAYS_ONLY","source_category":category}}
+        envelope={"review_rows":[row]}
+        _mark_open_data_list_only(envelope,"NOT_ATTEMPTED","LIST_CALENDAR_DAYS_ONLY")
+        row["_candidate"]["showtimes_verified"]=False
+        candidates.append(row)
+    counts["ambiguous_ids"]=len(blocked)
+    counts["candidate_rows"]=len(candidates)
+    if not candidates:
+        raise ValueError("CE_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD")
+    return {"kind":_CE_KIND,"catalogue":_CE_CATALOGUE,"license":_TOURISM_LICENSE,
+            "attribution":"資料來源：臺北市政府文化局，臺北市政府文化局文化快遞資訊（政府資料開放授權條款第1版）",
+            "decision":"REVIEW_ONLY","evidence_mode":"LIST_ONLY","detail_decision":"HOLD",
+            "detail_hold_reason":"NOT_ATTEMPTED","detail_sha256":None,
+            "input_authority":"PRESERVED_FILES_UNATTESTED_ACQUISITION",
+            "list_sha256":list_sha256,"observed_at":observed_at.isoformat(),"as_of":as_of.isoformat(),
+            "review_rows":candidates,"coverage":counts,"source_ready":False,"release_state":HOLD,
+            "commit_permitted":False,"formal_data_mutated":False,"published_delta":0,"native_get":0,
+            "independently_accepted_fields":0}
+
+
+def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha256):
+    name=manifest.get("list_file")
+    if (not isinstance(name,str) or name in ("",".","..") or Path(name).name!=name
+            or any(k in manifest for k in ("detail","detail_file","detail_url","detail_sha256"))):
+        raise ValueError("CE_FILE_OR_DETAIL_HOLD")
+    raw_path=manifest_path.resolve().parent / name
+    target=_isolated_snapshot_path(output,Path.cwd(),boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    if (raw_path.is_symlink() or not raw_path.is_file() or target in (raw_path,manifest_path.resolve())
+            or (target.exists() and target.samefile(raw_path))):
+        raise ValueError("CE_ORIGINAL_FILE_HOLD")
+    candidate=cultureexpress_151940_list_review(raw=_tourism_read(raw_path,_CE_CAP),
+              catalogue=manifest.get("catalogue"),list_sha256=manifest.get("list_sha256"),
+              observed_at=utc(manifest.get("observed_at")),as_of=utc(manifest.get("as_of")))
+    if target.exists():
+        old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
+        _tourism_match_hash(old,previous_sha256)
+        prior=_ce_json(old)
+        if (not isinstance(prior,dict) or prior.get("kind")!=_CE_KIND
+                or prior.get("catalogue")!=_CE_CATALOGUE or prior.get("commit_permitted") is not False
+                or prior.get("published_delta")!=0 or prior.get("evidence_mode")!="LIST_ONLY"):
+            raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD")
+        if candidate==prior:
+            return candidate,previous_sha256
+        if utc(candidate["observed_at"])<=utc(prior.get("observed_at")):
+            raise ValueError("CE_NON_ADVANCING_SNAPSHOT_RETAIN_LKG_HOLD")
+    elif previous_sha256 is not None:
+        raise ValueError("CE_PINNED_SNAPSHOT_MISSING_HOLD")
+    return candidate,write_isolated(candidate,output,Path.cwd())
+
+
+_OD_BOARD_KIND = "EVENTRADAR_OPEN_DATA_REVIEW_BOARD_V1"
+
+
+def _od_board_catalogues():
+    return {
+        _CE_KIND: ("TAIPEI151940", _CE_CATALOGUE, _CE_ID, "臺北市政府文化局｜文化快遞"),
+        "EVENTRADAR_NTPC_123038_ISOLATED_REVIEW_V1":
+            ("NTPC123038",_NTPC_CATALOGUE,_NTPC_ID,"新北市政府研究發展考核委員會｜近期活動"),
+        "EVENTRADAR_TOURISM_7778_ISOLATED_REVIEW_V1":
+            ("TOURISM7778",_TOURISM_7778,_TOURISM_ID,"交通部觀光署｜活動觀光資訊資料庫"),
+    }
+
+
+def _od_board_row(row, source, today):
+    code,catalogue,identity,attribution=source
+    if not isinstance(row,dict) or not isinstance(row.get("_candidate"),dict):
+        raise ValueError("OD_BOARD_ROW_SCHEMA_HOLD")
+    rc=row["_candidate"]
+    source_id=rc.get("source_event_id")
+    title=_ce_safe_text(row.get("title"), 240)
+    place=_ce_safe_text(row.get("location"), 240)
+    if (not isinstance(source_id,str) or not identity.fullmatch(source_id) or not title or not place
+            or rc.get("record_id")!=code+":"+source_id or rc.get("platform_id")!=code
+            or rc.get("scope")!="CANDIDATE_PREVIEW_ONLY" or rc.get("decision")!="REVIEW_WITH_HOLD"
+            or rc.get("evidence_mode")!="LIST_ONLY" or rc.get("detail_decision")!="HOLD"
+            or rc.get("formal_field_pass") is not False or rc.get("published") is not False
+            or rc.get("showtimes_verified") is not False
+            or row.get("url")!=catalogue or not isinstance(rc.get("field_evidence"),dict)
+            or any(rc["field_evidence"].get(x)!="LIST_ONLY" for x in ("SourceID","Title","Location","Period"))
+            or any(rc["field_evidence"].get(x)!="UNKNOWN" for x in ("Price","Showtimes"))):
+        raise ValueError("OD_BOARD_ROW_BINDING_HOLD")
+    precision=rc.get("period_precision")
+    if precision=="LIST_CALENDAR_DAYS_ONLY" and code!="TOURISM7778":
+        start,end=(_ce_day(rc.get(k)) for k in ("period_start_date","period_end_date"))
+        end_local=end
+    elif precision=="LIST_TIMESTAMP_PERIOD_ONLY" and code=="TOURISM7778":
+        start,end=(utc(rc.get(k)) for k in ("period_start_at","period_end_at"))
+        end_local=end.astimezone(_TOURISM_TZ).date()
+    else:
+        raise ValueError("OD_BOARD_PERIOD_PRECISION_HOLD")
+    if end<start:
+        raise ValueError("OD_BOARD_PERIOD_ORDER_HOLD")
+    member={"record_id":rc["record_id"],"source_event_id":source_id,"source_id":code,
+            "catalogue":catalogue,"attribution":attribution,"license":_TOURISM_LICENSE}
+    if end_local<today:
+        return member,None,None
+    # Normalize only Unicode composition, case and whitespace; don't drop symbols
+    # or words, fuzzy-match, or equate date-only periods with exact timestamps.
+    from unicodedata import normalize
+    def label(x): return " ".join(normalize("NFC",x).split()).casefold()
+    key=(label(title),label(place),precision,start.isoformat(),end.isoformat())
+    return member,key,{"title":title,"location":place,"period_start":key[3],"period_end":key[4],
+                       "period_precision":precision,"price":"UNKNOWN","showtimes":"UNKNOWN",
+                       "detail":"HOLD","release_state":HOLD}
+
+
+def _build_open_data_review_board(inputs, as_of):
+    sources=_od_board_catalogues()
+    if not isinstance(as_of,datetime) or as_of.utcoffset() is None or not 1<=len(inputs)<=len(sources):
+        raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
+    today=as_of.astimezone(_TOURISM_TZ).date()
+    groups,seen,source_ids,digests={},set(),set(),[]
+    expired=0
+    for raw,digest in inputs:
+        _tourism_match_hash(raw,digest)
+        document=_ce_json(raw)
+        if not isinstance(document,dict):
+            raise ValueError("OD_BOARD_SNAPSHOT_SCHEMA_HOLD")
+        kind=document.get("kind")
+        source=sources.get(kind) if isinstance(kind,str) else None
+        if (source is None or source[0] in source_ids or document.get("catalogue")!=source[1]
+                or document.get("evidence_mode")!="LIST_ONLY" or document.get("detail_decision")!="HOLD"
+                or document.get("detail_sha256") is not None or document.get("release_state")!=HOLD
+                or document.get("commit_permitted") is not False or document.get("source_ready") is not False
+                or document.get("formal_data_mutated") is not False or document.get("decision")!="REVIEW_ONLY"
+                or any(type(document.get(k)) is not int or document[k]!=0
+                       for k in ("native_get","published_delta","independently_accepted_fields"))
+                or document.get("input_authority")!="PRESERVED_FILES_UNATTESTED_ACQUISITION"
+                or not re.fullmatch(r"[0-9a-f]{64}",str(document.get("list_sha256")))):
+            raise ValueError("OD_BOARD_SNAPSHOT_BINDING_HOLD")
+        rows=document.get("review_rows")
+        if not isinstance(rows,list) or not 1<=len(rows)<=_CE_MAX_ROWS or len(seen)+len(rows)>_CE_MAX_ROWS:
+            raise ValueError("OD_BOARD_ROW_CAP_HOLD")
+        source_ids.add(source[0])
+        digests.append({"source_id":source[0],"snapshot_sha256":digest,"list_sha256":document["list_sha256"]})
+        for row in rows:
+            member,key,card=_od_board_row(row,source,today)
+            if member["record_id"] in seen:
+                raise ValueError("OD_BOARD_DUPLICATE_RECORD_ID_HOLD")
+            seen.add(member["record_id"])
+            if key is None:
+                expired+=1
+            else:
+                groups.setdefault(key,[]).append((member,card))
+    if not groups:
+        raise ValueError("OD_BOARD_NO_CURRENT_ROWS_RETAIN_LKG_HOLD")
+    cards=[]
+    for key, observations in sorted(groups.items()):
+        obs=sorted(observations,key=lambda v:v[0]["record_id"])
+        nsrc=len({m["source_id"] for m,_ in obs})
+        if nsrc==len(obs) and nsrc>1:
+            # A display cluster, not formal identity, not FIELD promotion.
+            cards.append({**obs[0][1],"group_decision":"POSSIBLE_DUPLICATE_REVIEW",
+                          "group_id":_gov_od_hash(key),"members":[m for m,_ in obs]})
+        else:
+            # Repeated IDs from one publisher can represent simultaneous events.
+            for member,card in obs:
+                cards.append({**card,"group_decision":"AMBIGUOUS_RETAIN_SEPARATE" if len(obs)>1 else "SINGLE",
+                              "group_id":_gov_od_hash([key,member["record_id"]]),"members":[member]})
+    return {"kind":_OD_BOARD_KIND,"decision":"REVIEW_ONLY","evidence_scope":"FILE_ONLY_UNATTESTED",
+            "as_of":as_of.astimezone(timezone.utc).isoformat(),"inputs":sorted(digests,key=lambda d:d["source_id"]),
+            "cards":cards,"coverage":{"sources":len(source_ids),"input_rows":len(seen),"expired_rows":expired,
+             "display_cards":len(cards),"possible_duplicate_groups":sum(c["group_decision"]=="POSSIBLE_DUPLICATE_REVIEW" for c in cards),
+             "retained_source_rows":sum(len(c["members"]) for c in cards)},
+            "commit_permitted":False,"release_state":HOLD,"native_get":0,"published_delta":0,
+            "identity_merges":0,"independently_accepted_fields":0}
+
+
+def _open_data_review_board_file(manifest, output, previous_sha256):
+    root=Path.cwd()
+    if not isinstance(manifest,dict) or set(manifest)!={"as_of","snapshots"}:
+        raise ValueError("OD_BOARD_MANIFEST_SCHEMA_HOLD")
+    pairs=manifest["snapshots"]
+    if not isinstance(pairs,list) or not 1<=len(pairs)<=3:
+        raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
+    target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    inputs=[]
+    for pair in pairs:
+        if not isinstance(pair,dict) or set(pair)!={"file","sha256"}:
+            raise ValueError("OD_BOARD_MANIFEST_SCHEMA_HOLD")
+        name=pair["file"]
+        if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json",name):
+            raise ValueError("OD_BOARD_INPUT_PATH_HOLD")
+        path=root / "_isolated_review" / name
+        if path.is_symlink() or path==target or (target.exists() and path.is_file() and target.samefile(path)):
+            raise ValueError("OD_BOARD_INPUT_OUTPUT_COLLISION_HOLD")
+        inputs.append((_tourism_read(path,_ISOLATED_SNAPSHOT_MAX_BYTES),pair["sha256"]))
+        if sum(len(raw) for raw,_ in inputs)>_ISOLATED_SNAPSHOT_MAX_BYTES:
+            raise ValueError("OD_BOARD_TOTAL_BYTES_HOLD")
+    result=_build_open_data_review_board(inputs,utc(manifest["as_of"]))
+    if target.exists():
+        old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
+        _tourism_match_hash(old,previous_sha256)
+        prior=_ce_json(old)
+        if (not isinstance(prior,dict) or prior.get("kind")!=_OD_BOARD_KIND
+                or prior.get("commit_permitted") is not False or prior.get("release_state")!=HOLD
+                or prior.get("identity_merges")!=0):
+            raise ValueError("OD_BOARD_PRIOR_BINDING_HOLD")
+        if result==prior:
+            return result,previous_sha256
+        prior_source_ids={row["source_id"] for row in prior["inputs"]}
+        new_source_ids={row["source_id"] for row in result["inputs"]}
+        # Don't erase a missing source on refresh or accept a stale replay.
+        if not prior_source_ids<=new_source_ids or utc(result["as_of"])<=utc(prior["as_of"]):
+            raise ValueError("OD_BOARD_NON_ADVANCING_OR_MISSING_SOURCE_RETAIN_LKG_HOLD")
+    elif previous_sha256 is not None:
+        raise ValueError("OD_BOARD_PINNED_SNAPSHOT_MISSING_HOLD")
+    return result,write_isolated(result,output,root)
+
+
+_OD_BOARD_PREVIEW_STYLE = """
+:root{color-scheme:light dark;font-family:system-ui,sans-serif;color:#172840;background:#f2f6fb}
+body{margin:0}main{max-width:58rem;margin:auto;padding:clamp(1rem,4vw,2.25rem)}
+h1{font-size:clamp(1.7rem,6vw,2.9rem);margin:.2rem 0}.eyebrow{font-weight:750;color:#235597}
+.notice{padding:1rem;border:1px solid #d0ac58;background:#fff3d8;color:#543b00;border-radius:.75rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:1rem}
+article{min-width:0;background:#fff;padding:1rem;border:1px solid #cdd9eb;border-radius:.85rem}
+article h2{font-size:1.2rem;margin:.4rem 0;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:.85rem;background:#e6f0ff;color:#1c4e8c;padding:.28rem .55rem;border-radius:1rem}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.45rem .8rem}
+dt{font-weight:650}dd{margin:0;overflow-wrap:anywhere}summary{cursor:pointer;min-height:2.75rem;line-height:2.75rem}
+summary:focus-visible{outline:2px solid #235597;outline-offset:3px}li{margin-bottom:.65rem}
+small{overflow-wrap:anywhere;color:#4a5c75}
+@media(prefers-color-scheme:dark){
+:root{color:#e8f0fc;background:#0e1624}article{background:#17243a;border-color:#374b67}
+.eyebrow,small{color:#b2ceef}.notice{background:#3c3018;color:#fff0ba;border-color:#876b2a}
+}
+"""
+
+
+def render_open_data_review_preview(raw, board_sha256):
+    """Static offline rendering only. It confers no publication or field authority."""
+    from html import escape
+    if not isinstance(raw,bytes) or not 0<len(raw)<=_ISOLATED_SNAPSHOT_MAX_BYTES:
+        raise ValueError("OD_PREVIEW_FILE_BOUNDS_HOLD")
+    _tourism_match_hash(raw,board_sha256)
+    board=_ce_json(raw)
+    if (not isinstance(board,dict) or board.get("kind")!=_OD_BOARD_KIND
+            or board.get("decision")!="REVIEW_ONLY" or board.get("evidence_scope")!="FILE_ONLY_UNATTESTED"
+            or board.get("release_state")!=HOLD or board.get("commit_permitted") is not False
+            or any(type(board.get(k)) is not int or board[k]!=0 for k in
+                   ("published_delta","native_get","identity_merges","independently_accepted_fields"))):
+        raise ValueError("OD_PREVIEW_BOARD_AUTHORITY_HOLD")
+    timestamp=utc(board.get("as_of")).astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
+    rows=board.get("cards")
+    if not isinstance(rows,list) or not 1<=len(rows)<=_CE_MAX_ROWS:
+        raise ValueError("OD_PREVIEW_CARD_BOUNDS_HOLD")
+    codes={info[0]:info for info in _od_board_catalogues().values()}
+    labels={"SINGLE":"單一來源","POSSIBLE_DUPLICATE_REVIEW":"可能重複・待審閱",
+            "AMBIGUOUS_RETAIN_SEPARATE":"身分有歧義・各自保留"}
+    parts=[]
+    global_members=set()
+    for card in rows:
+        if not isinstance(card,dict) or (card.get("price"),card.get("showtimes"),card.get("detail"),
+                                         card.get("release_state"))!=("UNKNOWN","UNKNOWN","HOLD",HOLD):
+            raise ValueError("OD_PREVIEW_CARD_BOUNDARY_HOLD")
+        decision=card.get("group_decision")
+        title=_ce_safe_text(card.get("title"),240)
+        location=_ce_safe_text(card.get("location"),240)
+        members=card.get("members")
+        if (not title or not location or not isinstance(decision,str) or decision not in labels
+                or not isinstance(members,list)
+                or not ((2<=len(members)<=3) if decision=="POSSIBLE_DUPLICATE_REVIEW" else len(members)==1)):
+            raise ValueError("OD_PREVIEW_CARD_SCHEMA_HOLD")
+        rendered_sources=[]
+        member_sources=set()
+        for val in members:
+            if not isinstance(val,dict) or not isinstance(val.get("source_id"),str):
+                raise ValueError("OD_PREVIEW_SOURCE_SCHEMA_HOLD")
+            code=val["source_id"]
+            if code not in codes or code in member_sources:
+                raise ValueError("OD_PREVIEW_SOURCE_BOUNDARY_HOLD")
+            _,catalogue,pattern,attribution=codes[code]
+            source_id=val.get("source_event_id")
+            if (not isinstance(source_id,str) or not pattern.fullmatch(source_id)
+                    or val.get("record_id")!=code+":"+source_id or val["record_id"] in global_members
+                    or val.get("catalogue")!=catalogue or val.get("attribution")!=attribution
+                    or val.get("license")!=_TOURISM_LICENSE):
+                raise ValueError("OD_PREVIEW_SOURCE_BINDING_HOLD")
+            member_sources.add(code)
+            global_members.add(val["record_id"])
+            rendered_sources.append(f"<li>{escape(attribution)}<br><small>{escape(catalogue)} · "
+                                    f"{escape(source_id)}</small></li>")
+        precision=card.get("period_precision")
+        if precision=="LIST_CALENDAR_DAYS_ONLY":
+            start,end=(_ce_day(card.get(k)) for k in ("period_start","period_end"))
+            period=f"{start.isoformat()} 至 {end.isoformat()}（日期範圍）"
+        elif precision=="LIST_TIMESTAMP_PERIOD_ONLY":
+            start,end=(utc(card.get(k)).astimezone(_TOURISM_TZ) for k in ("period_start","period_end"))
+            period=f"{start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}（活動區間，非場次）"
+        else:
+            raise ValueError("OD_PREVIEW_PERIOD_PRECISION_HOLD")
+        if end<start:
+            raise ValueError("OD_PREVIEW_PERIOD_ORDER_HOLD")
+        caption=labels[decision]
+        parts.append(f'<article><span class="tag">{caption}</span><h2>{escape(title)}</h2>'
+                     f'<dl><dt>場地</dt><dd>{escape(location)}</dd>'
+                     f'<dt>活動期間</dt><dd>{escape(period)}</dd>'
+                     '<dt>場次／票價</dt><dd>未知／未知</dd><dt>詳情</dt><dd>待驗（HOLD）</dd></dl>'
+                     f'<details><summary>來源與顯名（{len(rendered_sources)}）</summary>'
+                     f'<ul>{"".join(rendered_sources)}</ul>'
+                     '<small>政府資料開放授權條款第 1 版 · https://data.gov.tw/license</small></details></article>')
+    if len(global_members)>_CE_MAX_ROWS:
+        raise ValueError("OD_PREVIEW_MEMBER_BOUNDS_HOLD")
+    policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    html=('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
+          '<meta name="viewport" content="width=device-width, initial-scale=1">'
+          f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
+          '<title>EventRadar｜開放資料候選</title>'
+          f'<style>{_OD_BOARD_PREVIEW_STYLE}</style><main><p class="eyebrow">EventRadar · 隔離預覽</p>'
+          '<h1>開放資料候選</h1><p class="notice"><strong>未發布・原件取得未驗證。</strong>'
+          '可能重複只供審閱，不代表已合併；這不是正式活動或購票資訊。</p>'
+          f'<p>候選快照：{timestamp}（台灣時間）｜{len(parts)} 張卡片、{len(global_members)} 筆來源紀錄</p>'
+          f'<section class="cards" aria-label="候選活動">{"".join(parts)}</section></main></html>\n')
+    return html.encode("utf-8")
+
+
+def _open_data_preview_file(manifest, manifest_path, output):
+    import tempfile
+    if not isinstance(manifest,dict) or set(manifest)!={"file","sha256"}:
+        raise ValueError("OD_PREVIEW_MANIFEST_HOLD")
+    name=manifest["file"]
+    if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json",name):
+        raise ValueError("OD_PREVIEW_INPUT_PATH_HOLD")
+    root=Path.cwd()
+    board=root/"_isolated_review"/name
+    target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    if (target.suffix!=".html" or target==manifest_path.resolve() or board.is_symlink()
+            or not board.is_file() or (target.exists() and target.samefile(board))):
+        raise ValueError("OD_PREVIEW_PATH_BOUNDARY_HOLD")
+    body=render_open_data_review_preview(_tourism_read(board,_ISOLATED_SNAPSHOT_MAX_BYTES),manifest["sha256"])
+    if len(body)>_ISOLATED_SNAPSHOT_MAX_BYTES:
+        raise ValueError("OD_PREVIEW_OUTPUT_BOUNDS_HOLD")
+    target.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".preview-",dir=target.parent)
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp,target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return hashlib.sha256(body).hexdigest()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    open_data = ap.add_mutually_exclusive_group()
+    open_data.add_argument("--tourism-7778", action="store_true", help="Offline preserved Tourism LIST/DETAIL files only")
+    open_data.add_argument("--ntpc-123038", action="store_true", help="Offline preserved New Taipei CSV and same-ID detail")
+    open_data.add_argument("--taipei-151940", action="store_true",
+                           help="Offline Culture Express JSON LIST_ONLY files; no HTTP")
+    open_data.add_argument("--open-data-review-board", action="store_true",
+                           help="File-only cross-source candidate grouping; no identity merge")
+    open_data.add_argument("--open-data-review-preview", action="store_true",
+                           help="Render a pinned board as isolated offline HTML; no hosting")
+    open_data.add_argument("--open-data-activation-rehearsal", action="store_true",
+                           help="Verify an offline signed readback packet; never activate or send HTTP")
+    open_data.add_argument("--open-data-manifest-rehearsal", action="store_true",
+                           help="Validate a pinned Open Data registry offline; never activate or send HTTP")
+    open_data.add_argument("--open-data-cas-rehearsal", action="store_true",
+                           help="Commit a simulated receipt in a private local Git test ledger only")
+    ap.add_argument("--registry-sha256", default=None, help="Independently supplied exact registry SHA256")
+    ap.add_argument("--open-data-list-only", action="store_true",
+                    help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
+    ap.add_argument("--input", type=Path, required=True)
+    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--tainex-native-audits-dir", type=Path, default=None,
+                    help="Local archived SHA-pinned audit.json copies only; no GET")
+    ap.add_argument("--previous-plan", type=Path, default=None,
+                    help="Previous isolated plan.json, never formal data")
+    ap.add_argument("--previous-sha256", default=None,
+                    help="Exact SHA256 of previous isolated plan.json")
+    args = ap.parse_args()
+    if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940):
+        ap.error("--open-data-list-only requires an Open Data adapter")
+    if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
+        ap.error("--registry-sha256 requires the registry rehearsal")
+    if args.open_data_cas_rehearsal:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_CAS_PRIOR_FLAGS_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_CAS_INPUT_OUTPUT_COLLISION_HOLD")
+        target=_isolated_snapshot_path(args.output,Path.cwd(),boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+        result=_government_open_data_cas_file(args.input,Path.cwd())
+        write_isolated(result,target,Path.cwd())
+        print(json.dumps(result,sort_keys=True))
+        return 0
+    if args.open_data_manifest_rehearsal:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_REGISTRY_PRIOR_FLAGS_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_REGISTRY_INPUT_OUTPUT_COLLISION_HOLD")
+        registry, aliases = validate_government_open_data_registry(
+            _tourism_read(args.input, 262144), args.registry_sha256)
+        result = {"decision":"REGISTRY_REHEARSAL_NOT_ACTIVE","pilot_active":False,
+                  "accepted_candidates":len(registry),"alias_count":len(aliases),
+                  "datasets":sorted(registry),"registry_sha256":args.registry_sha256,
+                  "native_get":0,"source_claims":0,"published_delta":0,
+                  "commit_permitted":False,"release_state":HOLD}
+        write_isolated(result,args.output,Path.cwd())
+        print(json.dumps(result,sort_keys=True))
+        return 0
+    if args.open_data_activation_rehearsal:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_ACTIVATION_PRIOR_FLAGS_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_ACTIVATION_INPUT_OUTPUT_COLLISION_HOLD")
+        result=_government_activation_rehearsal_file(args.input)
+        digest=write_isolated(result,args.output,Path.cwd())
+        print(json.dumps({"decision":result["decision"],"pilot_active":False,
+                          "isolated_sha256":digest,"native_get":0},sort_keys=True))
+        return 0
+    source = json.loads(args.input.read_text(encoding="utf-8"))
+    if args.open_data_review_preview:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_PREVIEW_PRIOR_FLAGS_HOLD")
+        digest=_open_data_preview_file(source,args.input,args.output)
+        print(json.dumps({"decision":"OFFLINE_PREVIEW_ONLY","html_sha256":digest,
+                          "native_get":0,"published_delta":0},sort_keys=True))
+        return 0
+    if args.open_data_review_board:
+        if args.previous_plan is not None or args.tainex_native_audits_dir is not None:
+            raise ValueError("OD_BOARD_PRIOR_PATH_MODE_HOLD")
+        if args.input.resolve()==args.output.resolve() or (args.output.exists() and args.output.samefile(args.input)):
+            raise ValueError("OD_BOARD_MANIFEST_OUTPUT_COLLISION_HOLD")
+        result,digest=_open_data_review_board_file(source,args.output,args.previous_sha256)
+        print(json.dumps({"decision":result["decision"],"coverage":result["coverage"],
+                          "isolated_sha256":digest,"identity_merges":0,"native_get":0,"published_delta":0},sort_keys=True))
+        return 0
+    if args.taipei_151940:
+        if args.previous_plan is not None or args.tainex_native_audits_dir is not None:
+            raise ValueError("CE_CROSS_SOURCE_SNAPSHOT_HOLD")
+        result,digest=_cultureexpress_file_candidate(source,args.input,args.output,args.previous_sha256)
+        print(json.dumps({"decision":result["decision"],"evidence_mode":"LIST_ONLY",
+                          "detail_decision":"HOLD","coverage":result["coverage"],
+                          "isolated_sha256":digest,"native_get":0,"published_delta":0},sort_keys=True))
+        return 0
+    if args.tourism_7778 or args.ntpc_123038:
+        if any((args.previous_plan, args.tainex_native_audits_dir)):
+            raise ValueError("TOURISM_CROSS_SOURCE_SNAPSHOT_HOLD")
+        result = _open_data_file_review(source, args.input, municipal=args.ntpc_123038,
+                                        list_only=args.open_data_list_only, output=args.output)
+        digest = _write_tourism_lkg(result, args.output, Path.cwd(), args.previous_sha256)
+        print(json.dumps({"decision": result["decision"], "review_rows": 1,
+                          "isolated_sha256": digest, "native_get": 0, "published_delta": 0},
+                         sort_keys=True))
+        return 0
+
+    if (args.previous_plan is None) != (args.previous_sha256 is None):
+        raise ValueError("PRIOR_SNAPSHOT_PAIR_HOLD")
+    if args.previous_plan is not None and "previous" in source:
+        raise ValueError("AMBIGUOUS_PRIOR_LKG_HOLD")
+    previous = (load_previous_snapshot(args.previous_plan, args.previous_sha256,
+                                       Path.cwd())
+                if args.previous_plan is not None
+                else source.get("previous", []))
+    result = plan(source["packets"], previous=previous,
+                  as_of=utc(source["as_of"]),
+                  archived_native=(archived_inputs(args.tainex_native_audits_dir)
+                                   if args.tainex_native_audits_dir else []),
+                  raw_pairs=source.get("raw_pairs", []))
+    digest = write_isolated(result, args.output, Path.cwd())
+    print(json.dumps({"decision": result["decision"],
+                      "source_reader_qualified": result["source_reader_qualified"],
+                      "independently_accepted_fields": 0,
+                      "archived_native_receipt_qualified": result["archived_native_receipt_qualified"],
+                      "native_get": 0, "published_delta": 0,
+                      "raw_pair_identity_parsed_unattested": result["raw_pair_identity_parsed_unattested"],
+                      "isolated_sha256": digest}, sort_keys=True))
+    return 0 if (result["source_reader_qualified"] or
+                 result["archived_native_receipt_qualified"]) else 49
+
+
+
+# Source-claim blocker resolution: GitHub protected-ref reservation, not GET authority.
+# A six-hour sliding exclusion cannot be enforced by ONE six-hour bucket ref:
+# attempts on opposite sides of a bucket boundary would both succeed.
+# Reserve current AND next buckets. Any two starts <6h apart overlap at
+# least one ref; create-ref uniqueness makes at most one pair complete.
+# A crash/partial reservation is NEVER cleaned up: availability loses to safety.
+# This is a staging provider; live HTTP remains HOLD until independent ruleset
+# rejection and cross-host tests are witnessed on real GitHub.
+CLAIM_SLOT_SECONDS = 6 * 3600
+CLAIM_REPO = "easonliu714/event_scraper_public"
+CLAIM_SOURCES = frozenset(("tainex", "famiticket", "tmc", "opentix", "ticc", "tpac"))
+CLAIM_RULESET_INCLUDE = "refs/heads/source-claims/*"
+CLAIM_REQUIRED_RULES = frozenset(("update", "deletion", "non_fast_forward"))
+# Real deletion denial, independent hosts, sliding time, crash/retention and
+# authority have not passed. Do not consume protected source Claim refs merely
+# because the policy permits a future single-shot TaiNEX HTTP capture.
+CLAIM_REAL_ENFORCEMENT_RELEASED = False
+
+
+def claim_ref_plan(source, github_server_at):
+    """Two intersecting immutable reservations; not a permit for official GET."""
+    if source not in CLAIM_SOURCES:
+        raise ValueError("CLAIM_UNREGISTERED_SOURCE_HOLD")
+    at = github_server_at
+    if (type(at) is not datetime or at.tzinfo is None or
+            at.utcoffset() is None):
+        raise ValueError("CLAIM_SERVER_CLOCK_HOLD")
+    bucket = int(at.astimezone(timezone.utc).timestamp()) // CLAIM_SLOT_SECONDS
+    if bucket < 0:
+        raise ValueError("CLAIM_SERVER_CLOCK_HOLD")
+    return tuple("refs/heads/source-claims/" + source + "-b" +
+                 str(i).zfill(10) for i in (bucket, bucket + 1))
+
+
+def _claim_ruleset_verified(api):
+    """Inspect actual active branch ruleset; absence or ambiguity is HOLD."""
+    status, rows, _ = api("GET", "/repos/" + CLAIM_REPO + "/rulesets", None)
+    if status != 200 or not isinstance(rows, list):
+        raise ValueError("CLAIM_RULESET_LIST_HOLD")
+    qualified = 0
+    for row in rows:
+        if not isinstance(row, dict) or type(row.get("id")) is not int:
+            continue
+        status, rule, _ = api(
+            "GET", "/repos/" + CLAIM_REPO + "/rulesets/" + str(row["id"]), None)
+        if status != 200 or not isinstance(rule, dict):
+            raise ValueError("CLAIM_RULESET_DETAIL_HOLD")
+        if rule.get("enforcement") != "active" or rule.get("target") != "branch":
+            continue
+        cond = rule.get("conditions")
+        names = cond.get("ref_name") if isinstance(cond, dict) else None
+        if not isinstance(names, dict):
+            continue
+        # The live GitHub ruleset must cover the entire Claim namespace.
+        # An exclusion or a wider include could silently exempt a protected
+        # ref; a privileged current actor is not an immutable Claim writer.
+        if (names.get("include") != [CLAIM_RULESET_INCLUDE]
+                or names.get("exclude") != []):
+            raise ValueError("CLAIM_RULESET_SCOPE_GAP_HOLD")
+        if (rule.get("bypass_actors") != []
+                or rule.get("current_user_can_bypass") != "never"):
+            raise ValueError("CLAIM_RULESET_BYPASS_HOLD")
+        types = {r.get("type") for r in rule.get("rules", [])
+                 if isinstance(r, dict)}
+        if not CLAIM_REQUIRED_RULES.issubset(types) or "creation" in types:
+            raise ValueError("CLAIM_RULESET_RULES_HOLD")
+        qualified += 1
+    if qualified != 1:
+        raise ValueError("CLAIM_RULESET_NOT_EXACTLY_ONE_ACTIVE_HOLD")
+
+
+def reserve_protected_claim(source, anchor_sha, api):
+    """Reserve two protected refs, with no retries/deletion and NO live GET permit.
+
+    api(method, repository-relative path, JSON payload) must use authenticated
+    GitHub REST and return (HTTP status, parsed JSON, GitHub HTTP Date as aware
+    datetime). Only a controlled engineering host may supply it. This module
+    does NOT provide a network transport, GitHub credential or public dispatch.
+    """
+    # Strict preflight: even a successful protected-ref reservation is a
+    # permanent side effect. UNKNOWN/HOLD must not consume a source Claim.
+    if not CLAIM_REAL_ENFORCEMENT_RELEASED:
+        raise ValueError("CLAIM_REAL_ENFORCEMENT_UNVERIFIED_NO_RESERVATION_HOLD")
+    if (not isinstance(anchor_sha, str) or
+            re.fullmatch(r"[0-9a-f]{40}", anchor_sha, re.ASCII) is None):
+        raise ValueError("CLAIM_ANCHOR_SHA_HOLD")
+    _claim_ruleset_verified(api)
+    status, head, server_at = api(
+        "GET", "/repos/" + CLAIM_REPO + "/git/ref/heads/main", None)
+    if (status != 200 or not isinstance(head, dict) or
+            not isinstance(head.get("object"), dict) or
+            head["object"].get("sha") != anchor_sha):
+        raise ValueError("CLAIM_ANCHOR_MAIN_DRIFT_HOLD")
+    refs = claim_ref_plan(source, server_at)
+    for ref in refs:
+        status, created, at = api(
+            "POST", "/repos/" + CLAIM_REPO + "/git/refs",
+            {"ref": ref, "sha": anchor_sha})
+        if status != 201 or not isinstance(created, dict) or created.get("ref") != ref:
+            raise ValueError("CLAIM_CREATE_REF_COLLISION_OR_DENIED_HOLD")
+        if claim_ref_plan(source, at) != refs:
+            raise ValueError("CLAIM_SERVER_CLOCK_CROSSED_BUCKET_HOLD")
+    for ref in refs:
+        status, got, at = api(
+            "GET", "/repos/" + CLAIM_REPO + "/git/ref/" +
+            ref.removeprefix("refs/"), None)
+        if (status != 200 or not isinstance(got, dict) or
+                got.get("ref") != ref or
+                not isinstance(got.get("object"), dict) or
+                got["object"].get("sha") != anchor_sha or
+                claim_ref_plan(source, at) != refs):
+            raise ValueError("CLAIM_REF_READBACK_OR_CLOCK_HOLD")
+    _claim_ruleset_verified(api)
+    return {
+        "source": source, "refs": list(refs), "anchor_sha": anchor_sha,
+        "reserved_ref_count": 2,
+        "decision": "HOLD_REAL_RULESET_NEGATIVE_AND_TWO_HOST_VERIFICATION",
+        "claim_provider_candidate": True,
+        "independent_cross_host_verified": False,
+        "native_get_allowed": False, "source_ready": False,
+        "published": False, "cleanup_allowed": False,
+    }
+
+
+
+class GitHubClaimREST:
+    """Controlled-host-only authenticated GitHub REST transport.
+
+    Does not fetch source websites. No retries, token logging, or environment
+    auto-discovery. Caller must supply the secret out-of-band. All requests
+    are constrained to this repo; HTTP Date must be fresh and timezone-aware.
+    """
+
+    def __init__(self, token):
+        if not isinstance(token, str) or len(token) < 16 or any(
+                ch.isspace() for ch in token):
+            raise ValueError("CLAIM_TOKEN_NOT_PROVIDED_HOLD")
+        self._token = token
+
+    def __call__(self, method, path, payload):
+        from email.utils import parsedate_to_datetime
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+        if method not in ("GET", "POST") or not isinstance(path, str):
+            raise ValueError("CLAIM_REST_METHOD_HOLD")
+        prefix = "/repos/" + CLAIM_REPO + "/"
+        if (not path.startswith(prefix) or "?" in path or "#" in path or
+                ".." in path or "//" in path):
+            raise ValueError("CLAIM_REST_PATH_HOLD")
+        # Security boundary: this credential must not become a generic
+        # GitHub ref writer. Only source-bucket Claim refs covered by the
+        # exact protected Ruleset are eligible for creation; never main,
+        # arbitrary branches, test/validation refs or other repository APIs.
+        sources = "(?:" + "|".join(sorted(CLAIM_SOURCES)) + ")"
+        bucket_ref = r"source-claims/" + sources + r"-b[0-9]{10}"
+        relative = path[len(prefix):]
+        if method == "GET":
+            if payload is not None:
+                raise ValueError("CLAIM_REST_GET_BODY_HOLD")
+            if not (relative in ("rulesets", "git/ref/heads/main")
+                    or re.fullmatch(r"rulesets/[1-9][0-9]*", relative, re.ASCII)
+                    or re.fullmatch(r"git/ref/heads/" + bucket_ref,
+                                    relative, re.ASCII)):
+                raise ValueError("CLAIM_REST_GET_SCOPE_HOLD")
+        else:
+            if (relative != "git/refs" or type(payload) is not dict
+                    or set(payload) != {"ref", "sha"}):
+                raise ValueError("CLAIM_REST_POST_SCOPE_HOLD")
+            if (not isinstance(payload["ref"], str)
+                    or re.fullmatch(r"refs/heads/" + bucket_ref,
+                                    payload["ref"], re.ASCII) is None):
+                raise ValueError("CLAIM_REST_POST_UNPROTECTED_REF_HOLD")
+            if (not isinstance(payload["sha"], str)
+                    or re.fullmatch(r"[0-9a-f]{40}", payload["sha"],
+                                    re.ASCII) is None):
+                raise ValueError("CLAIM_REST_POST_ANCHOR_HOLD")
+        # A direct transport call must never consume a protected source Claim
+        # while the independent real-enforcement Gate is still HOLD. The
+        # higher-level reservation preflight alone is not a side-effect guard.
+        if method == "POST" and not CLAIM_REAL_ENFORCEMENT_RELEASED:
+            raise ValueError("CLAIM_REAL_ENFORCEMENT_UNVERIFIED_NO_RESERVATION_HOLD")
+        body = (json.dumps(payload, separators=(",", ":")).encode("utf-8")
+                if payload is not None else None)
+        req = Request(
+            "https://api.github.com" + path, data=body, method=method,
+            headers={"Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28",
+                     "Authorization": "Bearer " + self._token,
+                     "Cache-Control": "no-cache",
+                     "User-Agent": "EventRadarSourceClaim/1.0",
+                     **({"Content-Type": "application/json"}
+                        if body is not None else {})})
+        # A GitHub API redirect must not forward the Claim credential to
+        # another host. Treat 3xx as terminal; no redirects or retries.
+        from urllib.request import HTTPRedirectHandler, build_opener
+
+        class NoRedirect(HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        try:
+            response = build_opener(NoRedirect).open(req, timeout=12)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            status = response.status
+            stamp = response.headers.get("Date")
+            if not stamp:
+                raise ValueError("CLAIM_GITHUB_SERVER_DATE_MISSING_HOLD")
+            try:
+                at = parsedate_to_datetime(stamp).astimezone(timezone.utc)
+            except (ValueError, TypeError, OverflowError) as exc:
+                raise ValueError("CLAIM_GITHUB_SERVER_DATE_INVALID_HOLD") from exc
+            if abs((datetime.now(timezone.utc) - at).total_seconds()) > 120:
+                raise ValueError("CLAIM_GITHUB_SERVER_CLOCK_STALE_HOLD")
+            raw = response.read(524289)
+            if len(raw) > 524288:
+                raise ValueError("CLAIM_REST_RESPONSE_TOO_LARGE_HOLD")
+        try:
+            obj = json.loads(raw) if raw else None
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError("CLAIM_REST_INVALID_JSON_HOLD") from exc
+        # Any HTTP error is terminal. A 422 create-ref collision is returned
+        # to the caller and then fails closed without retrying or deleting.
+        return status, obj, at
+
+
+
+# TaiNEX native-source P0: an actual bounded transport and robots/receipt path.
+# Owner has NOT released native GET: this source-specific collector is fail-closed
+# at entry until real cross-host Claim and source request-budget evidence pass.
+# Existing archived and caller-supplied raw adapters remain unchanged.
+TAINEX_ROBOTS = "https://www.tainex.com.tw/robots.txt"
+TAINEX_USER_AGENT = "EventRadarSourceReview"
+TAINEX_MAX_HTTP_BYTES = 1048576
+TAINEX_OWNER_LIVE_GET_RELEASED = False
+
+
+def _tainex_require_attested_egress():
+    from urllib.request import getproxies
+
+    # An ambient proxy would put requests and logs outside the attested route.
+    # Fail closed rather than attempting to bypass a configured proxy.
+    if any(name.lower() != "no" for name in getproxies()):
+        raise ValueError("TAINEX_UNATTESTED_PROXY_HOLD")
+
+
+def _tainex_bounded_http_get(url):
+    """No redirect, cookies, login, retries, or implicit alternate URLs."""
+    # Production HTTP transport is independently fail-closed. A direct
+    # invocation must not bypass the capture entry-point or consume any
+    # official TaiNEX request while either real release Gate remains HOLD.
+    if not (CLAIM_REAL_ENFORCEMENT_RELEASED and TAINEX_OWNER_LIVE_GET_RELEASED):
+        raise ValueError("TAINEX_NATIVE_TRANSPORT_RELEASE_HOLD")
+    if TAINEX_A2_LIVE_PROVIDER is None:
+        raise ValueError("TAINEX_A2_NATIVE_PROVIDER_NOT_CONFIGURED_HOLD")
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, HTTPRedirectHandler, ProxyHandler, build_opener
+
+    _tainex_require_attested_egress()
+    # LIST chooses the actual event ID; permit only canonical TaiNEX detail
+    # paths, never caller-supplied hosts, query strings or arbitrary URLs.
+    if url not in (TAINEX_ROBOTS, REGISTRY["tainex"]["module"].LIST):
+        try:
+            _raw_source_detail_id(REGISTRY["tainex"], url)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("TAINEX_HTTP_URL_ALLOWLIST_HOLD") from exc
+
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    req = Request(url, method="GET",
+                  headers={"User-Agent": TAINEX_USER_AGENT + "/1.0",
+                           "Accept": "text/plain" if url == TAINEX_ROBOTS
+                           else "text/html",
+                           "Cache-Control": "no-cache"})
+    try:
+        response = build_opener(ProxyHandler({}), NoRedirect).open(req, timeout=12)
+    except HTTPError as exc:
+        response = exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise ValueError("TAINEX_HTTP_TRANSPORT_HOLD") from exc
+    with response:
+        status = response.status
+        final_url = response.geturl()
+        media = response.headers.get("Content-Type", "").split(";", 1)[0].lower().strip()
+        cap = 65536 if url == TAINEX_ROBOTS else TAINEX_MAX_HTTP_BYTES
+        body = response.read(cap + 1)
+    return {"status": status, "url": final_url,
+            "content_type": media, "body": body,
+            "observed_at": datetime.now(timezone.utc).isoformat()}
+
+
+def _tainex_verified_response(reply, url, role):
+    """Reject redirect, 403/429, HTML challenge, oversized or ambiguous bytes."""
+    if not isinstance(reply, dict) or reply.get("url") != url:
+        raise ValueError("TAINEX_" + role + "_REDIRECT_OR_URL_HOLD")
+    if type(reply.get("status")) is not int or reply["status"] != 200:
+        raise ValueError("TAINEX_" + role + "_HTTP_STATUS_HOLD")
+    expected = ("text/plain",) if role == "ROBOTS" else (
+        "text/html", "application/xhtml+xml")
+    if reply.get("content_type") not in expected:
+        raise ValueError("TAINEX_" + role + "_CONTENT_TYPE_HOLD")
+    raw = reply.get("body")
+    cap = 65536 if role == "ROBOTS" else TAINEX_MAX_HTTP_BYTES
+    if not isinstance(raw, bytes) or not 0 < len(raw) <= cap or b"\x00" in raw:
+        raise ValueError("TAINEX_" + role + "_BODY_HOLD")
+    seen = utc(reply.get("observed_at"))
+    if abs((datetime.now(timezone.utc) - seen).total_seconds()) > 120:
+        raise ValueError("TAINEX_" + role + "_CLOCK_HOLD")
+    return {"role": role, "url": url, "http_status": 200,
+            "content_type": reply["content_type"],
+            "observed_at": seen.isoformat(),
+            "body_bytes": len(raw), "body_sha256": hashlib.sha256(raw).hexdigest()}
+
+
+def _tainex_robots_delay(raw, detail_url=None):
+    """Check LIST and, once selected, its exact DETAIL against the same robots."""
+    from urllib.robotparser import RobotFileParser
+    try:
+        content = raw.decode("utf-8-sig", errors="strict")
+    except UnicodeError as exc:
+        raise ValueError("TAINEX_ROBOTS_ENCODING_HOLD") from exc
+    if not re.search(r"(?im)^\s*user-agent\s*:", content):
+        raise ValueError("TAINEX_ROBOTS_DIRECTIVES_MISSING_HOLD")
+    # Security: RobotFileParser silently ignores fractional/malformed
+    # Crawl-delay values (e.g. 30.5 -> None). Never fall back to 10 seconds
+    # when the official robots file declares a delay we cannot honor.
+    declared_delays = re.findall(
+        r"(?im)^\s*crawl-delay\s*:\s*([^\r\n#]*)", content)
+    if any(re.fullmatch(r"[0-9]+", value.strip(), re.ASCII) is None
+           for value in declared_delays):
+        raise ValueError("TAINEX_ROBOTS_DELAY_FORMAT_HOLD")
+    # RobotFileParser silently ignores malformed Request-rate directives.
+    # A real robots policy may limit requests more strictly than Crawl-delay.
+    # Validate every declared rate before interpreting the applicable group.
+    declared_rates = re.findall(
+        r"(?im)^\s*request-rate\s*:\s*([^\r\n#]*)", content)
+    if any(re.fullmatch(r"[1-9][0-9]{0,5}/[1-9][0-9]{0,5}",
+                        value.strip(), re.ASCII) is None
+           for value in declared_rates):
+        raise ValueError("TAINEX_ROBOTS_RATE_FORMAT_HOLD")
+    parser = RobotFileParser()
+    parser.parse(content.splitlines())
+    urls = [REGISTRY["tainex"]["module"].LIST]
+    if detail_url is not None:
+        try:
+            _raw_source_detail_id(REGISTRY["tainex"], detail_url)
+        except (ValueError, TypeError) as exc:
+            raise ValueError("TAINEX_ROBOTS_DETAIL_URL_HOLD") from exc
+        urls.append(detail_url)
+    if not all(parser.can_fetch(TAINEX_USER_AGENT + "/1.0", url)
+               for url in urls):
+        raise ValueError("TAINEX_ROBOTS_DISALLOW_HOLD")
+    delay = parser.crawl_delay(TAINEX_USER_AGENT + "/1.0")
+    if delay is None:
+        delay = parser.crawl_delay("*")
+    if delay is not None and (type(delay) is not int or delay < 0 or delay > 300):
+        raise ValueError("TAINEX_ROBOTS_DELAY_HOLD")
+    rate = parser.request_rate(TAINEX_USER_AGENT + "/1.0")
+    if rate is None:
+        rate = parser.request_rate("*")
+    rate_delay = 0
+    if rate is not None:
+        if (type(rate.requests) is not int or type(rate.seconds) is not int
+                or rate.requests <= 0 or rate.seconds <= 0):
+            raise ValueError("TAINEX_ROBOTS_RATE_HOLD")
+        # Conservative uniform spacing honors requests/seconds even when
+        # a burst would technically be permitted; round up, never down.
+        rate_delay = (rate.seconds + rate.requests - 1) // rate.requests
+        if rate_delay > 300:
+            raise ValueError("TAINEX_ROBOTS_RATE_HOLD")
+    return max(10, delay or 0, rate_delay)
+
+
+
+def _tainex_select_list_detail(raw, listing_url):
+    """Choose first visible canonical event edge in official LIST order.
+
+    No historical /event/691 pinning, external hosts or unlabelled links.
+    Duplicated event edges fail closed instead of silently choosing a title.
+    This is an ID-selection policy, NOT native-source or field acceptance.
+    """
+    if listing_url != REGISTRY["tainex"]["module"].LIST:
+        raise ValueError("TAINEX_LIST_URL_HOLD")
+    try:
+        parser = _RawPairHTML()
+        parser.feed(raw.decode("utf-8", errors="strict"))
+        parser.close()
+    except UnicodeError as exc:
+        raise ValueError("TAINEX_LIST_UTF8_HOLD") from exc
+    choices, seen = [], set()
+    for href, title in parser.links:
+        candidate = parser.list_link_url(listing_url, href)
+        try:
+            _raw_source_detail_id(REGISTRY["tainex"], candidate)
+        except (ValueError, TypeError):
+            continue
+        if (not isinstance(title, str) or not 0 < len(title) <= 200
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in title)):
+            raise ValueError("TAINEX_LIST_TITLE_HOLD")
+        if candidate in seen:
+            raise ValueError("TAINEX_LIST_DUPLICATE_ID_HOLD")
+        seen.add(candidate)
+        choices.append(candidate)
+    if not choices:
+        raise ValueError("TAINEX_LIST_NO_CANONICAL_EVENT_HOLD")
+    return choices[0]
+
+
+def _tainex_sync_directory(directory):
+    """Fsync journal directory metadata; unsupported hosts fail closed.
+
+    File fsync does not guarantee persistence of a newly created filename.
+    This local guard is not proof of power-loss survival or cross-host Claims.
+    """
+    import os
+    if (os.name != "posix" or not hasattr(os, "O_DIRECTORY")
+            or not hasattr(os, "O_NOFOLLOW")):
+        raise ValueError("TAINEX_DIRECTORY_FSYNC_UNSUPPORTED_HOLD")
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise ValueError("TAINEX_DIRECTORY_FSYNC_HOLD") from exc
+
+
+def _tainex_attempt_directory(repo_root, archive_id):
+    """Reserve an exclusive local journal before any official HTTP request.
+
+    A crash or failed DETAIL must not erase the LIST request intent/response.
+    Existing attempt IDs are never resumed or overwritten; the Claim stays
+    consumed. This is isolated evidence, not a native-source acceptance Gate.
+    """
+    import os
+    if not isinstance(archive_id, str) or not re.fullmatch(
+            r"[a-z0-9][a-z0-9_-]{0,63}", archive_id, flags=re.ASCII):
+        raise ValueError("TAINEX_ATTEMPT_ID_HOLD")
+    root = Path(repo_root).resolve(strict=True)
+    isolated = root / "_isolated_review"
+    if isolated.is_symlink():
+        raise ValueError("TAINEX_ATTEMPT_SYMLINK_HOLD")
+    isolated.mkdir(exist_ok=True)
+    _tainex_sync_directory(root)
+    base = isolated / "tainex_http_attempts"
+    if base.is_symlink():
+        raise ValueError("TAINEX_ATTEMPT_SYMLINK_HOLD")
+    base.mkdir(exist_ok=True)
+    _tainex_sync_directory(isolated)
+    if not base.resolve().is_relative_to(root):
+        raise ValueError("TAINEX_ATTEMPT_ISOLATION_HOLD")
+    target = base / archive_id
+    if target.is_symlink():
+        raise ValueError("TAINEX_ATTEMPT_SYMLINK_HOLD")
+    try:
+        target.mkdir(exist_ok=False)
+    except FileExistsError as exc:
+        raise ValueError("TAINEX_ATTEMPT_REPLAY_HOLD") from exc
+    _tainex_sync_directory(base)
+    _tainex_sync_directory(target)
+    return target
+
+
+def _tainex_journal_get(target, role, url, transport):
+    """Fsync pre-GET intent, then persist response bytes before validation.
+
+    Non-200/403/429 responses are retained as failures, never accepted.
+    A transport crash leaves the durable intent without an invented response.
+    """
+    import os
+    if role not in ("ROBOTS", "LIST", "DETAIL"):
+        raise ValueError("TAINEX_ATTEMPT_ROLE_HOLD")
+    stem = role.lower()
+    intent = {"kind": "TAINEX_HTTP_INTENT_V1", "role": role, "url": url,
+              "created_at": datetime.now(timezone.utc).isoformat(),
+              "native_source_accepted": False, "published": False}
+    with (target / (stem + ".intent.json")).open("xb") as stream:
+        stream.write((json.dumps(intent, sort_keys=True) + "\n").encode("utf-8"))
+        stream.flush()
+        os.fsync(stream.fileno())
+    # Persist the intent filename before the first external request.
+    _tainex_sync_directory(target)
+    reply = transport(url)
+    if not isinstance(reply, dict) or not isinstance(reply.get("body"), bytes):
+        raise ValueError("TAINEX_ATTEMPT_RESPONSE_HOLD")
+    raw = reply["body"]
+    cap = 65536 if role == "ROBOTS" else TAINEX_MAX_HTTP_BYTES
+    if len(raw) > cap + 1:
+        raise ValueError("TAINEX_ATTEMPT_RESPONSE_CAP_HOLD")
+    with (target / (stem + ".body")).open("xb") as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    _tainex_sync_directory(target)
+    receipt = {
+        "kind": "TAINEX_HTTP_UNVERIFIED_RECEIPT_V1", "role": role,
+        "url": reply.get("url"), "http_status": reply.get("status"),
+        "content_type": reply.get("content_type"),
+        "observed_at": reply.get("observed_at"),
+        "body_bytes": len(raw), "body_sha256": hashlib.sha256(raw).hexdigest(),
+        "native_source_accepted": False, "published": False,
+    }
+    with (target / (stem + ".receipt.json")).open("xb") as stream:
+        stream.write((json.dumps(receipt, sort_keys=True) + "\n").encode("utf-8"))
+        stream.flush()
+        os.fsync(stream.fileno())
+    _tainex_sync_directory(target)
+    if hashlib.sha256((target / (stem + ".body")).read_bytes()).hexdigest() != (
+            receipt["body_sha256"]):
+        raise ValueError("TAINEX_ATTEMPT_READBACK_HOLD")
+    return reply, _tainex_verified_response(reply, url, role)
+
+
+
+def verify_tainex_attempt_after_restart(repo_root, archive_id):
+    """Read a durable native-attempt journal after process death; NEVER resume GET.
+
+    This is a local filesystem integrity check, not proof of GitHub Claim,
+    native HTTP origin, cross-host retention, accepted FIELD or publication.
+    Re-parse an intact HTTP 200 LIST/DETAIL pair for local identity evidence;
+    incomplete intents and denied HTTP responses are terminal for this ID.
+    """
+    if not isinstance(archive_id, str) or re.fullmatch(
+            r"[a-z0-9][a-z0-9_-]{0,63}", archive_id, re.ASCII) is None:
+        raise ValueError("TAINEX_RESTART_ID_HOLD")
+    root = Path(repo_root).resolve(strict=True)
+    isolated = root / "_isolated_review"
+    base = isolated / "tainex_http_attempts"
+    target = base / archive_id
+    if (any(p.is_symlink() for p in (isolated, base, target))
+            or not target.is_dir() or not target.resolve().is_relative_to(root)):
+        raise ValueError("TAINEX_RESTART_PATH_HOLD")
+
+    def reject_non_json_constant(_):
+        raise ValueError("TAINEX_RESTART_JSON_SCHEMA_HOLD")
+
+    def unique_json_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("TAINEX_RESTART_JSON_SCHEMA_HOLD")
+            result[key] = value
+        return result
+
+    def read_receipt(path):
+        with path.open("rb") as stream:
+            raw = stream.read(8193)
+        if not 0 < len(raw) <= 8192:
+            raise ValueError("TAINEX_RESTART_JSON_SIZE_HOLD")
+        obj = json.loads(raw.decode("utf-8", errors="strict"),
+                         object_pairs_hook=unique_json_object,
+                         parse_constant=reject_non_json_constant)
+        if not isinstance(obj, dict):
+            raise ValueError("TAINEX_RESTART_JSON_SCHEMA_HOLD")
+        return obj
+
+    expected, completed, incomplete = set(), [], []
+    prior_seen, delay, selected = None, 10, None
+    list_body = None
+    pair_identity = {"decision": "NOT_EVALUATED", "reason": "NO_COMPLETE_HTTP_200_PAIR"}
+    terminal = False
+    try:
+        for role in ("ROBOTS", "LIST", "DETAIL"):
+            stem = role.lower()
+            intent_path = target / (stem + ".intent.json")
+            body_path = target / (stem + ".body")
+            receipt_path = target / (stem + ".receipt.json")
+            present = [p.exists() for p in (intent_path, body_path, receipt_path)]
+            if not any(present):
+                continue
+            if terminal or not present[0] or (role != "ROBOTS" and
+                    (not completed or completed[-1]["role"] !=
+                     ("ROBOTS" if role == "LIST" else "LIST"))):
+                raise ValueError("TAINEX_RESTART_CHAIN_HOLD")
+            for p, exists in zip((intent_path, body_path, receipt_path), present):
+                if exists:
+                    if p.is_symlink() or not p.is_file():
+                        raise ValueError("TAINEX_RESTART_SYMLINK_HOLD")
+                    expected.add(p.name)
+            intent = read_receipt(intent_path)
+            url = (TAINEX_ROBOTS if role == "ROBOTS" else
+                   REGISTRY["tainex"]["module"].LIST if role == "LIST"
+                   else selected)
+            if (not isinstance(url, str)
+                    or intent.get("kind") != "TAINEX_HTTP_INTENT_V1"
+                    or intent.get("role") != role or intent.get("url") != url
+                    or intent.get("native_source_accepted") is not False
+                    or intent.get("published") is not False):
+                raise ValueError("TAINEX_RESTART_INTENT_HOLD")
+            created = utc(intent.get("created_at"))
+            if created > datetime.now(timezone.utc) + __import__("datetime").timedelta(seconds=120):
+                raise ValueError("TAINEX_RESTART_FUTURE_CLOCK_HOLD")
+            if prior_seen is not None and (created - prior_seen).total_seconds() < delay:
+                raise ValueError("TAINEX_RESTART_RATE_HOLD")
+            if present[2] and not present[1]:
+                raise ValueError("TAINEX_RESTART_ORPHAN_RECEIPT_HOLD")
+            if not present[1] or not present[2]:
+                incomplete.append(role)
+                terminal = True
+                continue
+            cap = 65536 if role == "ROBOTS" else TAINEX_MAX_HTTP_BYTES
+            with body_path.open("rb") as stream:
+                raw = stream.read(cap + 2)
+            receipt = read_receipt(receipt_path)
+            # Some HTTP denials legitimately carry an empty body. Its exact
+            # zero-byte receipt is terminal evidence, not an incomplete intent.
+            # A final response is not informational; booleans and floats are
+            # not byte counts even when Python compares them equal to zero.
+            status, count = receipt.get("http_status"), receipt.get("body_bytes")
+            if (len(raw) > cap + 1
+                    or receipt.get("kind") != "TAINEX_HTTP_UNVERIFIED_RECEIPT_V1"
+                    or receipt.get("role") != role or receipt.get("url") != url
+                    or type(status) is not int or not 200 <= status <= 599
+                    or type(count) is not int or count != len(raw)
+                    or receipt.get("body_sha256") != hashlib.sha256(raw).hexdigest()
+                    or receipt.get("native_source_accepted") is not False
+                    or receipt.get("published") is not False):
+                raise ValueError("TAINEX_RESTART_RECEIPT_HASH_HOLD")
+            seen = utc(receipt.get("observed_at"))
+            if seen < created or seen > datetime.now(timezone.utc) + __import__("datetime").timedelta(seconds=120):
+                raise ValueError("TAINEX_RESTART_RESPONSE_CLOCK_HOLD")
+            completed.append({"role": role, "url": url,
+                              "http_status": receipt["http_status"],
+                              "body_sha256": receipt["body_sha256"],
+                              "observed_at": seen.isoformat()})
+            prior_seen = seen
+            if receipt["http_status"] != 200:
+                terminal = True
+                continue
+            if not 0 < len(raw) <= cap or b"\x00" in raw:
+                raise ValueError("TAINEX_RESTART_BODY_HOLD")
+            media = receipt.get("content_type")
+            if media not in (("text/plain",) if role == "ROBOTS" else
+                             ("text/html", "application/xhtml+xml")):
+                raise ValueError("TAINEX_RESTART_MEDIA_HOLD")
+            if role == "ROBOTS":
+                delay = _tainex_robots_delay(raw)
+            elif role == "LIST":
+                selected = _tainex_select_list_detail(
+                    raw, REGISTRY["tainex"]["module"].LIST)
+                delay = max(delay, _tainex_robots_delay(
+                    (target / "robots.body").read_bytes(), selected))
+                list_body = raw
+            elif role == "DETAIL" and list_body is not None:
+                packet = {
+                    "source": "tainex", "list_url": REGISTRY["tainex"]["module"].LIST,
+                    "detail_url": url, "observed_at": seen.isoformat(),
+                    "list_html_b64": base64.b64encode(list_body).decode("ascii"),
+                    "detail_html_b64": base64.b64encode(raw).decode("ascii"),
+                }
+                try:
+                    identity = inspect_raw_pair(packet, datetime.now(timezone.utc))
+                except ValueError as exc:
+                    # Transport can succeed while identity remains on HOLD.
+                    pair_identity = {"decision": "HOLD_RAW_PAIR_IDENTITY", "reason": str(exc)}
+                else:
+                    pair_identity = {"decision": identity["decision"], "reason": None,
+                                     "source_event_id": identity["source_event_id"]}
+        if not expected or {p.name for p in target.iterdir()} != expected:
+            raise ValueError("TAINEX_RESTART_MEMBER_SET_HOLD")
+    except (OSError, UnicodeError, TypeError, KeyError, RecursionError,
+            json.JSONDecodeError) as exc:
+        raise ValueError("TAINEX_RESTART_UNREADABLE_HOLD") from exc
+    return {
+        "decision": "HOLD_RESTART_READONLY_NO_SOURCE_AUTHORITY",
+        "completed": completed, "incomplete_roles": incomplete,
+        "pair_identity": pair_identity,
+        "native_get_replayed": 0, "claim_consumption_verified": False,
+        "independent_cross_host_verified": False,
+        "native_http_attested": False, "accepted_fields": 0,
+        "source_ready": False, "published": False,
+        "commit_permitted": False,
+    }
+
+
+
+# A2 connects the collector entry to a fail-closed, idempotence-by-denial
+# ledger. This revision has no independently authenticated live provider.
+TAINEX_A2_LIVE_PROVIDER = None
+TAINEX_A2_INTERVAL = 6 * 3600
+TAINEX_A2_VERIFIER = "eventradar-dot-independent-readback-v1"
+TAINEX_A2_ROLES = ("ROBOTS", "LIST", "DETAIL")
+
+
+class TaiNEXA2Ledger:
+    """One device; durable operation journal, never self-authorizes source I/O.
+
+    Times supplied by the OFFLINE rehearsal are simulated. A live provider
+    must supply independently bound clock bounds, prior history and a consumed
+    grant expectation; this revision does not configure such a provider.
+    """
+    def __init__(self, root):
+        import fcntl
+        import os
+        import sqlite3
+        import stat
+        root = Path(root).absolute()
+        if (root.resolve(strict=True) != root or not root.is_dir()
+                or root.stat().st_uid != os.getuid()
+                or stat.S_IMODE(root.stat().st_mode) != 0o700):
+            raise ValueError("A2_PRIVATE_ROOT_HOLD")
+        self._fd = os.open(root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        self.db = None
+        try:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("A2_SECOND_PROCESS_HOLD") from exc
+            for name in ("ledger.db", "ledger.db-wal", "ledger.db-shm", ".lock"):
+                try:
+                    s = (root / name).lstat()
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(s.st_mode) or s.st_uid != os.getuid() or s.st_nlink != 1 or s.st_mode & 0o077:
+                    raise ValueError("A2_LEDGER_PATH_HOLD")
+            fd = os.open(root / "ledger.db", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            os.close(fd)
+            self.db = sqlite3.connect(root / "ledger.db", isolation_level=None, timeout=0)
+            if self.db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+                raise ValueError("A2_WAL_HOLD")
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.executescript("""
+                CREATE TABLE IF NOT EXISTS device (
+                    one INTEGER PRIMARY KEY CHECK(one=1), id TEXT NOT NULL, root_fingerprint TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS intents (
+                    grant TEXT NOT NULL, seq INTEGER NOT NULL, executor TEXT NOT NULL, role TEXT NOT NULL,
+                    owner_session TEXT NOT NULL,
+                    possible_at INTEGER NOT NULL, completed_at INTEGER, receipt TEXT, proceed INTEGER,
+                    PRIMARY KEY(grant, seq));
+            """)
+            import secrets
+            st = root.stat()
+            fingerprint = hashlib.sha256(f"{st.st_dev}:{st.st_ino}:{st.st_uid}".encode()).hexdigest()
+            self.db.execute("INSERT OR IGNORE INTO device VALUES(1,?,?)",
+                            (secrets.token_hex(32), fingerprint))
+            device, pinned_root = self.db.execute("SELECT id,root_fingerprint FROM device WHERE one=1").fetchone()
+            if pinned_root != fingerprint or self.db.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                raise ValueError("A2_DEVICE_OR_LEDGER_INTEGRITY_HOLD")
+            self.device = device
+            self._session = secrets.token_hex(32)
+            _tainex_sync_directory(root)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        import os
+        try:
+            if self.db is not None:
+                self.db.close()
+        finally:
+            os.close(self._fd)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
+
+    def rows(self):
+        keys = ("grant", "seq", "executor", "role", "possible_at", "completed_at", "receipt", "proceed")
+        return [dict(zip(keys, x)) for x in self.db.execute("SELECT grant,seq,executor,role,possible_at,completed_at,receipt,proceed FROM intents ORDER BY rowid")]
+
+    def intent(self, *, grant, seq, now_lower, possible_at, expires_at, imported_last):
+        # Current grant is "consumed" by existence of its FIRST intent, in
+        # the same commit. No reservation/preflight-only path sets LAST_ATTEMPT.
+        if (not isinstance(grant, str) or not re.fullmatch("[a-f0-9]{64}", grant)
+                or any(type(v) is not int for v in (seq, now_lower, possible_at, expires_at))
+                or not 0 <= seq < 3 or not 0 <= now_lower <= possible_at < expires_at
+                or possible_at - now_lower > 60):
+            raise ValueError("A2_GRANT_OR_CLOCK_HOLD")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self.rows()
+            old = [r for r in rows if r["grant"] == grant]
+            if any(r["completed_at"] is None for r in rows):
+                raise ValueError("A2_PENDING_CONSUMED_NO_REPLAY_HOLD")
+            if len(old) != seq or (seq == 0 and old):
+                raise ValueError("A2_CONSUMED_GRANT_NO_REPLAY_HOLD")
+            if seq:
+                previous_session = self.db.execute("SELECT owner_session FROM intents WHERE grant=? AND seq=?",
+                                                   (grant, seq-1)).fetchone()[0]
+                if (rows[-1]["grant"] != grant or old[-1]["proceed"] != 1
+                        or previous_session != self._session):
+                    raise ValueError("A2_NO_CONTINUATION_HOLD")
+                if now_lower < max(old[-1]["possible_at"], old[-1]["completed_at"]):
+                    raise ValueError("A2_CLOCK_ROLLBACK_HOLD")
+            else:
+                if type(imported_last) is not int or imported_last < 0:
+                    raise ValueError("A2_UNKNOWN_PRIOR_HISTORY_NO_BOOTSTRAP_HOLD")
+                last = max([imported_last] + [max(r["possible_at"], r["completed_at"]) for r in rows])
+                if now_lower < last + TAINEX_A2_INTERVAL:
+                    raise ValueError("A2_SIX_HOUR_LAST_ATTEMPT_HOLD")
+            self.db.execute("INSERT INTO intents VALUES(?,?,?,?,?,?,NULL,NULL,NULL)",
+                            (grant, seq, self.device, TAINEX_A2_ROLES[seq], self._session, possible_at))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def complete(self, grant, seq, receipt, completion_upper, proceed):
+        if (type(completion_upper) is not int or type(proceed) is not bool
+                or not isinstance(receipt, str) or not re.fullmatch("[a-f0-9]{64}", receipt)):
+            raise ValueError("A2_RECEIPT_SCHEMA_HOLD")
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            rows = self.rows()
+            if not rows:
+                raise ValueError("A2_RECEIPT_WITHOUT_INTENT_HOLD")
+            r = rows[-1]
+            stored_session = self.db.execute("SELECT owner_session FROM intents ORDER BY rowid DESC LIMIT 1").fetchone()[0]
+            if (stored_session != self._session or r["grant"] != grant or r["seq"] != seq or r["executor"] != self.device
+                    or r["completed_at"] is not None or completion_upper < r["possible_at"]):
+                raise ValueError("A2_FENCE_OR_RECEIPT_TIME_HOLD")
+            self.db.execute("UPDATE intents SET completed_at=?,receipt=?,proceed=? WHERE grant=? AND seq=?",
+                            (completion_upper, receipt, int(proceed), grant, seq))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+
+    def export_rehearsal(self):
+        return {"kind": "TAINEX_A2_NON_SOURCE_REHEARSAL_V1",
+                "verifier": TAINEX_A2_VERIFIER, "executor_binding": self.device,
+                "clock": "SIMULATED_NO_SIX_HOUR_ELAPSED_ATTESTATION",
+                "rows": self.rows(), "source_gets": 0, "source_claims": 0,
+                "native_get_allowed": False, "publication": False}
+
+
+def _tainex_a2_capture_rehearsal(root, phase):
+    """No network, no fixture promoted to source. Exercised via collector entry."""
+    import os
+    root = Path(root).absolute()
+    marker = hashlib.sha256(b"eventradar-tainex-a2-device-rehearsal-only-v1").hexdigest()
+    now = 2_000_000_000
+    if phase == "recover" and not (root / "ledger.db").is_file():
+        raise ValueError("A2_RESTART_LEDGER_MISSING_HOLD")
+    with TaiNEXA2Ledger(root) as journal:
+        if phase == "crash":
+            journal.intent(grant=marker, seq=0, now_lower=now, possible_at=now+2,
+                           expires_at=now+60, imported_last=now-TAINEX_A2_INTERVAL)
+            os._exit(73)  # This process alone; exactly after COMMIT and before any I/O.
+        if phase != "recover":
+            raise ValueError("A2_REHEARSAL_PHASE_HOLD")
+        before = journal.rows()
+        if len(before) != 1 or before[0]["grant"] != marker or before[0]["completed_at"] is not None:
+            raise ValueError("A2_RESTART_INTENT_MISSING_OR_WRONG_HOLD")
+        try:
+            journal.intent(grant=marker, seq=0, now_lower=now+3, possible_at=now+5,
+                           expires_at=now+60, imported_last=now-TAINEX_A2_INTERVAL)
+        except ValueError as exc:
+            if str(exc) != "A2_PENDING_CONSUMED_NO_REPLAY_HOLD":
+                raise
+        else:
+            raise ValueError("A2_RECOVERY_UNEXPECTEDLY_RESERVED")
+        evidence = journal.export_rehearsal()
+        evidence["decision"] = "NON_SOURCE_PENDING_CONSUMED_RECOVERY_ONLY"
+        return evidence
+
+
+def verify_tainex_a2_rehearsal(receipt, expected_digest):
+    """Independent second-host read-only; caller files never grant execution."""
+    if not isinstance(receipt, bytes) or len(receipt) > 65536 or (
+            hashlib.sha256(receipt).hexdigest() != expected_digest):
+        raise ValueError("A2_HANDOFF_DIGEST_HOLD")
+    packet = json.loads(receipt)
+    rows = packet.get("rows", [])
+    if len(rows) != 1:
+        raise ValueError("A2_HANDOFF_ROW_COUNT_HOLD")
+    row = rows[0]
+    marker = hashlib.sha256(b"eventradar-tainex-a2-device-rehearsal-only-v1").hexdigest()
+    if (packet.get("kind") != "TAINEX_A2_NON_SOURCE_REHEARSAL_V1"
+            or packet.get("clock") != "SIMULATED_NO_SIX_HOUR_ELAPSED_ATTESTATION"
+            or packet.get("verifier") != TAINEX_A2_VERIFIER
+            or packet.get("decision") != "NON_SOURCE_PENDING_CONSUMED_RECOVERY_ONLY"
+            or not re.fullmatch("[a-f0-9]{64}", str(packet.get("executor_binding")))
+            or row != {"grant": marker, "seq": 0, "executor": packet["executor_binding"],
+                       "role": "ROBOTS", "possible_at": 2_000_000_002,
+                       "completed_at": None, "receipt": None, "proceed": None}
+            or packet.get("source_gets") != 0 or packet.get("source_claims") != 0
+            or packet.get("native_get_allowed") is not False or packet.get("publication") is not False):
+        raise ValueError("A2_HANDOFF_SCOPE_HOLD")
+    return {"decision": "NON_SOURCE_HANDOFF_READBACK_ONLY", "native_get_allowed": False,
+            "grant_consumed_in_rehearsal": True, "source_gets": 0, "source_claims": 0}
+
+
+def _tainex_a2_verified_native(claim, repo_root, archive_id):
+    # A1 proves the Git ref create primitive, not a live provider. A future
+    # separately approved provider must return a context-managed durable gate
+    # with independently checked executor/policy/grant/clock/history not
+    # supplied by the request caller. Do not expose an input/env override.
+    if TAINEX_A2_LIVE_PROVIDER is None:
+        raise ValueError("TAINEX_A2_NATIVE_PROVIDER_NOT_CONFIGURED_HOLD")
+    _tainex_require_attested_egress()
+    return TAINEX_A2_LIVE_PROVIDER(claim, repo_root, archive_id)
+
+
+def tainex_native_capture_once(*, claim, repo_root, archive_id,
+                               transport=None, pause=None, a2_rehearsal=None):
+    """Future controlled-host-only collector: robots 1, LIST 1, same-ID DETAIL 1.
+
+    NEVER enabled by PR/CI or user input. A separate Owner decision, real
+    protected Claim verification and source-specific request-budget authority
+    must first change the hard-coded release boundary. Returned source bytes
+    are isolated REVIEW, never independently accepted fields or publication.
+    """
+    if a2_rehearsal is not None:
+        if claim is not None or transport is not None or pause is not None:
+            raise ValueError("A2_REHEARSAL_LIVE_INPUT_HOLD")
+        return _tainex_a2_capture_rehearsal(repo_root, a2_rehearsal)
+    if not TAINEX_OWNER_LIVE_GET_RELEASED:
+        raise ValueError("TAINEX_OWNER_NATIVE_GET_NOT_RELEASED_HOLD")
+    # Live acquisition must use the bounded official HTTP transport and real
+    # sleep. Caller-supplied I/O can forge native receipts or bypass robots
+    # crawl-delay even after a future separate Owner release.
+    if transport is not None or pause is not None:
+        raise ValueError("TAINEX_LIVE_IO_INJECTION_HOLD")
+    if (not isinstance(claim, dict) or claim.get("source") != "tainex"
+            or claim.get("native_get_allowed") is not True
+            or claim.get("independent_cross_host_verified") is not True
+            or claim.get("source_policy_verified") is not True
+            or claim.get("source_request_budget") != 3
+            or claim.get("cleanup_allowed") is not False):
+        raise ValueError("TAINEX_CLAIM_OR_BUDGET_NOT_VERIFIED_HOLD")
+    if not CLAIM_REAL_ENFORCEMENT_RELEASED:
+        raise ValueError("TAINEX_A2_CLAIM_ENFORCEMENT_NOT_RELEASED_HOLD")
+    with _tainex_a2_verified_native(claim, repo_root, archive_id) as gate:
+        return _tainex_native_capture_with_a2(repo_root, archive_id, gate)
+
+
+def _tainex_native_capture_with_a2(repo_root, archive_id, gate):
+    # A trusted future gate must fsync its possible-outbound/consumption record
+    # before the existing HTTP journal opens transport; failed/unknown I/O
+    # never calls finish_step and therefore must not be resumed.
+    import time
+    transport = _tainex_bounded_http_get
+    pause = time.sleep
+    # Exclusive attempt reservation and fsynced intent precede all GETs.
+    # A failed LIST/DETAIL leaves durable raw receipts and consumes the Claim.
+    attempt = _tainex_attempt_directory(repo_root, archive_id)
+    receipts = []
+
+    def admitted_fetch(role, url):
+        ticket = gate.begin_step(role, url)
+        reply, verified = _tainex_journal_get(attempt, role, url, transport)
+        gate.finish_step(ticket, verified)
+        return reply, verified
+
+    robots, verified = admitted_fetch("ROBOTS", TAINEX_ROBOTS)
+    receipts.append(verified)
+    delay = _tainex_robots_delay(robots["body"])
+    listing_url = REGISTRY["tainex"]["module"].LIST
+    pause(delay)
+    listing, verified = admitted_fetch("LIST", listing_url)
+    receipts.append(verified)
+    # Select a real visible ID from this LIST, not the frozen 2026-11-02 /691.
+    # Validate the selected URL against the already fetched robots before GET.
+    detail_url = _tainex_select_list_detail(listing["body"], listing_url)
+    detail_delay = _tainex_robots_delay(robots["body"], detail_url)
+    pause(max(delay, detail_delay))
+    detail, verified = admitted_fetch("DETAIL", detail_url)
+    receipts.append(verified)
+    packet = {
+        "source": "tainex", "list_url": listing_url, "detail_url": detail_url,
+        "observed_at": receipts[-1]["observed_at"],
+        "list_html_b64": base64.b64encode(listing["body"]).decode("ascii"),
+        "detail_html_b64": base64.b64encode(detail["body"]).decode("ascii"),
+    }
+    reviewed = inspect_raw_pair(packet, datetime.now(timezone.utc))
+    archived = archive_raw_pair(
+        packet, repo_root=repo_root, archive_id=archive_id,
+        as_of=datetime.now(timezone.utc))
+    if (archived["raw_bodies"] != reviewed["raw_bodies"]
+            or not archived["raw_html_retention_verified"]):
+        raise ValueError("TAINEX_NATIVE_ARCHIVE_READBACK_HOLD")
+    return {
+        "decision": "REVIEW_NATIVE_HTTP_UNPROMOTED",
+        "source": "tainex", "source_event_id": reviewed["source_event_id"],
+        "record_id": reviewed["record_id"], "http_receipts": receipts,
+        "archive": archived, "attempt_journal": str(attempt),
+        "native_get_count": 3,
+        "accepted_fields": 0, "source_ready": False,
+        "lkg_promoted": False, "published": False,
+        "commit_permitted": False,
+    }
+
+
+# Government Open Data pilot offline policy/ledger core; no live provider.
+# Government Open Data pilot: this code evaluates offline evidence only. It is
+# intentionally not wired to any transport, Claim provider, or old one-shot.
+_OPEN_DATA_ROBOTS_AGENT = "EventRadarSourceReview"
+_OPEN_DATA_ROBOTS_CAP = 500 * 1024
+_OPEN_DATA_ROBOTS_REDIRECT = frozenset(("location", "refresh"))
+_OPEN_DATA_ROBOTS_BLOCK = frozenset(("www-authenticate", "proxy-authenticate",
+                                    "cf-mitigated", "x-captcha", "x-waf-block"))
+_OPEN_DATA_ROBOTS_UNRESERVED = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+
+def _open_data_robots_path(text):
+    if not text.startswith("/") or len(text) > 2048 or any(
+            ord(c) <= 32 or ord(c) == 127 or c == "\\" for c in text):
+        raise ValueError("GOV_OD_ROBOTS_PATH_FORMAT_HOLD")
+    output = []
+    pos = 0
+    while pos < len(text):
+        char = text[pos]
+        if char == "%":
+            pair = text[pos + 1:pos + 3]
+            if len(pair) != 2 or re.fullmatch(r"[0-9a-fA-F]{2}", pair) is None:
+                raise ValueError("GOV_OD_ROBOTS_PERCENT_ENCODING_HOLD")
+            char = chr(int(pair, 16))
+            output.append(char if char in _OPEN_DATA_ROBOTS_UNRESERVED else "%" + pair.upper())
+            pos += 3
+            continue
+        output.append(char if ord(char) < 128 else "".join(
+            f"%{octet:02X}" for octet in char.encode("utf-8")))
+        pos += 1
+    return "".join(output)
+
+
+def _open_data_robots_match(pattern, target):
+    anchored = pattern.endswith("$")
+    parts = (pattern[:-1] if anchored else pattern).split("*")
+    if len(parts) == 1:
+        return target == parts[0] if anchored else target.startswith(parts[0])
+    if not target.startswith(parts[0]):
+        return False
+    pos = len(parts[0])
+    end = len(target)
+    if anchored and parts[-1]:
+        if not target.endswith(parts[-1]):
+            return False
+        end -= len(parts[-1])
+        parts = parts[:-1]
+    for part in parts[1:]:
+        if part:
+            start = target.find(part, pos, end)
+            if start < 0:
+                return False
+            pos = start + len(part)
+    return pos <= end
+
+
+def _open_data_robots_rules(raw, target_path):
+    if not 0 < len(raw) <= _OPEN_DATA_ROBOTS_CAP:
+        raise ValueError("GOV_OD_ROBOTS_BODY_SIZE_HOLD")
+    try:
+        content = raw.decode("utf-8-sig", errors="strict")
+    except UnicodeError as exc:
+        raise ValueError("GOV_OD_ROBOTS_ENCODING_HOLD") from exc
+    if any(ord(c) < 32 and c not in "\r\n\t" or ord(c) == 127 for c in content):
+        raise ValueError("GOV_OD_ROBOTS_CONTROL_CHARACTER_HOLD")
+    agents = set()
+    directives = []
+    groups = []
+    saw_rep_rule = False
+    for source_line in re.split(r"\r\n|\r|\n", content):
+        line = source_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        key, sep, value = line.partition(":")
+        key, value = key.strip().lower(), value.strip()
+        if not sep or not re.fullmatch(r"[a-z][a-z0-9_-]*", key, re.ASCII):
+            raise ValueError("GOV_OD_ROBOTS_AMBIGUOUS_DIRECTIVE_HOLD")
+        if key == "user-agent":
+            if not re.fullmatch(r"\*|[a-zA-Z_-]+", value, re.ASCII):
+                raise ValueError("GOV_OD_ROBOTS_AGENT_FORMAT_HOLD")
+            # Extension records must not change standard group boundaries.
+            if saw_rep_rule:
+                groups.append((agents, directives))
+                agents, directives = set(), []
+                saw_rep_rule = False
+            agents.add(value.lower())
+        elif key in ("allow", "disallow", "crawl-delay", "request-rate") and agents:
+            directives.append((key, value))
+            saw_rep_rule |= key in ("allow", "disallow")
+    if agents:
+        groups.append((agents, directives))
+    if not groups:
+        raise ValueError("GOV_OD_ROBOTS_GROUP_MISSING_HOLD")
+    token = _OPEN_DATA_ROBOTS_AGENT.lower()
+    specific = [directives for agents, directives in groups if token in agents]
+    selected = specific or [directives for agents, directives in groups if "*" in agents]
+    matches = []
+    delay = 10
+    for group in selected:
+        for key, value in group:
+            if key in ("allow", "disallow") and value:
+                pattern = _open_data_robots_path(value)
+                if "$" in pattern[:-1]:
+                    raise ValueError("GOV_OD_ROBOTS_ANCHOR_FORMAT_HOLD")
+                if _open_data_robots_match(pattern, target_path):
+                    matches.append((len(pattern.rstrip("$").replace("*", "")), key))
+            elif key == "crawl-delay":
+                if not re.fullmatch(r"[0-9]{1,5}", value, re.ASCII):
+                    raise ValueError("GOV_OD_ROBOTS_DELAY_FORMAT_HOLD")
+                delay = max(delay, int(value))
+            elif key == "request-rate":
+                if not re.fullmatch(r"[1-9][0-9]{0,5}/[1-9][0-9]{0,5}", value, re.ASCII):
+                    raise ValueError("GOV_OD_ROBOTS_RATE_FORMAT_HOLD")
+                count, seconds = map(int, value.split("/"))
+                # Space strictly beyond the average interval so a closed
+                # rolling window cannot include another request at both ends.
+                delay = max(delay, seconds // count + 1)
+    if matches:
+        longest = max(rank for rank, _ in matches)
+        if any(rank == longest and key == "disallow" for rank, key in matches):
+            # When equally specific rules conflict, the pilot chooses the more
+            # conservative STOP instead of the RFC's recommended allow tie.
+            return False, delay
+    return True, delay
+
+
+def review_government_open_data_robots(
+        *, endpoint_url, approved_url, endpoint_kind, reply,
+        official_route_verified=False, access_and_reuse_verified=False,
+        prior_denial_clear=False, clean_missing_verified=False,
+        known_policy_deny=False):
+    """Return a robots policy opinion, never a permit to send a live request.
+
+    Boolean attestations describe *offline* cases for now. No untrusted caller
+    can use them to authorize egress. The future native provider must derive
+    all evidence independently and charge its immutable pre-egress ledger.
+    """
+    def decision(state, reason, *, spacing_seconds=None, retry_after=None):
+        return {"state": state, "reason": reason, "spacing_seconds": spacing_seconds,
+                "retry_after": retry_after, "live_get_allowed": False}
+
+    if known_policy_deny is True:
+        return decision("STOP", "GOV_OD_ENDPOINT_KNOWN_DENY")
+    if (official_route_verified is not True or access_and_reuse_verified is not True
+            or prior_denial_clear is not True or endpoint_url != approved_url):
+        return decision("HOLD", "GOV_OD_ENDPOINT_OR_TERMS_UNVERIFIED")
+    try:
+        if (not isinstance(endpoint_url, str)
+                or any(ord(c) < 33 or ord(c) == 127 or c == "\\" for c in endpoint_url)):
+            raise ValueError
+        endpoint = urlsplit(endpoint_url)
+        if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.port is not None
+                or endpoint.netloc != endpoint.hostname or endpoint.fragment
+                or "#" in endpoint_url or not re.fullmatch(
+                    r"[a-z0-9]+(?:[.-][a-z0-9]+)*", endpoint.hostname, re.ASCII)):
+            raise ValueError
+        target_path = _open_data_robots_path(endpoint.path
+                                              + ("?" + endpoint.query if endpoint.query else ""))
+    except (ValueError, UnicodeError):
+        return decision("HOLD", "GOV_OD_ENDPOINT_URL_INVALID")
+    expected_robots = "https://" + endpoint.netloc + "/robots.txt"
+    if not isinstance(reply, dict) or reply.get("transport_error") is not None:
+        return decision("HOLD", "GOV_OD_ROBOTS_UNREACHABLE")
+    if (reply.get("url") != expected_robots or reply.get("route_verified") is not True
+            or reply.get("redirected") is not False):
+        return decision("HOLD", "GOV_OD_ROBOTS_AUTHORITY_OR_ROUTE_UNVERIFIED")
+    status = reply.get("status")
+    headers = reply.get("headers")
+    if type(status) is not int or not isinstance(headers, dict):
+        return decision("HOLD", "GOV_OD_ROBOTS_RESPONSE_INVALID")
+    normalized = {}
+    for key, value in headers.items():
+        if (not isinstance(key, str) or key.lower() in normalized
+                or not re.fullmatch(r"[A-Za-z0-9-]+", key, re.ASCII)
+                or not isinstance(value, str) or len(value) > 2048
+                or any(c in value for c in "\r\n\0")):
+            return decision("HOLD", "GOV_OD_ROBOTS_RESPONSE_INVALID")
+        normalized[key.lower()] = value.strip()
+    if status == 429:
+        # Evidence only. The future runtime must validate the value and keep
+        # the attempt consumed. This never authorizes a retry.
+        return decision("STOP", "GOV_OD_ROBOTS_RATE_LIMITED",
+                        retry_after=normalized.get("retry-after"))
+    if status in (401, 403, 407, 451, 511) or _OPEN_DATA_ROBOTS_BLOCK & normalized.keys():
+        return decision("STOP", "GOV_OD_ROBOTS_REJECTED")
+    if 500 <= status <= 599:
+        return decision("HOLD", "GOV_OD_ROBOTS_UNREACHABLE")
+    if 300 <= status <= 399 or _OPEN_DATA_ROBOTS_REDIRECT & normalized.keys():
+        return decision("HOLD", "GOV_OD_ROBOTS_REDIRECT")
+    raw = reply.get("body")
+    media = normalized.get("content-type", "").split(";", 1)[0].strip().lower()
+    if not isinstance(raw, bytes) or len(raw) > _OPEN_DATA_ROBOTS_CAP:
+        return decision("HOLD", "GOV_OD_ROBOTS_BODY_INVALID")
+    if raw and (media in ("text/html", "application/xhtml+xml")
+                or raw.lstrip().startswith(b"<")
+                or raw.strip().lower() in (b"access denied", b"forbidden", b"captcha")):
+        markers = (b"access denied", b"request blocked", b"request rejected", b"captcha", b"sign in",
+                   b"login required", b"verify you are human", b"attention required")
+        if any(marker in raw.lower() for marker in markers) or raw.strip().lower() == b"forbidden":
+            return decision("STOP", "GOV_OD_ROBOTS_MASKED_REJECTION")
+    if status == 404:
+        if (endpoint_kind not in ("OFFICIAL_OPEN_API", "OFFICIAL_OPEN_DOWNLOAD")
+                or clean_missing_verified is not True
+                or normalized.get("via") is not None
+                or normalized.get("age", "0") != "0"
+                or normalized.get("retry-after") is not None
+                or normalized.get("content-encoding", "identity").lower() != "identity"
+                or not ((media == "" and not raw)
+                        or (media == "text/plain" and raw.strip().lower() in
+                            (b"", b"404", b"404 not found", b"not found")))):
+            return decision("HOLD", "GOV_OD_ROBOTS_404_UNVERIFIED")
+        return decision("ROBOTS_ONLY_PASS", "GOV_OD_MACHINE_ROBOTS_CLEAN_404",
+                        spacing_seconds=10)
+    if status != 200 or media != "text/plain":
+        return decision("HOLD", "GOV_OD_ROBOTS_RESPONSE_UNEXPECTED")
+    if normalized.get("content-encoding", "identity").lower() != "identity":
+        return decision("HOLD", "GOV_OD_ROBOTS_ENCODING_UNVERIFIED")
+    try:
+        allowed, delay = _open_data_robots_rules(raw, target_path)
+    except ValueError as exc:
+        return decision("HOLD", str(exc))
+    if not allowed:
+        return decision("STOP", "GOV_OD_ROBOTS_RULE_DISALLOW")
+    return decision("ROBOTS_ONLY_PASS", "GOV_OD_ROBOTS_RULES_CHECKED", spacing_seconds=delay)
+
+
+def government_open_data_admission(**evidence):
+    """Pre-activation classifier; no live transport or grant-consuming path."""
+    result = review_government_open_data_robots(**evidence)
+    return {"decision": "HOLD_GOV_OD_PILOT_NOT_ACTIVATED",
+            "robots": result, "pilot_active": False, "native_get": 0,
+            "source_claims": 0, "published_delta": 0, "live_get_allowed": False}
+
+
+DAY = 86_400
+TRIAL = 90 * DAY
+MAX_GLOBAL_24H = 8
+MAX_GLOBAL_7D = 24
+MAX_HOST_24H = 4
+MIN_INTERVAL = 10
+MAX_TRUSTED_CLOCK_SPAN = 5
+# Defense in depth: the live manifest provider must resolve further aliases.
+BLOCKED_DATASETS = frozenset({"7778", "123038", "tainex"})
+BLOCKED_HOSTS = frozenset({"media.taiwan.net.tw", "data.ntpc.gov.tw", "www.ntpc.gov.tw",
+                           "tainex.com.tw", "www.tainex.com.tw"})
+_gov_od_DIGEST = re.compile(r"[a-f0-9]{64}", re.ASCII)
+_gov_od_DATASET = re.compile(r"[a-z0-9][a-z0-9._:-]{0,95}", re.ASCII)
+_gov_od_EVENT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}", re.ASCII)
+_gov_od_ORIGIN = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+gov\.tw", re.ASCII)
+
+
+def _gov_od_require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def _gov_od_digest(value):
+    return isinstance(value, str) and _gov_od_DIGEST.fullmatch(value) is not None
+
+
+def _gov_od_hash(data):
+    return hashlib.sha256(json.dumps(data, separators=(",", ":"), sort_keys=True)
+                          .encode("ascii")).hexdigest()
+
+
+def _gov_od_host(url):
+    _gov_od_require(isinstance(url, str) and 0 < len(url) <= 2048
+             and re.fullmatch(r"[!-~]+", url, re.ASCII) and "#" not in url
+             and "\\" not in url, "OD_URL_HOLD")
+    p = urlsplit(url)
+    _gov_od_require(p.scheme == "https" and _gov_od_ORIGIN.fullmatch(p.netloc) and p.path.startswith("/")
+             and p.netloc not in BLOCKED_HOSTS, "OD_ORIGIN_HOLD")
+    return p.netloc
+
+
+@dataclass(frozen=True)
+class PilotActivation:
+    effective_at: int
+    expires_at: int
+    policy_sha256: str
+    validation_sha256: str
+    verifier_readback_sha256: str
+
+    def receipt_hash(self):
+        hashes = (self.policy_sha256, self.validation_sha256, self.verifier_readback_sha256)
+        _gov_od_require(all(_gov_od_digest(v) for v in hashes) and len(set(hashes)) == 3
+                 and type(self.effective_at) is int and type(self.expires_at) is int
+                 and 0 < self.effective_at < self.expires_at == self.effective_at + TRIAL,
+                 "OD_ACTIVATION_HOLD")
+        return _gov_od_hash([self.effective_at, self.expires_at, *hashes])
+
+
+@dataclass(frozen=True)
+class TrustedClockBounds:
+    """Produced by the future trusted clock provider; test values are simulated."""
+
+    lower: int
+    upper: int
+
+    def check(self, activation):
+        _gov_od_require(type(self.lower) is int and type(self.upper) is int
+                 and activation.effective_at <= self.lower <= self.upper < activation.expires_at
+                 and self.upper - self.lower <= MAX_TRUSTED_CLOCK_SPAN, "OD_CLOCK_HOLD")
+
+
+@dataclass(frozen=True)
+class FirstCapturePlan:
+    """Canonical catalogue ID; exact payload URLs, or a single DETAIL ID suffix.
+
+    Only the manifest/provider, not this ledger, can attest real-world source
+    ownership, the licensed schema and alias closure. The detail ID is chosen
+    later by the collector from a verified LIST; the ledger binds its URL.
+    """
+
+    dataset: str
+    manifest_sha256: str
+    list_url: str
+    detail_prefix: str | None = None
+    minimum_interval: int = MIN_INTERVAL
+
+    def stages(self):
+        _gov_od_require(isinstance(self.dataset, str) and _gov_od_DATASET.fullmatch(self.dataset)
+                 and not any(part in BLOCKED_DATASETS for part in re.split(r"[._:-]", self.dataset))
+                 and _gov_od_digest(self.manifest_sha256) and type(self.minimum_interval) is int
+                 and self.minimum_interval >= MIN_INTERVAL, "OD_MANIFEST_HOLD")
+        data_host = _gov_od_host(self.list_url)
+        data_robots = "https://" + data_host + "/robots.txt"
+        _gov_od_require(self.list_url != data_robots, "OD_DUPLICATE_URL_HOLD")
+        # Persist the licensed LIST before approaching an independently optional
+        # DETAIL authority. Refusal there must not erase a valid LIST receipt.
+        stages = [("ROBOTS", data_robots), ("LIST", self.list_url)]
+        if self.detail_prefix is not None:
+            _gov_od_require(isinstance(self.detail_prefix, str) and self.detail_prefix.endswith(("/", "=")),
+                     "OD_DETAIL_PREFIX_HOLD")
+            detail_host = _gov_od_host(self.detail_prefix + "id")
+            if detail_host != data_host:
+                stages.append(("ROBOTS", "https://" + detail_host + "/robots.txt"))
+            stages.append(("DETAIL", self.detail_prefix))
+        return stages
+
+    def identity_hash(self):
+        return _gov_od_hash([self.dataset, self.manifest_sha256, self.minimum_interval, self.stages()])
+
+
+_OD_REGISTRY_KIND = "EVENTRADAR_GOV_OD_LIST_REGISTRY_V1"
+_OD_PAGING = {"page","pageindex","limit","pagesize","page_size","size","offset","top","skip"}
+_OD_SIZES = {"limit","pagesize","page_size","size","top"}
+_OD_TERMS = "https://data.gov.tw/license"
+
+
+def validate_government_open_data_registry(raw, expected_sha256):
+    """Offline LIST-only projection of an independently pinned registry.
+
+    Exact catalogue identity is stable over host, publisher slug and version
+    edits. Aliases are additional deny/dedup keys, never a new grant. Digests
+    identify offline policy evidence; authenticity, alias completeness and
+    source ownership still need an independent authority. No live provider.
+    """
+    _gov_od_require(isinstance(raw,bytes) and 0 < len(raw) <= 262144
+                    and _gov_od_digest(expected_sha256)
+                    and hashlib.sha256(raw).hexdigest()==expected_sha256,
+                    "OD_REGISTRY_PIN_HOLD")
+    doc = _ce_json(raw)
+    _gov_od_require(isinstance(doc,dict) and set(doc)=={"kind","entries"}
+                    and doc["kind"]==_OD_REGISTRY_KIND and isinstance(doc["entries"],list)
+                    and 0 < len(doc["entries"]) <= 128, "OD_REGISTRY_SCHEMA_HOLD")
+    plans, aliases, endpoints = {}, {}, set()
+    schema = {"catalogue_id","catalogue_url","publisher_key","attribution","license_url",
+              "catalogue_evidence_sha256","retention_terms_sha256","schema_evidence_sha256",
+              "list_url","format","list_kind","max_rows","max_bytes","minimum_interval","aliases"}
+    for entry in doc["entries"]:
+        _gov_od_require(isinstance(entry,dict) and set(entry)==schema,"OD_REGISTRY_ENTRY_HOLD")
+        number=entry["catalogue_id"]
+        _gov_od_require(isinstance(number,str) and re.fullmatch(r"[1-9][0-9]{0,11}",number,re.ASCII)
+                        and entry["catalogue_url"]==f"https://data.gov.tw/dataset/{number}",
+                        "OD_REGISTRY_CATALOGUE_HOLD")
+        stable=f"data.gov.tw:{number}"
+        publisher=entry["publisher_key"]
+        _gov_od_require(isinstance(publisher,str) and re.fullmatch(r"[a-z][a-z0-9-]{1,63}",publisher)
+                        and _ce_safe_text(entry["attribution"],128)==entry["attribution"]
+                        and isinstance(entry["attribution"],str) and entry["license_url"]==_OD_TERMS
+                        and all(_gov_od_digest(entry[k]) for k in ("catalogue_evidence_sha256",
+                              "retention_terms_sha256","schema_evidence_sha256")),
+                        "OD_REGISTRY_LICENSE_OR_ATTRIBUTION_HOLD")
+        alias=entry["aliases"]
+        _gov_od_require(isinstance(alias,list) and len(alias)<=32
+                        and all(isinstance(v,str) and _gov_od_DATASET.fullmatch(v) for v in alias),
+                        "OD_REGISTRY_ALIAS_HOLD")
+        names=[stable,number,f"{publisher}:{number}",*alias]
+        _gov_od_require(len(names)==len(set(names)) and all(n not in aliases for n in names)
+                        and not any(k.lstrip("0") in BLOCKED_DATASETS for n in names+[publisher]
+                                    for k in re.split(r"[._:-]",n))
+                        and not any("tainex" in re.sub(r"[._:-]", "", n)
+                                    for n in names+[publisher]), "OD_REGISTRY_ALIAS_HOLD")
+        endpoint=entry["list_url"]
+        _gov_od_host(endpoint)
+        parts=urlsplit(endpoint)
+        _gov_od_require(re.fullmatch(r"/[A-Za-z0-9._~/-]{1,511}",parts.path,re.ASCII)
+                        and all(s not in {"",".",".."} for s in parts.path[1:].split("/"))
+                        and parts.path!="/robots.txt"
+                        and "#" not in endpoint and not endpoint.endswith("?"),
+                        "OD_REGISTRY_START_URL_HOLD")
+        _gov_od_require(type(entry["max_bytes"]) is int and 0 < entry["max_bytes"] <= 4*1024**2
+                        and isinstance(entry["format"],str) and entry["format"] in {"CSV","XML","JSON"},
+                        "OD_REGISTRY_PAYLOAD_BOUNDS_HOLD")
+        if entry["list_kind"]=="API_FIRST_PAGE":
+            q={}
+            for segment in parts.query.split("&"):
+                match=re.fullmatch(r"([A-Za-z_]{1,24})=([0-9]{1,3})",segment,re.ASCII)
+                _gov_od_require(match is not None,"OD_REGISTRY_QUERY_HOLD")
+                key,value=match.group(1).lower(),int(match.group(2))
+                _gov_od_require(key in _OD_PAGING and key not in q,"OD_REGISTRY_QUERY_HOLD")
+                q[key]=value
+            sizes=_OD_SIZES & q.keys()
+            _gov_od_require(len(sizes)==1 and type(entry["max_rows"]) is int
+                            and 0 < q[next(iter(sizes))] <= entry["max_rows"] <= 100
+                            and all(v==0 if k in {"offset","skip"} else v in {0,1}
+                                    for k,v in q.items() if k not in sizes)
+                            and len(q)-len(sizes)<=1, "OD_REGISTRY_FIRST_PAGE_HOLD")
+        else:
+            _gov_od_require(entry["list_kind"]=="SINGLE_DOWNLOAD" and "?" not in endpoint
+                            and entry["max_rows"] is None,"OD_REGISTRY_DOWNLOAD_HOLD")
+        # One exact download or API family cannot be divided into multiple
+        # first acquisitions by changing pagination parameters or their order.
+        identity=(parts.netloc,parts.path)
+        _gov_od_require(identity not in endpoints,"OD_REGISTRY_SHARED_PAYLOAD_HOLD")
+        endpoints.add(identity)
+        plan=FirstCapturePlan(stable,_gov_od_hash(entry),endpoint,
+                              minimum_interval=entry["minimum_interval"])
+        plan.stages()
+        plans[stable]=plan
+        aliases.update({n:stable for n in names})
+    return plans, aliases
+
+
+class GovOpenDataLedger:
+    """Private local single-executor receipt journal. Never use as a network lease.
+
+    A successful committed intent records possible egress, not proof of an
+    HTTP request. The first such row is the irrevocable dataset consumption.
+    A process crash leaves its PENDING row; reopening is readback-only until
+    a future independently validated disposition exists. No restore/replay API.
+    """
+
+    def __init__(self, root, activation, *, bootstrap_offline=False, expected_id=None):
+        try:
+            import fcntl
+        except ImportError as exc:
+            raise ValueError("OD_SINGLE_EXECUTOR_LOCK_UNAVAILABLE") from exc
+        _gov_od_require(isinstance(activation, PilotActivation), "OD_NOT_ACTIVE")
+        self._activation = activation
+        pin = activation.receipt_hash()
+        root = Path(root).absolute()
+        st = root.stat()
+        _gov_od_require(root.resolve(strict=True) == root and stat.S_ISDIR(st.st_mode)
+                 and st.st_uid == os.getuid() and stat.S_IMODE(st.st_mode) == 0o700,
+                 "OD_PRIVATE_ROOT_HOLD")
+        self._db = None
+        self._lock = os.open(root / ".od-ledger.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            try:
+                fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as e:
+                raise ValueError("OD_SECOND_WRITER_HOLD") from e
+            for name in (".od-ledger.lock", "od-ledger.db", "od-ledger.db-wal",
+                         "od-ledger.db-shm", "od-ledger.db-journal"):
+                self._validate_file(root / name)
+            dbpath = root / "od-ledger.db"
+            if bootstrap_offline is True:
+                _gov_od_require(expected_id is None and not any((root / f"od-ledger.db{f}").exists()
+                                                         for f in ("-wal", "-shm", "-journal")),
+                         "OD_BOOTSTRAP_HOLD")
+                fd = os.open(dbpath, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                os.close(fd)
+            else:
+                _gov_od_require(_gov_od_digest(expected_id) and dbpath.is_file(), "OD_MISSING_LEDGER_HOLD")
+            mode = "rw"
+            self._db = sqlite3.connect(dbpath.as_uri() + "?mode=" + mode, uri=True,
+                                       timeout=0, isolation_level=None)
+            self._db.execute("PRAGMA synchronous=FULL")
+            fingerprint = _gov_od_hash([st.st_dev, st.st_ino, st.st_uid])
+            if bootstrap_offline is True:
+                _gov_od_require(self._db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",),
+                         "OD_WAL_HOLD")
+                self._db.executescript("""
+                    CREATE TABLE meta (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+                        ledger_id TEXT NOT NULL, activation_pin TEXT NOT NULL,
+                        root_pin TEXT NOT NULL);
+                    CREATE TABLE intents (
+                        serial INTEGER PRIMARY KEY,
+                        dataset TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq BETWEEN 0 AND 3),
+                        manifest_pin TEXT NOT NULL, session TEXT NOT NULL,
+                        role TEXT NOT NULL, host TEXT NOT NULL, url TEXT NOT NULL,
+                        possible_upper INTEGER NOT NULL, min_gap INTEGER NOT NULL CHECK (min_gap>=10),
+                        completed_upper INTEGER, receipt TEXT, proceed INTEGER CHECK (proceed IN (0,1)),
+                        selected_id_sha256 TEXT,
+                        retry_after_upper INTEGER,
+                        UNIQUE (dataset, seq));
+                    CREATE INDEX intent_quota ON intents(MAX(possible_upper,
+                                                   COALESCE(completed_upper,possible_upper)), host);
+                    PRAGMA user_version=2;
+                """)
+                expected_id = secrets.token_hex(32)
+                self._db.execute("INSERT INTO meta VALUES (1,?,?,?)", (expected_id, pin, fingerprint))
+            _gov_od_require(self._db.execute("PRAGMA user_version").fetchone() == (2,),
+                            "OD_LEDGER_SCHEMA_READBACK_REQUIRED_HOLD")
+            meta = self._db.execute("SELECT ledger_id,activation_pin,root_pin FROM meta WHERE singleton=1").fetchone()
+            _gov_od_require(meta == (expected_id, pin, fingerprint)
+                     and self._db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+                     and self._db.execute("PRAGMA quick_check").fetchone() == ("ok",),
+                     "OD_LEDGER_IDENTITY_OR_INTEGRITY_HOLD")
+            self.ledger_id = expected_id
+            self._session = secrets.token_hex(32)
+            _tainex_sync_directory(root)
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def _validate_file(path):
+        try:
+            st = path.lstat()
+        except FileNotFoundError:
+            return
+        _gov_od_require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+                 and st.st_nlink == 1 and not st.st_mode & 0o077,
+                 "OD_LEDGER_PATH_HOLD")
+
+    def close(self):
+        try:
+            if self._db is not None:
+                self._db.close()
+                self._db = None
+        finally:
+            if self._lock is not None:
+                os.close(self._lock)
+                self._lock = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+    def readback(self):
+        """JSON-ready audit metadata; do not publicly expose private journal URLs."""
+        return [{"dataset": d, "seq": s, "role": role, "host": h,
+                 "possible_upper": p, "state": "PENDING" if c is None else (
+                     "PROCEED_RECORDED" if allowed else "STOP_RECORDED"),
+                 "completed_upper": c, "receipt_sha256": receipt, "retry_after_upper": retry}
+                for d,s,role,h,p,c,receipt,allowed,retry in self._db.execute("""
+                    SELECT dataset,seq,role,host,possible_upper,completed_upper,receipt,proceed,retry_after_upper
+                    FROM intents ORDER BY serial
+                """)]
+
+    def claim_pending(self, *, plan, seq, clock, detail_id=None):
+        _gov_od_require(isinstance(plan, FirstCapturePlan) and isinstance(clock, TrustedClockBounds)
+                 and type(seq) is int, "OD_BAD_INTENT")
+        clock.check(self._activation)
+        stages = plan.stages()
+        _gov_od_require(0 <= seq < len(stages) <= 4, "OD_SEQUENCE_HOLD")
+        role, url = stages[seq]
+        if role == "DETAIL":
+            _gov_od_require(isinstance(detail_id, str) and _gov_od_EVENT_ID.fullmatch(detail_id),
+                     "OD_SAME_ID_REQUIRED")
+            url += detail_id
+        else:
+            _gov_od_require(detail_id is None, "OD_UNEXPECTED_DETAIL_ID")
+        host = _gov_od_host(url)
+        _gov_od_require(role != "DETAIL" or url not in {plan.list_url, f"https://{host}/robots.txt"},
+                        "OD_DUPLICATE_URL_HOLD")
+        plan_pin = plan.identity_hash()
+        db = self._db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            last = db.execute("""
+                SELECT dataset,seq,manifest_pin,session,possible_upper,completed_upper,proceed,min_gap
+                FROM intents ORDER BY serial DESC LIMIT 1
+            """).fetchone()
+            used = db.execute("SELECT COUNT(*) FROM intents WHERE dataset=?", (plan.dataset,)).fetchone()[0]
+            _gov_od_require(used == seq, "OD_CONSUMED_DATASET_OR_OUT_OF_SEQUENCE_HOLD")
+            if last:
+                previous_dataset, previous_seq, old_pin, old_session, possible, completed, allowed, old_gap = last
+                _gov_od_require(completed is not None, "OD_UNCERTAIN_NO_REPLAY_HOLD")
+                if seq:
+                    _gov_od_require((previous_dataset, previous_seq, old_pin, old_session, allowed)
+                             == (plan.dataset, seq - 1, plan_pin, self._session, 1),
+                             "OD_NO_CONTINUATION_HOLD")
+                if seq > 1:
+                    selection = db.execute("""
+                        SELECT selected_id_sha256 FROM intents WHERE dataset=? AND seq=1
+                          AND role='LIST' AND manifest_pin=? AND session=? AND proceed=1
+                    """, (plan.dataset,plan_pin,self._session)).fetchone()
+                    _gov_od_require(selection is not None and _gov_od_digest(selection[0]),
+                                    "OD_LIST_DETAIL_SELECTION_HOLD")
+                    if role == "DETAIL":
+                        _gov_od_require(selection[0] == _gov_od_hash(detail_id),
+                                        "OD_SAME_ID_REQUIRED")
+                _gov_od_require(clock.lower >= max(possible, completed) + max(old_gap, plan.minimum_interval),
+                         "OD_DELAY_OR_CLOCK_ROLLBACK_HOLD")
+            else:
+                _gov_od_require(seq == 0, "OD_NO_PRIOR_STAGE_HOLD")
+            # Preserve the previous authority's slower rate across another host's
+            # intervening requests. An observed 429 deadline likewise survives a
+            # new dataset or process session and is not reset at local midnight.
+            last_host_gap, retry_until, prior_host_rate = db.execute("""
+                SELECT MAX(MAX(possible_upper,completed_upper)+min_gap), MAX(retry_after_upper), MAX(min_gap)
+                FROM intents WHERE host=?
+            """, (host,)).fetchone()
+            _gov_od_require(last_host_gap is None or clock.lower >= last_host_gap, "OD_HOST_DELAY_HOLD")
+            _gov_od_require(retry_until is None or clock.lower >= retry_until, "OD_RETRY_AFTER_HOLD")
+            # The request can be sent after PENDING but no later than its
+            # receipt. Without a trusted send time, age from the later bound.
+            c_24, c_7, c_host = db.execute("""
+                SELECT COALESCE(SUM(latest_possible > ?), 0), COUNT(*),
+                       COALESCE(SUM(latest_possible > ? AND host = ?), 0)
+                FROM (SELECT MAX(possible_upper,COALESCE(completed_upper,possible_upper))
+                             AS latest_possible, host FROM intents)
+                WHERE latest_possible > ?
+            """, (clock.lower-DAY, clock.lower-DAY, host, clock.lower-7*DAY)).fetchone()
+            _gov_od_require(c_24 < MAX_GLOBAL_24H and c_7 < MAX_GLOBAL_7D and c_host < MAX_HOST_24H,
+                     "OD_ROLLING_QUOTA_HOLD")
+            db.execute("""
+                INSERT INTO intents(dataset,seq,manifest_pin,session,role,host,url,possible_upper,min_gap)
+                VALUES (?,?,?,?,?,?,?,?,?)
+            """, (plan.dataset,seq,plan_pin,self._session,role,host,url,clock.upper,max(plan.minimum_interval, prior_host_rate or MIN_INTERVAL)))
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        # The exact URL comes from the committed transaction, not a second caller parameter.
+        return {"dataset": plan.dataset, "seq": seq, "role": role, "url": url,
+                "possible_upper": clock.upper, "production_authority": False}
+
+    def leave_receipt(self, *, dataset, seq, clock, receipt_sha256, proceed,
+                      retry_after_upper=None, observed_min_gap=None, selected_list_id=None):
+        """The collector archives before this call and converts Retry-After to UTC.
+
+        Supply selected_list_id only when validated against the archived LIST
+        linked by receipt_sha256. Absence permits LIST preservation but cannot
+        authorize even a DETAIL-host robots attempt. This offline journal
+        binds selection; it does not attest the collector or original bytes.
+
+        An absent/indeterminate 429 cooldown must be handled by the production
+        provider's STOP scope; this optional field records an attested bound.
+        """
+        _gov_od_require(isinstance(clock, TrustedClockBounds) and type(proceed) is bool
+                 and type(seq) is int and _gov_od_digest(receipt_sha256), "OD_RECEIPT_FORMAT_HOLD")
+        clock.check(self._activation)
+        _gov_od_require(retry_after_upper is None or (type(retry_after_upper) is int and not proceed
+                 and clock.upper <= retry_after_upper <= 2**63-1), "OD_RETRY_AFTER_FORMAT_HOLD")
+        _gov_od_require(observed_min_gap is None or (type(observed_min_gap) is int
+                        and observed_min_gap >= MIN_INTERVAL and proceed),
+                        "OD_OBSERVED_SPACING_HOLD")
+        _gov_od_require(selected_list_id is None or (proceed and seq == 1
+                        and isinstance(selected_list_id,str)
+                        and _gov_od_EVENT_ID.fullmatch(selected_list_id)), "OD_LIST_DETAIL_SELECTION_HOLD")
+        selected_pin = None if selected_list_id is None else _gov_od_hash(selected_list_id)
+        db = self._db
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            last = db.execute("""
+                SELECT serial,dataset,seq,session,possible_upper,completed_upper,role
+                FROM intents ORDER BY serial DESC LIMIT 1
+            """).fetchone()
+            _gov_od_require(last is not None and last[1:4] == (dataset,seq,self._session)
+                     and last[5] is None and clock.lower >= last[4], "OD_RECEIPT_FENCE_HOLD")
+            _gov_od_require(selected_pin is None or last[6] == "LIST", "OD_LIST_DETAIL_SELECTION_HOLD")
+            db.execute("""
+                UPDATE intents SET completed_upper=?, receipt=?, proceed=?, retry_after_upper=?,
+                                   min_gap=MAX(min_gap,?), selected_id_sha256=?
+                WHERE serial=?
+            """, (clock.upper, receipt_sha256, int(proceed), retry_after_upper,
+                  observed_min_gap or MIN_INTERVAL, selected_pin, last[0]))
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+
+
+def bind_government_open_data_list_robots_rehearsal(*, ledger, plan, clock, reply, endpoint_kind,
+                                                    evidence, archive_sha256):
+    """Bind an offline archived robots receipt to the exact pending LIST authority.
+
+    This path never opens transport. Its booleans, UTC and archive digest are
+    rehearsal inputs, not authoritative production attestations. The detail
+    authority requires a separate receipt even when sharing a host/path policy.
+    """
+    _gov_od_require(type(ledger) is GovOpenDataLedger and type(plan) is FirstCapturePlan
+                    and type(evidence) is dict and isinstance(clock, TrustedClockBounds)
+                    and _gov_od_digest(archive_sha256), "OD_REHEARSAL_PACKET_HOLD")
+    endpoint = plan.list_url
+    data_robots = plan.stages()[0][1]
+    active = ledger._db.execute("""SELECT dataset,seq,role,url,manifest_pin,session,completed_upper
+        FROM intents ORDER BY serial DESC LIMIT 1""").fetchone()
+    _gov_od_require(active == (plan.dataset, 0, "ROBOTS", data_robots,
+                              plan.identity_hash(), ledger._session, None), "OD_ROBOTS_INTENT_BINDING_HOLD")
+    result = review_government_open_data_robots(
+        endpoint_url=endpoint, approved_url=endpoint, endpoint_kind=endpoint_kind, reply=reply,
+        official_route_verified=evidence.get("official_route_verified"),
+        access_and_reuse_verified=evidence.get("access_and_reuse_verified"),
+        prior_denial_clear=evidence.get("prior_denial_clear"),
+        clean_missing_verified=evidence.get("clean_missing_verified"),
+        known_policy_deny=evidence.get("known_policy_deny"))
+    proceed = result["state"] == "ROBOTS_ONLY_PASS"
+    retry = None
+    if result["reason"] == "GOV_OD_ROBOTS_RATE_LIMITED":
+        value = result["retry_after"]
+        if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value, re.ASCII):
+            retry = clock.upper + int(value)
+        elif isinstance(value, str):
+            from email.utils import parsedate_to_datetime
+            try:
+                when = parsedate_to_datetime(value)
+                if when.utcoffset() is not None and when >= datetime.fromtimestamp(clock.upper, timezone.utc):
+                    retry = int(when.timestamp())
+            except (ValueError, OverflowError, TypeError, OSError):
+                pass
+        if retry is None:
+            # Missing or invalid value stays quarantined for this simulated
+            # ledger; no automatic retry/alternate dataset on this host.
+            retry = 2**63 - 1
+    elif result["reason"] in ("GOV_OD_ROBOTS_REJECTED", "GOV_OD_ROBOTS_MASKED_REJECTION"):
+        # Authority-wide rejection of robots is neither a clean 404 nor an
+        # invitation to retry under a different dataset on the same host.
+        retry = 2**63 - 1
+    ledger.leave_receipt(dataset=plan.dataset, seq=0, clock=clock, receipt_sha256=archive_sha256,
+                         proceed=proceed, retry_after_upper=retry,
+                         observed_min_gap=result["spacing_seconds"] if proceed else None)
+    return {**result, "pilot_active": False, "production_authority": False}
+
+
+_OD_CAS_REF="refs/eventradar/rehearsal/government-open-data"
+_OD_CAS_ZERO="0"*40
+_OD_CAS_SHA=re.compile(r"[0-9a-f]{40}",re.ASCII)
+
+
+def _gov_od_cas_git(repo, *argv, body=b"", tolerate_mismatch=False):
+    # Fixed local Git binary/arguments. Disable inherited configs, replacement
+    # objects, hooks, and all Git transports. This is not a remote driver.
+    import subprocess
+    env={"PATH":"/usr/bin:/bin","HOME":"/dev/null","XDG_CONFIG_HOME":"/dev/null",
+         "LC_ALL":"C","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null",
+         "GIT_NO_REPLACE_OBJECTS":"1","GIT_ALLOW_PROTOCOL":"","GIT_TERMINAL_PROMPT":"0",
+         "GIT_AUTHOR_NAME":"EventRadar Rehearsal","GIT_AUTHOR_EMAIL":"offline@example.invalid",
+         "GIT_COMMITTER_NAME":"EventRadar Rehearsal","GIT_COMMITTER_EMAIL":"offline@example.invalid"}
+    try:
+        proc=subprocess.run(["/usr/bin/git","--git-dir="+str(repo),"-c","core.hooksPath=/dev/null",
+                             "-c","core.fsync=committed,loose-object,reference",
+                             "-c","core.fsyncMethod=fsync","-c","commit.gpgsign=false",*argv],
+                            cwd=repo,env=env,input=body,capture_output=True,timeout=8)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise ValueError("OD_CAS_UNKNOWN_READBACK_ONLY_HOLD") from exc
+    if tolerate_mismatch:
+        return proc.returncode==0
+    _gov_od_require(proc.returncode==0 and len(proc.stdout)<=16384,"OD_CAS_GIT_READBACK_HOLD")
+    return proc.stdout
+
+
+def _government_open_data_cas_file(path, root):
+    """Drive a real local Git CAS against one isolated test ref; no grants."""
+    packet=_ce_json(_tourism_read(path,8192))
+    _gov_od_require(isinstance(packet,dict) and set(packet)=={
+        "kind","ledger","expected","receipt_sha256","intent_nonce_sha256"},
+        "OD_CAS_PACKET_HOLD")
+    name=packet["ledger"]
+    old=packet["expected"]
+    _gov_od_require(packet["kind"]=="EVENTRADAR_GOV_OD_LOCAL_CAS_REHEARSAL_V1"
+                    and isinstance(name,str) and re.fullmatch(r"[a-z][a-z0-9-]{0,47}\.git",name,re.ASCII)
+                    and isinstance(old,str) and _OD_CAS_SHA.fullmatch(old)
+                    and _gov_od_digest(packet["receipt_sha256"]) and _gov_od_digest(packet["intent_nonce_sha256"]),
+                    "OD_CAS_PACKET_HOLD")
+    sandbox=root/"_od_cas_rehearsal"
+    repo=sandbox/name
+    _gov_od_require(not sandbox.is_symlink() and not repo.is_symlink() and repo.is_dir()
+                    and repo.resolve(strict=True)==repo and repo.stat().st_uid==os.getuid()
+                    and stat.S_IMODE(repo.stat().st_mode)==0o700,
+                    "OD_CAS_PRIVATE_REPO_HOLD")
+    for component in ("objects","refs","config","HEAD"):
+        x=repo/component
+        _gov_od_require(x.exists() and not x.is_symlink(),"OD_CAS_PRIVATE_REPO_HOLD")
+    # Accept only a freshly initialized test repository's fixed bare config,
+    # never a repository linked to an existing remote, hook or object store.
+    config=_tourism_read(repo/"config",1024)
+    _gov_od_require(re.fullmatch(rb"\[core\]\n\trepositoryformatversion = 0\n"
+                                 rb"\tfilemode = (?:true|false)\n\tbare = true\n",config)
+                    and not any(os.path.lexists(repo/x) for x in
+                                ("commondir","objects/info/alternates","objects/info/http-alternates"))
+                    and all(not (repo/x).is_symlink() for x in
+                            ("refs/eventradar","refs/eventradar/rehearsal",_OD_CAS_REF,"packed-refs")),
+                    "OD_CAS_TEST_REPO_CONFIG_HOLD")
+    _gov_od_require(_gov_od_cas_git(repo,"rev-parse","--is-bare-repository","--show-object-format")
+                    ==b"true\nsha1\n","OD_CAS_PRIVATE_REPO_HOLD")
+    # This implementation is deliberately a disposable proof of expected-head
+    # transaction semantics, not the authoritative SQLite journal or a lease.
+    def verify(commit, expected_record=None):
+        line=_gov_od_cas_git(repo,"rev-list","--max-count=1","--parents",commit).decode("ascii").strip().split()
+        _gov_od_require(len(line) in {1,2} and line[0]==commit,"OD_CAS_PARENT_HOLD")
+        previous=_OD_CAS_ZERO if len(line)==1 else line[1]
+        blob=_gov_od_cas_git(repo,"show",commit+":rehearsal.json")
+        x=_ce_json(blob)
+        _gov_od_require(isinstance(x,dict) and set(x)=={"kind","expected","receipt_sha256","intent_nonce_sha256"}
+                        and x["kind"]==packet["kind"] and x["expected"]==previous
+                        and _gov_od_digest(x["receipt_sha256"]) and _gov_od_digest(x["intent_nonce_sha256"])
+                        and (expected_record is None or x==expected_record),"OD_CAS_RECEIPT_READBACK_HOLD")
+    if old!=_OD_CAS_ZERO:
+        verify(old)
+    record={k:v for k,v in packet.items() if k!="ledger"}
+    body=(json.dumps(record,sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
+    blob=_gov_od_cas_git(repo,"hash-object","-w","--stdin",body=body).strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(blob),"OD_CAS_OBJECT_HOLD")
+    tree=_gov_od_cas_git(repo,"mktree",body=f"100644 blob {blob}\trehearsal.json\n".encode("ascii")).strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(tree),"OD_CAS_OBJECT_HOLD")
+    parents=("-p",old) if old!=_OD_CAS_ZERO else ()
+    candidate=_gov_od_cas_git(repo,"commit-tree",tree,*parents,body=b"Offline CAS rehearsal only\n").strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(candidate),"OD_CAS_OBJECT_HOLD")
+    verify(candidate,record)
+    won=_gov_od_cas_git(repo,"update-ref","--no-deref",_OD_CAS_REF,candidate,old,tolerate_mismatch=True)
+    head=_gov_od_cas_git(repo,"show-ref","--verify","--hash",_OD_CAS_REF).strip().decode("ascii")
+    _gov_od_require(_OD_CAS_SHA.fullmatch(head),"OD_CAS_REF_READBACK_HOLD")
+    verify(head,record if won else None)
+    # A moving ref after an otherwise successful write is uncertain. Don’t
+    # retry or advertise ownership. A loser only reports the observed head.
+    _gov_od_require(not won or head==candidate,"OD_CAS_UNKNOWN_READBACK_ONLY_HOLD")
+    return {"decision":"LOCAL_CAS_COMMIT_READBACK_ONLY" if won else "LOCAL_CAS_NO_OWNERSHIP_HOLD",
+            "candidate":candidate,"readback":head,"expected":old,"pilot_active":False,
+            "native_get":0,"source_claims":0,"published_delta":0,"commit_permitted":False,
+            "release_state":HOLD}
+
+
+_GOV_OD_ACTIVATION_KIND="EVENTRADAR_GOV_OD_ACTIVATION_V1"
+_GOV_OD_READBACK_KIND="EVENTRADAR_GOV_OD_INDEPENDENT_READBACK_V1"
+_GOV_OD_MAX_READBACK_WAIT=3600
+_GOV_OD_PIN_FIELDS=("activation_id","policy_sha256","validation_sha256","ledger_identity_sha256",
+                    "ledger_revision_sha256","manifest_registry_sha256","writer_identity_sha256",
+                    "transport_binding_sha256","clock_authority_sha256")
+
+
+def _gov_od_attestation_bytes(role,message):
+    if role not in ("ACTIVATE","READBACK","CLOCK") or not isinstance(message,dict):
+        raise ValueError("OD_ATTESTATION_SCHEMA_HOLD")
+    prefix=b"EventRadar government Open Data pilot v1\0"+role.encode("ascii")+b"\0"
+    body=prefix+json.dumps(message,sort_keys=True,ensure_ascii=True,separators=(",",":"),
+                           allow_nan=False).encode("ascii")
+    _gov_od_require(len(body)<=8192,"OD_ATTESTATION_SIZE_HOLD")
+    return body
+
+
+def _gov_od_sig_bytes(signed):
+    if not isinstance(signed,str) or len(signed)!=88:
+        raise ValueError("OD_ATTESTATION_FORMAT_HOLD")
+    try:
+        raw=base64.b64decode(signed,validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("OD_ATTESTATION_FORMAT_HOLD") from exc
+    _gov_od_require(len(raw)==64 and base64.b64encode(raw).decode()==signed,"OD_ATTESTATION_FORMAT_HOLD")
+    return raw
+
+
+def _gov_od_verify_detached_ed25519(role,message,signature,public_der):
+    # Fixed SPKI Ed25519 header followed by the 32-byte public key only.
+    import subprocess
+    import tempfile
+    prefix=bytes.fromhex("302a300506032b6570032100")
+    _gov_od_require(isinstance(public_der,bytes) and len(public_der)==44
+                    and public_der.startswith(prefix),"OD_ATTESTATION_KEY_HOLD")
+    encoded=_gov_od_attestation_bytes(role,message)
+    sig=_gov_od_sig_bytes(signature)
+    with tempfile.TemporaryDirectory(prefix="od-readback-") as local:
+        root=Path(local)
+        for name, data in (("message",encoded),("signature",sig),("public.der",public_der)):
+            fd=os.open(root/name,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+            with os.fdopen(fd,"wb") as stream:
+                stream.write(data)
+        try:
+            result=subprocess.run(["/usr/bin/openssl","pkeyutl","-verify","-rawin",
+                "-pubin","-keyform","DER","-inkey",str(root/"public.der"),"-in",str(root/"message"),
+                "-sigfile",str(root/"signature")],cwd=root,stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False,
+                env={"PATH":"/usr/bin:/bin","LANG":"C","OPENSSL_CONF":"/dev/null"})
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValueError("OD_ATTESTATION_VERIFIER_UNAVAILABLE_HOLD") from exc
+    _gov_od_require(result.returncode==0,"OD_ATTESTATION_SIGNATURE_HOLD")
+    return hashlib.sha256(encoded+sig).hexdigest()
+
+
+def verify_government_open_data_activation_rehearsal(*, activation, readback,
+        activation_signature, readback_signature, activator_public_der, verifier_public_der, trust_pins, clock):
+    """Validate an activation/readback contract offline. Never grants egress.
+
+    A future protected provider has to supply and authenticate the trust pins,
+    the pinned clock authority and the fresh bounds. Here they are read-only
+    inputs to a verifier with no production config, network code or write path.
+    A successful result demonstrates the contract, not a live activation.
+    """
+    if (not isinstance(trust_pins,dict)
+            or set(trust_pins)!=(set(_GOV_OD_PIN_FIELDS)|{"activator_key_sha256","verifier_key_sha256"})
+            or not all(_gov_od_digest(v) for v in trust_pins.values())
+            or not isinstance(activator_public_der,bytes) or not isinstance(verifier_public_der,bytes)
+            or trust_pins["activator_key_sha256"]==trust_pins["verifier_key_sha256"]
+            or hashlib.sha256(activator_public_der).hexdigest()!=trust_pins["activator_key_sha256"]
+            or hashlib.sha256(verifier_public_der).hexdigest()!=trust_pins["verifier_key_sha256"]):
+        raise ValueError("OD_ACTIVATION_TRUST_PINS_HOLD")
+    if (not isinstance(activation,dict)
+            or set(activation)!=(set(_GOV_OD_PIN_FIELDS)|{"kind","recorded_at_utc"})
+            or activation["kind"]!=_GOV_OD_ACTIVATION_KIND
+            or any(activation[k]!=trust_pins[k] for k in _GOV_OD_PIN_FIELDS)
+            or type(activation["recorded_at_utc"]) is not int or activation["recorded_at_utc"]<=0):
+        raise ValueError("OD_ACTIVATION_RECORD_BINDING_HOLD")
+    first=_gov_od_verify_detached_ed25519("ACTIVATE",activation,activation_signature,activator_public_der)
+    if (not isinstance(readback,dict) or set(readback)!={"kind","activation_id","activation_attestation_sha256",
+            "readback_at_utc","ledger_revision_sha256","ledger_identity_sha256","clock_authority_sha256"}
+            or readback["kind"]!=_GOV_OD_READBACK_KIND or readback["activation_attestation_sha256"]!=first
+            or any(readback[k]!=trust_pins[k] for k in ("activation_id","ledger_revision_sha256",
+                  "ledger_identity_sha256","clock_authority_sha256"))
+            or type(readback["readback_at_utc"]) is not int
+            or not activation["recorded_at_utc"]<=readback["readback_at_utc"]<=
+                   activation["recorded_at_utc"]+_GOV_OD_MAX_READBACK_WAIT):
+        raise ValueError("OD_INDEPENDENT_READBACK_BINDING_HOLD")
+    proof=_gov_od_verify_detached_ed25519("READBACK",readback,readback_signature,verifier_public_der)
+    start=readback["readback_at_utc"]
+    contract=PilotActivation(start,start+TRIAL,activation["policy_sha256"],
+                             activation["validation_sha256"],proof)
+    _gov_od_require(isinstance(clock,TrustedClockBounds),"OD_CLOCK_HOLD")
+    clock.check(contract)
+    return {"decision":"REHEARSAL_VERIFIED_NOT_ACTIVE","production_authority":False,
+            "pilot_active":False,"effective_at_utc":None,"expires_at_utc":None,
+            "simulated_effective_at_utc":start,"simulated_expires_at_utc":start+TRIAL,
+            "activation_attestation_sha256":first,"independent_readback_sha256":proof,
+            "ledger_identity_sha256":trust_pins["ledger_identity_sha256"],
+            "ledger_revision_sha256":trust_pins["ledger_revision_sha256"],
+            "native_get":0,"source_claims":0,"published_delta":0,"commit_permitted":False,
+            "release_state":HOLD}
+
+
+_GOV_OD_CLOCK_KIND="EVENTRADAR_GOV_OD_UTC_ATTESTATION_V1"
+_GOV_OD_CLOCK_PURPOSES=frozenset({"PILOT_READBACK","PENDING_SOURCE_STAGE","COMPLETION_RECEIPT"})
+
+
+def _gov_od_decode_public_der(src):
+    _gov_od_require(isinstance(src,str) and len(src)==60,"OD_ATTESTATION_KEY_HOLD")
+    try:
+        out=base64.b64decode(src,validate=True)
+    except (ValueError,TypeError) as exc:
+        raise ValueError("OD_ATTESTATION_KEY_HOLD") from exc
+    _gov_od_require(base64.b64encode(out).decode("ascii")==src,"OD_ATTESTATION_KEY_HOLD")
+    return out
+
+
+def verify_government_open_data_clock_envelope(*, envelope, signature, clock_public_der,
+        authority_sha256, activation_id, ledger_revision_sha256, purpose, nonce_sha256,
+        sent_mono_ns, received_mono_ns, current_mono_ns):
+    """Conservative bounds from an independently pinned signed UTC reply.
+
+    A production client must generate a new challenge, durably bind and
+    consume it for this operation, and capture all three monotonic values
+    on the same trusted host/boot. Serialized timing values here are only
+    for rehearsal, never accepted as evidence of that runtime behavior.
+    """
+    pins={"nonce_sha256":nonce_sha256,"activation_id":activation_id,
+          "ledger_revision_sha256":ledger_revision_sha256}
+    _gov_od_require(all(_gov_od_digest(v) for v in [authority_sha256,*pins.values()])
+                    and isinstance(clock_public_der,bytes)
+                    and hashlib.sha256(clock_public_der).hexdigest()==authority_sha256
+                    and isinstance(purpose,str) and purpose in _GOV_OD_CLOCK_PURPOSES,
+                    "OD_UTC_CLOCK_AUTHORITY_HOLD")
+    _gov_od_require(isinstance(envelope,dict) and set(envelope)==
+                    set(pins)|{"kind","purpose","lower_utc","upper_utc"}
+                    and envelope["kind"]==_GOV_OD_CLOCK_KIND
+                    and envelope["purpose"]==purpose
+                    and all(envelope[k]==v for k,v in pins.items()),
+                    "OD_UTC_CLOCK_CHALLENGE_HOLD")
+    lo,hi=envelope["lower_utc"],envelope["upper_utc"]
+    stamps=(sent_mono_ns,received_mono_ns,current_mono_ns)
+    _gov_od_require(type(lo) is int and type(hi) is int and 0 < lo <= hi < 2**63-5
+                    and all(type(n) is int and 0 <= n < 2**63 for n in stamps)
+                    and sent_mono_ns<=received_mono_ns<=current_mono_ns
+                    and current_mono_ns-sent_mono_ns<=MAX_TRUSTED_CLOCK_SPAN*10**9,
+                    "OD_UTC_CLOCK_SPAN_HOLD")
+    proof=_gov_od_verify_detached_ed25519("CLOCK",envelope,signature,clock_public_der)
+    # The authority signed after the challenge and before its response
+    # arrived. Round delay outward, not toward apparent precision.
+    lo+=(current_mono_ns-received_mono_ns)//10**9
+    hi+=(current_mono_ns-sent_mono_ns+10**9-1)//10**9
+    _gov_od_require(hi-lo<=MAX_TRUSTED_CLOCK_SPAN,"OD_UTC_CLOCK_SPAN_HOLD")
+    return TrustedClockBounds(lo,hi),proof
+
+
+def _government_activation_rehearsal_file(path):
+    packet=_ce_json(_tourism_read(path,65536))
+    keys={"activation","readback","activation_signature","readback_signature",
+          "activator_public_der","verifier_public_der","trust_pins","clock"}
+    if not isinstance(packet,dict) or set(packet)!=keys or not isinstance(packet["clock"],dict):
+        raise ValueError("OD_ACTIVATION_REHEARSAL_PACKET_HOLD")
+    for k in ("activator_public_der","verifier_public_der"):
+        packet[k]=_gov_od_decode_public_der(packet[k])
+    clock=packet["clock"]
+    proof=None
+    if set(clock)=={"lower","upper"}:
+        # Prior rehearsal packets remain readable but do not demonstrate a
+        # signed UTC authority even when their activation signatures pass.
+        packet["clock"]=TrustedClockBounds(**clock)
+    elif set(clock)=={"envelope","signature","clock_public_der","nonce_sha256",
+                      "sent_mono_ns","received_mono_ns","current_mono_ns"}:
+        pins=packet["trust_pins"]
+        _gov_od_require(isinstance(pins,dict) and {"clock_authority_sha256","activation_id",
+                 "ledger_revision_sha256","activator_key_sha256","verifier_key_sha256"}<=set(pins)
+                 and pins["clock_authority_sha256"] not in (pins["activator_key_sha256"],
+                                                          pins["verifier_key_sha256"]),
+                 "OD_UTC_CLOCK_AUTHORITY_HOLD")
+        clock["clock_public_der"]=_gov_od_decode_public_der(clock["clock_public_der"])
+        packet["clock"],proof=verify_government_open_data_clock_envelope(**clock,
+                authority_sha256=pins["clock_authority_sha256"],activation_id=pins["activation_id"],
+                ledger_revision_sha256=pins["ledger_revision_sha256"],purpose="PILOT_READBACK")
+    else:
+        raise ValueError("OD_ACTIVATION_REHEARSAL_PACKET_HOLD")
+    result=verify_government_open_data_activation_rehearsal(**packet)
+    return {**result,"clock_mode":"SIGNED_CHALLENGE_REHEARSAL" if proof else "UNSIGNED_REHEARSAL",
+            "clock_attestation_sha256":proof}
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
