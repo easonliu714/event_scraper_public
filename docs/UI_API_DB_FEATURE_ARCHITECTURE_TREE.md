@@ -10334,3 +10334,8 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 
 - [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7652969703) exact `f6818b4e9c04251c5bb5ed6a390fdda4f2147af6` 只改既有 Source/Test；141 項阻網測試 PASS，[現行 CI 48983425298](https://github.com/easonliu714/event_scraper_public/actions/runs/48983425298) SUCCESS，Artifact 16619988180 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
 - 從固定摘要的離線 registry 產生 LIST 計畫，檢查官方目錄、授權、顯名、精確路徑、第一頁/檔案上限、別名及穩定消耗鍵；改址不重開，同 registry 的重複鍵及同 API 拆額拒絕。沒有正式註冊、真實活動或出站。NEXT：共用帳本、時間與簽章權威及來源身分證據未齊前不啟用 90 天。#7778/#123038 不重送，TaiNEX HOLD，無正式資料發布或部署。
+
+### 2026-12-12 23:02 台北｜共用帳本的本機原子交易驗證
+
+- [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7653885897) exact `0d61451aceb9d983577d84f7bf4a6299164247a4` 只改既有 Source/Test；142 項阻網測試 PASS，[自然 CI 48989236279](https://github.com/easonliu714/event_scraper_public/actions/runs/48989236279) SUCCESS，Artifact 16622643473 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
+- 真實本機 Git expected-head 交易只允許同父版本的兩程序之一勝出；第三程序讀回，舊版不得續寫。這不是正式多主機帳本，也不重跑歷史 A1 或使用任何遠端來源。NEXT：確認權限隔離、正式帳本寫權、UTC 及獨立簽署，完成驗收前 90 天不啟用；#7778/#123038 NEVER_RERUN，TaiNEX HOLD，無正式資料或發布。
