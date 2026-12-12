@@ -1438,6 +1438,143 @@ def _open_data_review_board_file(manifest, output, previous_sha256):
     return result,write_isolated(result,output,root)
 
 
+_OD_BOARD_PREVIEW_STYLE = """
+:root{color-scheme:light dark;font-family:system-ui,sans-serif;color:#172840;background:#f2f6fb}
+body{margin:0}main{max-width:58rem;margin:auto;padding:clamp(1rem,4vw,2.25rem)}
+h1{font-size:clamp(1.7rem,6vw,2.9rem);margin:.2rem 0}.eyebrow{font-weight:750;color:#235597}
+.notice{padding:1rem;border:1px solid #d0ac58;background:#fff3d8;color:#543b00;border-radius:.75rem}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:1rem}
+article{min-width:0;background:#fff;padding:1rem;border:1px solid #cdd9eb;border-radius:.85rem}
+article h2{font-size:1.2rem;margin:.4rem 0;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:.85rem;background:#e6f0ff;color:#1c4e8c;padding:.28rem .55rem;border-radius:1rem}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.45rem .8rem}
+dt{font-weight:650}dd{margin:0;overflow-wrap:anywhere}summary{cursor:pointer;min-height:2.75rem;line-height:2.75rem}
+summary:focus-visible{outline:2px solid #235597;outline-offset:3px}li{margin-bottom:.65rem}
+small{overflow-wrap:anywhere;color:#4a5c75}
+@media(prefers-color-scheme:dark){
+:root{color:#e8f0fc;background:#0e1624}article{background:#17243a;border-color:#374b67}
+.eyebrow,small{color:#b2ceef}.notice{background:#3c3018;color:#fff0ba;border-color:#876b2a}
+}
+"""
+
+
+def render_open_data_review_preview(raw, board_sha256):
+    """Static offline rendering only. It confers no publication or field authority."""
+    from html import escape
+    if not isinstance(raw,bytes) or not 0<len(raw)<=_ISOLATED_SNAPSHOT_MAX_BYTES:
+        raise ValueError("OD_PREVIEW_FILE_BOUNDS_HOLD")
+    _tourism_match_hash(raw,board_sha256)
+    board=_ce_json(raw)
+    if (not isinstance(board,dict) or board.get("kind")!=_OD_BOARD_KIND
+            or board.get("decision")!="REVIEW_ONLY" or board.get("evidence_scope")!="FILE_ONLY_UNATTESTED"
+            or board.get("release_state")!=HOLD or board.get("commit_permitted") is not False
+            or any(type(board.get(k)) is not int or board[k]!=0 for k in
+                   ("published_delta","native_get","identity_merges","independently_accepted_fields"))):
+        raise ValueError("OD_PREVIEW_BOARD_AUTHORITY_HOLD")
+    timestamp=utc(board.get("as_of")).astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
+    rows=board.get("cards")
+    if not isinstance(rows,list) or not 1<=len(rows)<=_CE_MAX_ROWS:
+        raise ValueError("OD_PREVIEW_CARD_BOUNDS_HOLD")
+    codes={info[0]:info for info in _od_board_catalogues().values()}
+    labels={"SINGLE":"單一來源","POSSIBLE_DUPLICATE_REVIEW":"可能重複・待審閱",
+            "AMBIGUOUS_RETAIN_SEPARATE":"身分有歧義・各自保留"}
+    parts=[]
+    global_members=set()
+    for card in rows:
+        if not isinstance(card,dict) or (card.get("price"),card.get("showtimes"),card.get("detail"),
+                                         card.get("release_state"))!=("UNKNOWN","UNKNOWN","HOLD",HOLD):
+            raise ValueError("OD_PREVIEW_CARD_BOUNDARY_HOLD")
+        decision=card.get("group_decision")
+        title=_ce_safe_text(card.get("title"),240)
+        location=_ce_safe_text(card.get("location"),240)
+        members=card.get("members")
+        if (not title or not location or not isinstance(decision,str) or decision not in labels
+                or not isinstance(members,list)
+                or not ((2<=len(members)<=3) if decision=="POSSIBLE_DUPLICATE_REVIEW" else len(members)==1)):
+            raise ValueError("OD_PREVIEW_CARD_SCHEMA_HOLD")
+        rendered_sources=[]
+        member_sources=set()
+        for val in members:
+            if not isinstance(val,dict) or not isinstance(val.get("source_id"),str):
+                raise ValueError("OD_PREVIEW_SOURCE_SCHEMA_HOLD")
+            code=val["source_id"]
+            if code not in codes or code in member_sources:
+                raise ValueError("OD_PREVIEW_SOURCE_BOUNDARY_HOLD")
+            _,catalogue,pattern,attribution=codes[code]
+            source_id=val.get("source_event_id")
+            if (not isinstance(source_id,str) or not pattern.fullmatch(source_id)
+                    or val.get("record_id")!=code+":"+source_id or val["record_id"] in global_members
+                    or val.get("catalogue")!=catalogue or val.get("attribution")!=attribution
+                    or val.get("license")!=_TOURISM_LICENSE):
+                raise ValueError("OD_PREVIEW_SOURCE_BINDING_HOLD")
+            member_sources.add(code)
+            global_members.add(val["record_id"])
+            rendered_sources.append(f"<li>{escape(attribution)}<br><small>{escape(catalogue)} · "
+                                    f"{escape(source_id)}</small></li>")
+        precision=card.get("period_precision")
+        if precision=="LIST_CALENDAR_DAYS_ONLY":
+            start,end=(_ce_day(card.get(k)) for k in ("period_start","period_end"))
+            period=f"{start.isoformat()} 至 {end.isoformat()}（日期範圍）"
+        elif precision=="LIST_TIMESTAMP_PERIOD_ONLY":
+            start,end=(utc(card.get(k)).astimezone(_TOURISM_TZ) for k in ("period_start","period_end"))
+            period=f"{start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}（活動區間，非場次）"
+        else:
+            raise ValueError("OD_PREVIEW_PERIOD_PRECISION_HOLD")
+        if end<start:
+            raise ValueError("OD_PREVIEW_PERIOD_ORDER_HOLD")
+        caption=labels[decision]
+        parts.append(f'<article><span class="tag">{caption}</span><h2>{escape(title)}</h2>'
+                     f'<dl><dt>場地</dt><dd>{escape(location)}</dd>'
+                     f'<dt>活動期間</dt><dd>{escape(period)}</dd>'
+                     '<dt>場次／票價</dt><dd>未知／未知</dd><dt>詳情</dt><dd>待驗（HOLD）</dd></dl>'
+                     f'<details><summary>來源與顯名（{len(rendered_sources)}）</summary>'
+                     f'<ul>{"".join(rendered_sources)}</ul>'
+                     '<small>政府資料開放授權條款第 1 版 · https://data.gov.tw/license</small></details></article>')
+    if len(global_members)>_CE_MAX_ROWS:
+        raise ValueError("OD_PREVIEW_MEMBER_BOUNDS_HOLD")
+    policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    html=('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
+          '<meta name="viewport" content="width=device-width, initial-scale=1">'
+          f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
+          '<title>EventRadar｜開放資料候選</title>'
+          f'<style>{_OD_BOARD_PREVIEW_STYLE}</style><main><p class="eyebrow">EventRadar · 隔離預覽</p>'
+          '<h1>開放資料候選</h1><p class="notice"><strong>未發布・原件取得未驗證。</strong>'
+          '可能重複只供審閱，不代表已合併；這不是正式活動或購票資訊。</p>'
+          f'<p>候選快照：{timestamp}（台灣時間）｜{len(parts)} 張卡片、{len(global_members)} 筆來源紀錄</p>'
+          f'<section class="cards" aria-label="候選活動">{"".join(parts)}</section></main></html>\n')
+    return html.encode("utf-8")
+
+
+def _open_data_preview_file(manifest, manifest_path, output):
+    import tempfile
+    if not isinstance(manifest,dict) or set(manifest)!={"file","sha256"}:
+        raise ValueError("OD_PREVIEW_MANIFEST_HOLD")
+    name=manifest["file"]
+    if not isinstance(name,str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\.json",name):
+        raise ValueError("OD_PREVIEW_INPUT_PATH_HOLD")
+    root=Path.cwd()
+    board=root/"_isolated_review"/name
+    target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    if (target.suffix!=".html" or target==manifest_path.resolve() or board.is_symlink()
+            or not board.is_file() or (target.exists() and target.samefile(board))):
+        raise ValueError("OD_PREVIEW_PATH_BOUNDARY_HOLD")
+    body=render_open_data_review_preview(_tourism_read(board,_ISOLATED_SNAPSHOT_MAX_BYTES),manifest["sha256"])
+    if len(body)>_ISOLATED_SNAPSHOT_MAX_BYTES:
+        raise ValueError("OD_PREVIEW_OUTPUT_BOUNDS_HOLD")
+    target.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".preview-",dir=target.parent)
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp,target)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    return hashlib.sha256(body).hexdigest()
+
+
 def main():
     ap = argparse.ArgumentParser()
     open_data = ap.add_mutually_exclusive_group()
@@ -1447,6 +1584,8 @@ def main():
                            help="Offline Culture Express JSON LIST_ONLY files; no HTTP")
     open_data.add_argument("--open-data-review-board", action="store_true",
                            help="File-only cross-source candidate grouping; no identity merge")
+    open_data.add_argument("--open-data-review-preview", action="store_true",
+                           help="Render a pinned board as isolated offline HTML; no hosting")
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
     ap.add_argument("--input", type=Path, required=True)
@@ -1461,6 +1600,13 @@ def main():
     if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940):
         ap.error("--open-data-list-only requires an Open Data adapter")
     source = json.loads(args.input.read_text(encoding="utf-8"))
+    if args.open_data_review_preview:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            raise ValueError("OD_PREVIEW_PRIOR_FLAGS_HOLD")
+        digest=_open_data_preview_file(source,args.input,args.output)
+        print(json.dumps({"decision":"OFFLINE_PREVIEW_ONLY","html_sha256":digest,
+                          "native_get":0,"published_delta":0},sort_keys=True))
+        return 0
     if args.open_data_review_board:
         if args.previous_plan is not None or args.tainex_native_audits_dir is not None:
             raise ValueError("OD_BOARD_PRIOR_PATH_MODE_HOLD")

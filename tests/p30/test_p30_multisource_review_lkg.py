@@ -2394,5 +2394,86 @@ class OpenDataReviewBoardCLI(unittest.TestCase):
             self.assertEqual(dest.read_bytes(),first)
 
 
+class OpenDataReviewPreviewCLI(unittest.TestCase):
+    def stage(self, root):
+        from scripts import p30_multisource_review_lkg as src
+        case=OpenDataReviewBoardCLI()
+        blobs=[json.dumps(d,ensure_ascii=False).encode() for d in case.packets()]
+        result=src._build_open_data_review_board([(b,hashlib.sha256(b).hexdigest()) for b in blobs],
+                                                  src.utc(case.stamp))
+        self.write_manifest(root,result)
+        return result
+
+    def write_manifest(self, root, result):
+        p=root/"_isolated_review"
+        p.mkdir(exist_ok=True)
+        raw=json.dumps(result,ensure_ascii=False).encode()
+        (p/"board.json").write_bytes(raw)
+        (root/"preview-input.json").write_text(json.dumps({"file":"board.json",
+                                                              "sha256":hashlib.sha256(raw).hexdigest()}))
+
+    def run_cli(self, root, output="_isolated_review/preview.html"):
+        repo=Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--open-data-review-preview","--input","preview-input.json","--output",output],
+                cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=6)
+
+    def test_actual_cli_renders_unknowns_two_attributions_and_no_network_markup(self):
+        from html.parser import HTMLParser
+        class Tags(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.types=[]
+                self.external=[]
+            def handle_starttag(self, tag, attrs):
+                self.types.append(tag)
+                self.external.extend((tag,k,v) for k,v in attrs if k in ("src","href","action","srcset"))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            self.stage(root)
+            r=self.run_cli(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            target=root/"_isolated_review/preview.html"
+            raw=target.read_bytes()
+            doc=raw.decode()
+            self.assertEqual(json.loads(r.stdout)["html_sha256"],hashlib.sha256(raw).hexdigest())
+            for word in ("未發布・原件取得未驗證","可能重複・待審閱","未知／未知",
+                         "待驗（HOLD）","來源與顯名（2）","臺北市政府文化局","新北市政府研究發展考核委員會"):
+                self.assertIn(word,doc)
+            self.assertIn("default-src 'none'",doc)
+            tags=Tags()
+            tags.feed(doc)
+            self.assertNotIn("script",tags.types)
+            self.assertEqual(tags.types.count("details"),1)
+            self.assertEqual(tags.external,[])
+            self.assertEqual(self.run_cli(root).returncode,0)
+            self.assertEqual(raw,target.read_bytes())
+
+    def test_bad_digest_promotion_or_untrusted_markup_do_not_replace_existing_preview(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            board=self.stage(root)
+            dest=root/"_isolated_review/preview.html"
+            self.assertEqual(self.run_cli(root).returncode,0)
+            original=dest.read_bytes()
+            board_path=root/"_isolated_review/board.json"
+            board_path.write_text("{}")
+            self.assertNotEqual(self.run_cli(root).returncode,0)
+            self.assertEqual(dest.read_bytes(),original)
+            for fn,err in (
+                (lambda b:b.update(identity_merges=1),"OD_PREVIEW_BOARD_AUTHORITY_HOLD"),
+                (lambda b:b["cards"][0].update(title='<img src="https://invalid/">'),"OD_PREVIEW_CARD_SCHEMA_HOLD"),
+                (lambda b:b["cards"][0]["members"][0].update(catalogue="https://invalid/"),"OD_PREVIEW_SOURCE_BINDING_HOLD"),
+            ):
+                edited=copy.deepcopy(board)
+                fn(edited)
+                self.write_manifest(root,edited)
+                self.assertIn(err,self.run_cli(root).stderr)
+                self.assertEqual(dest.read_bytes(),original)
+            self.write_manifest(root,board)
+            self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",self.run_cli(root,"formal.html").stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
