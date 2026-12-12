@@ -1429,5 +1429,114 @@ class TaiNEXA2IntegratedAdmission(unittest.TestCase):
             self.assertEqual(list(Path(d).iterdir()), [])
 
 
+class Tourism7778Candidate(unittest.TestCase):
+    # Synthetic record in the documented EventList shape. It is not a capture.
+    EVENT_ID = "Event_A15010000H_999999"
+    URL = "https://media.taiwan.net.tw/zh-tw/portal/travel/details/event_a15010000h_999999"
+    LIST = """<EventList xmlns="https://media.taiwan.net.tw/standard/schema/2.0">
+      <UpdateTime>2026-12-12T08:00:00+08:00</UpdateTime>
+      <Events><Event><EventID>Event_A15010000H_999999</EventID>
+      <EventName>測試市集</EventName><StartDateTime>2026-12-13T10:00:00+08:00</StartDateTime>
+      <EndDateTime>2026-12-13T15:45:00+08:00</EndDateTime>
+      <EventStatus>EventScheduled</EventStatus><UpdateTime>2026-12-11T08:00:00+08:00</UpdateTime>
+      <PostalAddress><City>臺北市</City><Town>中正區</Town><StreetAddress>測試路1號</StreetAddress></PostalAddress>
+      </Event></Events></EventList>""".encode()
+    DETAIL = """<main><p>ID: Event_A15010000H_999999</p><h1>測試市集</h1>
+      <dl><dt>郵政地址</dt><dd>100 臺北市中正區測試路1號</dd>
+      <dt>活動起始日期時間</dt><dd>2026-12-13 10:00</dd>
+      <dt>活動結束日期時間</dt><dd>2026-12-13 15:45</dd>
+      <dt>活動狀態</dt><dd>活動照期舉行</dd></dl></main>""".encode()
+
+    def _manifest(self, *, listing=None, detail=None):
+        import hashlib
+
+        listing = self.LIST if listing is None else listing
+        detail = self.DETAIL if detail is None else detail
+        return {"event_id": self.EVENT_ID, "detail_url": self.URL,
+                "as_of": "2026-12-12T15:00:00+08:00",
+                "list_file": "EventList.xml", "detail_file": "detail.html",
+                "list_sha256": hashlib.sha256(listing).hexdigest(),
+                "detail_sha256": hashlib.sha256(detail).hexdigest()}
+
+    def test_tourism_pair_has_attribution_period_and_candidate_fields_not_publication(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        manifest = self._manifest()
+        flags = {k: manifest[k] for k in ("event_id", "detail_url", "list_sha256", "detail_sha256")}
+        plan = src.tourism_7778_review(listing=self.LIST, detail=self.DETAIL,
+                   as_of=src.utc(manifest["as_of"]), **flags)
+        row, = plan["review_rows"]
+        self.assertEqual(row["_candidate"]["record_id"], "TOURISM7778:" + self.EVENT_ID)
+        self.assertEqual(row["_candidate"]["period_end_at"], "2026-12-13T07:45:00+00:00")
+        self.assertEqual((row["location"], row["date"], row["price"]),
+                         ("臺北市中正區測試路1號", "未確認", "未確認"))
+        self.assertEqual(plan["catalogue"], "https://data.gov.tw/dataset/7778")
+        self.assertIn("交通部觀光署", plan["attribution"])
+        self.assertEqual(plan["independently_accepted_fields"], 0)
+        self.assertEqual((plan["native_get"], plan["published_delta"]), (0, 0))
+        self.assertFalse(plan["source_ready"])
+
+    def test_tourism_file_cli_preserves_last_candidate_when_new_evidence_conflicts(self):
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            manifest = root / "manifest.json"
+            out = root / "_isolated_review" / "tourism" / "review.json"
+            (root / "EventList.xml").write_bytes(self.LIST)
+            (root / "detail.html").write_bytes(self.DETAIL)
+            manifest.write_text(json.dumps(self._manifest()), encoding="utf-8")
+            argv = ["bridge", "--tourism-7778", "--input", str(manifest), "--output", str(out)]
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(src.main(), 0)
+                    good = out.read_bytes()
+                    import hashlib
+                    with self.assertRaisesRegex(ValueError, "ORIGINAL_SHA"):
+                        src.main()
+                    argv.extend(["--previous-sha256", hashlib.sha256(good).hexdigest()])
+                    self.assertEqual(src.main(), 0)
+                    self.assertEqual(out.read_bytes(), good)
+                    conflict = self.DETAIL.replace(b"15:45", b"16:45")
+                    (root / "detail.html").write_bytes(conflict)
+                    manifest.write_text(json.dumps(self._manifest(detail=conflict)), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "DETAIL_PERIOD_MISMATCH"):
+                        src.main()
+                    self.assertEqual(out.read_bytes(), good)
+                    self.assertFalse((root / "docs").exists())
+            finally:
+                os.chdir(old_cwd)
+
+    def test_tourism_rejects_wrong_or_hidden_detail_and_non_live_list(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        cases = [
+            (self.LIST, self.DETAIL.replace(b"999999", b"999998"), "DETAIL_IDENTITY"),
+            (self.LIST, b"<div hidden>" + self.DETAIL + b"</div>", "DETAIL_IDENTITY"),
+            (self.LIST.replace(b"</Events>", self.LIST.split(b"<Events>", 1)[1].split(b"</Events>", 1)[0] + b"</Events>"),
+             self.DETAIL, "LIST_IDENTITY"),
+            (self.LIST.replace(b"EventScheduled", b"EventCancelled"), self.DETAIL, "STATUS_NOT_CONFIRMED"),
+            (b"<!DOCTYPE EventList [<!ENTITY payload 'x'>]>" + self.LIST, self.DETAIL, "XML_DECLARATION"),
+        ]
+        for listing, detail, error in cases:
+            m = self._manifest(listing=listing, detail=detail)
+            flags = {k: m[k] for k in ("event_id", "detail_url", "list_sha256", "detail_sha256")}
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                src.tourism_7778_review(listing=listing, detail=detail,
+                                       as_of=src.utc(m["as_of"]), **flags)
+        m = self._manifest()
+        flags = {k: m[k] for k in ("event_id", "detail_url", "list_sha256", "detail_sha256")}
+        for later in ("2026-12-13T16:00:00+08:00", "2026-12-14T15:00:00+08:00"):
+            with self.assertRaisesRegex(ValueError, "INACTIVE_OR_SNAPSHOT_STALE"):
+                src.tourism_7778_review(listing=self.LIST, detail=self.DETAIL,
+                                       as_of=src.utc(later), **flags)
+
+
 if __name__ == "__main__":
     unittest.main()

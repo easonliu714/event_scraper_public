@@ -12,7 +12,7 @@ import base64
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -733,8 +733,219 @@ def load_previous_snapshot(path, expected_sha256, repo_root):
     return rows
 
 
+# Public catalogue 7778, Tourism Administration. The published EventList XML
+# distribution and the Portal detail record are separate authorities for the
+# same EventID. This adapter accepts preserved files only, and never fetches.
+_TOURISM_7778 = "https://data.gov.tw/dataset/7778"
+_TOURISM_LICENSE = "https://data.gov.tw/license"
+_TOURISM_ID = re.compile(r"Event_[A-Z0-9]{10}_[0-9]{6}")
+_TOURISM_TZ = timezone(timedelta(hours=8))
+_TOURISM_LIST_CAP = 24 * 1024 * 1024
+_TOURISM_DETAIL_CAP = 2 * 1024 * 1024
+
+
+def _tourism_read(path, cap):
+    with Path(path).open("rb") as f:
+        blob = f.read(cap + 1)
+    if not blob or len(blob) > cap:
+        raise ValueError("TOURISM_ORIGINAL_SIZE_HOLD")
+    return blob
+
+
+def _tourism_match_hash(raw, digest):
+    if (not isinstance(raw, bytes) or not isinstance(digest, str)
+            or hashlib.sha256(raw).hexdigest() != digest):
+        raise ValueError("TOURISM_ORIGINAL_SHA_HOLD")
+
+
+def _tourism_list_record(raw, event_id):
+    from xml.etree import ElementTree as ET
+
+    body = raw.decode("utf-8-sig", errors="strict")
+    if re.search(r"<!\s*(?:DOCTYPE|ENTITY)\b", body, flags=re.I):
+        raise ValueError("TOURISM_XML_DECLARATION_HOLD")
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError as exc:
+        raise ValueError("TOURISM_XML_SYNTAX_HOLD") from exc
+    namespaces = ("https://media.taiwan.net.tw/standard/schema/2.0",
+                  "https://media.taiwan.net.tw/standard/schema/2.1")
+    ns = next(("{" + n + "}" for n in namespaces if root.tag == "{" + n + "}EventList"), None)
+    if ns is None:
+        raise ValueError("TOURISM_EVENTLIST_SCHEMA_HOLD")
+
+    def one(node, tag, *, child=False):
+        if node is None:
+            raise ValueError("TOURISM_FIELD_HOLD:" + tag)
+        matches = node.findall(ns + tag)
+        if len(matches) != 1:
+            raise ValueError("TOURISM_FIELD_HOLD:" + tag)
+        if child:
+            return matches[0]
+        value = " ".join((matches[0].text or "").split())
+        if not value or len(value) > 300 or len(matches[0]):
+            raise ValueError("TOURISM_FIELD_HOLD:" + tag)
+        return value
+
+    events = one(root, "Events", child=True)
+    rows = [r for r in events.findall(ns + "Event")
+            if any((v.text or "").strip() == event_id for v in r.findall(ns + "EventID"))]
+    if len(rows) != 1 or one(rows[0], "EventID") != event_id:
+        raise ValueError("TOURISM_LIST_IDENTITY_HOLD")
+    row = rows[0]
+    addr = one(row, "PostalAddress", child=True)
+    return {"title": one(row, "EventName"),
+            "start": utc(one(row, "StartDateTime")), "end": utc(one(row, "EndDateTime")),
+            "status": one(row, "EventStatus"), "updated": utc(one(row, "UpdateTime")),
+            "venue": one(addr, "City") + one(addr, "Town") + one(addr, "StreetAddress"),
+            "list_updated": utc(one(root, "UpdateTime"))}
+
+
+class _TourismDetail(_RawPairHTML):
+    def __init__(self):
+        super().__init__()
+        self.visible = []
+        self.first_level = []
+
+    def handle_data(self, data):
+        super().handle_data(data)
+        if not self.blocked_stack:
+            if data.strip():
+                self.visible.append(data.strip())
+
+    def handle_endtag(self, tag):
+        if tag == "h1" and not self.blocked_stack:
+            self.first_level.extend(" ".join("".join(i[2]).split()) for i in self.stack if i[0] == "h1")
+        super().handle_endtag(tag)
+
+
+def _tourism_detail_bound(raw, event_id, rec):
+    page = _TourismDetail()
+    page.feed(raw.decode("utf-8-sig", errors="strict"))
+    page.close()
+    visible = " ".join(" ".join(page.visible).split())
+    id_rows = re.findall(r"\bID\s*[:：]\s*(Event_[A-Z0-9]{10}_[0-9]{6})(?![A-Za-z0-9_])", visible, flags=re.I)
+    if not id_rows or {v.lower() for v in id_rows} != {event_id.lower()} or page.first_level != [rec["title"]]:
+        raise ValueError("TOURISM_DETAIL_IDENTITY_HOLD")
+    # The public portal displays local minute precision. Never infer seconds,
+    # individual sessions, prices, or title from unrelated navigation text.
+    for label, key in [("活動起始日期時間", "start"), ("活動結束日期時間", "end")]:
+        value = rec[key].astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
+        seen = re.findall(re.escape(label) + r"\s*[:：]?\s*(\d{4}-\d\d-\d\d\s+\d\d:\d\d)(?![\d:])", visible)
+        if not seen or {" ".join(v.split()) for v in seen} != {value}:
+            raise ValueError("TOURISM_DETAIL_PERIOD_MISMATCH_HOLD")
+    if not re.search(r"郵政地址\s*[:：]?\s*(?:\d{3,6}\s*)?" + re.escape(rec["venue"]), visible):
+        raise ValueError("TOURISM_DETAIL_ADDRESS_MISMATCH_HOLD")
+    status = {"EventScheduled": "活動照期舉行", "EventRescheduled": "活動改期"}.get(rec["status"])
+    if status is None or not re.search(r"活動狀態\s*[:：]?\s*" + status, visible):
+        raise ValueError("TOURISM_STATUS_NOT_CONFIRMED_HOLD")
+
+
+def tourism_7778_review(*, listing, detail, event_id, detail_url, as_of,
+                        list_sha256, detail_sha256):
+    """File-only candidate; input SHA pins prove byte identity, not acquisition."""
+    if not isinstance(event_id, str) or not _TOURISM_ID.fullmatch(event_id):
+        raise ValueError("TOURISM_ID_FORMAT_HOLD")
+    expected = "https://media.taiwan.net.tw/zh-tw/portal/travel/details/" + event_id.lower()
+    if detail_url != expected:
+        raise ValueError("TOURISM_DETAIL_ORIGIN_HOLD")
+    if (not isinstance(listing, bytes) or not 0 < len(listing) <= _TOURISM_LIST_CAP
+            or not isinstance(detail, bytes) or not 0 < len(detail) <= _TOURISM_DETAIL_CAP):
+        raise ValueError("TOURISM_ORIGINAL_SIZE_HOLD")
+    _tourism_match_hash(listing, list_sha256)
+    _tourism_match_hash(detail, detail_sha256)
+    rec = _tourism_list_record(listing, event_id)
+    # UpdateTime is the source's version stamp, not a request timestamp.
+    if (not isinstance(as_of, datetime) or as_of.utcoffset() is None
+            or not rec["start"] < rec["end"] or rec["end"] <= as_of
+            or not rec["updated"] <= rec["list_updated"] <= as_of
+            or as_of - rec["list_updated"] > timedelta(hours=48)):
+        raise ValueError("TOURISM_EVENT_INACTIVE_OR_SNAPSHOT_STALE_HOLD")
+    _tourism_detail_bound(detail, event_id, rec)
+    return {
+        "kind": "EVENTRADAR_TOURISM_7778_ISOLATED_REVIEW_V1",
+        "decision": "REVIEW_ONLY", "release_state": HOLD, "source_ready": False,
+        "commit_permitted": False, "formal_data_mutated": False,
+        "native_get": 0, "published_delta": 0, "independently_accepted_fields": 0,
+        "catalogue": _TOURISM_7778, "license": _TOURISM_LICENSE,
+        "attribution": "資料來源：交通部觀光署，活動－觀光資訊資料庫",
+        "input_authority": "PRESERVED_FILES_UNATTESTED_ACQUISITION",
+        "list_sha256": list_sha256, "detail_sha256": detail_sha256,
+        "list_source_updated_at": rec["list_updated"].isoformat(),
+        "review_rows": [{
+            "title": rec["title"], "location": rec["venue"], "date": "未確認",
+            "price": "未確認", "url": expected,
+            "platform": "交通部觀光署開放資料", "type": "活動",
+            "_candidate": {
+                "record_id": "TOURISM7778:" + event_id,
+                "source_event_id": event_id, "platform_id": "TOURISM7778",
+                "scope": "CANDIDATE_PREVIEW_ONLY", "decision": "REVIEW_WITH_HOLD",
+                "formal_field_pass": False, "published": False,
+                "period_start_at": rec["start"].isoformat(),
+                "period_end_at": rec["end"].isoformat(),
+                "period_precision": "LIST_SECONDS_DETAIL_MINUTES",
+                "showtimes_verified": False, "field_evidence": {
+                    "Title": "LIST_DETAIL_EXACT", "Location": "LIST_DETAIL_EXACT",
+                    "Period": "LIST_DETAIL_MINUTE_MATCH", "Price": "HOLD",
+                },
+            },
+        }],
+    }
+
+
+def _tourism_file_review(source, manifest_path):
+    names = ("list_file", "detail_file")
+    if not all(isinstance(source.get(name), str) and source[name] for name in names):
+        raise ValueError("TOURISM_ORIGINAL_FILE_REQUIRED")
+    directory = manifest_path.resolve().parent
+    inputs = []
+    for name in names:
+        requested = Path(source[name])
+        if requested.name != source[name] or requested.name in ("", ".", ".."):
+            raise ValueError("TOURISM_ORIGINAL_MUST_BE_ADJACENT_HOLD")
+        actual = directory / requested
+        if actual.is_symlink() or not actual.is_file():
+            raise ValueError("TOURISM_ORIGINAL_NOT_REGULAR_HOLD")
+        inputs.append(actual)
+    listing = _tourism_read(inputs[0], _TOURISM_LIST_CAP)
+    detail = _tourism_read(inputs[1], _TOURISM_DETAIL_CAP)
+    return tourism_7778_review(
+        listing=listing, detail=detail, event_id=source["event_id"],
+        detail_url=source["detail_url"], as_of=utc(source["as_of"]),
+        list_sha256=source["list_sha256"], detail_sha256=source["detail_sha256"])
+
+
+def _write_tourism_lkg(result, output, root, expected_sha256):
+    # Operates under the existing single local writer contract. No remote CAS.
+    target = _isolated_snapshot_path(output, root, boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    if not target.exists():
+        if expected_sha256 is not None:
+            raise ValueError("TOURISM_PRIOR_SNAPSHOT_MISSING_HOLD")
+        return write_isolated(result, output, root)
+    raw = _tourism_read(target, _ISOLATED_SNAPSHOT_MAX_BYTES)
+    _tourism_match_hash(raw, expected_sha256)
+    try:
+        prior = json.loads(raw)
+        prior_row, = prior["review_rows"]
+        new_row, = result["review_rows"]
+        if (prior["kind"] != result["kind"] or prior["commit_permitted"] is not False
+                or prior["native_get"] != 0 or prior["published_delta"] != 0
+                or prior_row["_candidate"]["record_id"] != new_row["_candidate"]["record_id"]):
+            raise ValueError
+        old_seen = utc(prior["list_source_updated_at"])
+        new_seen = utc(result["list_source_updated_at"])
+    except (KeyError, TypeError, AttributeError, ValueError) as exc:
+        raise ValueError("TOURISM_PRIOR_SNAPSHOT_BINDING_HOLD") from exc
+    if result == prior:
+        return expected_sha256
+    if new_seen <= old_seen:
+        raise ValueError("TOURISM_NON_ADVANCING_REVISION_HOLD")
+    return write_isolated(result, output, root)
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--tourism-7778", action="store_true", help="Offline preserved Tourism LIST/DETAIL files only")
     ap.add_argument("--input", type=Path, required=True)
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--tainex-native-audits-dir", type=Path, default=None,
@@ -745,6 +956,16 @@ def main():
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
     source = json.loads(args.input.read_text(encoding="utf-8"))
+    if args.tourism_7778:
+        if any((args.previous_plan, args.tainex_native_audits_dir)):
+            raise ValueError("TOURISM_CROSS_SOURCE_SNAPSHOT_HOLD")
+        result = _tourism_file_review(source, args.input)
+        digest = _write_tourism_lkg(result, args.output, Path.cwd(), args.previous_sha256)
+        print(json.dumps({"decision": result["decision"], "review_rows": 1,
+                          "isolated_sha256": digest, "native_get": 0, "published_delta": 0},
+                         sort_keys=True))
+        return 0
+
     if (args.previous_plan is None) != (args.previous_sha256 is None):
         raise ValueError("PRIOR_SNAPSHOT_PAIR_HOLD")
     if args.previous_plan is not None and "previous" in source:
