@@ -1248,7 +1248,111 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
             "independently_accepted_fields":0}
 
 
-def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha256):
+_CITY121340_CATALOGUE="https://data.gov.tw/dataset/121340"
+_CITY121340_KIND="EVENTRADAR_TAIPEI_121340_FILE_LIST_ONLY_V1"
+
+
+def _city121340_period(start,end):
+    # Catalogue gives field names, not a timezone or exact serialization.
+    # Accept only unambiguous date-only pairs or timestamps with offsets.
+    if all(isinstance(v,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",v) for v in (start,end)):
+        return "LIST_CALENDAR_DAYS_ONLY",_ce_day(start),_ce_day(end)
+    pattern=r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+    if not all(isinstance(v,str) and re.fullmatch(pattern,v,re.ASCII) and not v.endswith("-00:00")
+               for v in (start,end)):
+        raise ValueError("CITY121340_PERIOD_SEMANTICS_HOLD")
+    return "LIST_TIMESTAMP_PERIOD_ONLY",utc(start),utc(end)
+
+
+def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of):
+    """Map catalogue fields from a SHA-pinned local file; no native authority."""
+    if (catalogue!=_CITY121340_CATALOGUE or not isinstance(raw,bytes) or not 0<len(raw)<=_CE_CAP
+            or not isinstance(observed_at,datetime) or observed_at.utcoffset() is None
+            or not isinstance(as_of,datetime) or as_of.utcoffset() is None
+            or observed_at>as_of or as_of-observed_at>timedelta(days=2)):
+        raise ValueError("CITY121340_MANIFEST_CLOCK_OR_SIZE_HOLD")
+    _tourism_match_hash(raw,list_sha256)
+    rows=_ce_json(raw)
+    if not isinstance(rows,list) or not 1<=len(rows)<=50:
+        raise ValueError("CITY121340_UNVERIFIED_JSON_ENVELOPE_OR_ROW_CAP_HOLD")
+    today=as_of.astimezone(_TOURISM_TZ).date()
+    accepted,invalid_ids,blocked={},set(),set()
+    counts={k:0 for k in ("id_present","title_present","location_present","period_present",
+                           "required_fields_complete","invalid_rows","expired_rows","ambiguous_ids",
+                           "duplicate_identical_rows","candidate_rows","price_verified","showtimes_verified")}
+    counts["input_rows"]=len(rows)
+    for row in rows:
+        if not isinstance(row,dict):
+            counts["invalid_rows"]+=1
+            continue
+        key=row.get("DataSN")
+        if type(key) is int and 0<key<10**30:
+            key=str(key)
+        valid=isinstance(key,str) and _CE_ID.fullmatch(key) is not None and _ce_safe_text(key,96)==key
+        title=_ce_safe_text(row.get("title"),160)
+        location=_ce_safe_text(row.get("地點"),160)
+        try:
+            precision,start,end=_city121340_period(row.get("活動開始時間"),row.get("活動結束時間"))
+            if end<start:
+                raise ValueError("CITY121340_INVERTED_PERIOD_HOLD")
+            end_day=end if precision=="LIST_CALENDAR_DAYS_ONLY" else end.astimezone(_TOURISM_TZ).date()
+            period=True
+        except (ValueError,OverflowError):
+            period=False
+        for label,present in (("id",valid),("title",bool(title)),("location",bool(location)),("period",period)):
+            counts[label+"_present"]+=present
+        if not (valid and title and location and period):
+            counts["invalid_rows"]+=1
+            if valid:
+                invalid_ids.add(key)
+            continue
+        counts["required_fields_complete"]+=1
+        evidence=(title,location,precision,start,end)
+        if key in accepted:
+            if accepted[key]==evidence:
+                counts["duplicate_identical_rows"]+=1
+            else:
+                blocked.add(key)
+        else:
+            accepted[key]=evidence
+        if end_day<today:
+            counts["expired_rows"]+=1
+    blocked.update(set(accepted)&invalid_ids)
+    out=[]
+    for key,(title,location,precision,start,end) in sorted(accepted.items()):
+        is_day=precision=="LIST_CALENDAR_DAYS_ONLY"
+        if key in blocked or (end if is_day else end.astimezone(_TOURISM_TZ).date())<today:
+            continue
+        suffix="date" if is_day else "at"
+        row={"title":title,"location":location,"date":"未確認","price":"未確認","type":"活動",
+             "platform":"臺北市市政網站｜熱門活動","url":_CITY121340_CATALOGUE,
+             "_candidate":{"record_id":"TAIPEI121340:"+key,"source_event_id":key,"platform_id":"TAIPEI121340",
+                           "scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW_WITH_HOLD",
+                           "formal_field_pass":False,"published":False,"showtimes_verified":False,
+                           "period_start_"+suffix:start.isoformat(),"period_end_"+suffix:end.isoformat(),
+                           "period_precision":precision}}
+        _mark_open_data_list_only({"review_rows":[row]},"NOT_ATTEMPTED",precision)
+        out.append(row)
+    counts["ambiguous_ids"]=len(blocked)
+    counts["candidate_rows"]=len(out)
+    if not out:
+        raise ValueError("CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD")
+    return {"kind":_CITY121340_KIND,"catalogue":_CITY121340_CATALOGUE,"license":_TOURISM_LICENSE,
+            "attribution":"資料來源：臺北市政府資訊局，臺北市市政網站整合平台之熱門活動（政府資料開放授權條款第1版）",
+            "decision":"REVIEW_ONLY","evidence_mode":"LIST_ONLY","detail_decision":"HOLD",
+            "detail_hold_reason":"NOT_ATTEMPTED","detail_sha256":None,
+            "input_authority":"PRESERVED_FILES_UNATTESTED_ACQUISITION",
+            "list_sha256":list_sha256,"observed_at":observed_at.isoformat(),"as_of":as_of.isoformat(),
+            "review_rows":out,"coverage":counts,"source_ready":False,"release_state":HOLD,
+            "commit_permitted":False,"formal_data_mutated":False,"published_delta":0,"native_get":0,
+            "independently_accepted_fields":0}
+
+
+def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha256, *, city_portal=False):
+    parser,kind,catalogue=(taipei_city_121340_list_review,_CITY121340_KIND,_CITY121340_CATALOGUE
+                           ) if city_portal else (cultureexpress_151940_list_review,_CE_KIND,_CE_CATALOGUE)
+    if not isinstance(manifest,dict):
+        raise ValueError("CE_MANIFEST_SCHEMA_HOLD")
     name=manifest.get("list_file")
     if (not isinstance(name,str) or name in ("",".","..") or Path(name).name!=name
             or any(k in manifest for k in ("detail","detail_file","detail_url","detail_sha256"))):
@@ -1258,15 +1362,15 @@ def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha
     if (raw_path.is_symlink() or not raw_path.is_file() or target in (raw_path,manifest_path.resolve())
             or (target.exists() and target.samefile(raw_path))):
         raise ValueError("CE_ORIGINAL_FILE_HOLD")
-    candidate=cultureexpress_151940_list_review(raw=_tourism_read(raw_path,_CE_CAP),
+    candidate=parser(raw=_tourism_read(raw_path,_CE_CAP),
               catalogue=manifest.get("catalogue"),list_sha256=manifest.get("list_sha256"),
               observed_at=utc(manifest.get("observed_at")),as_of=utc(manifest.get("as_of")))
     if target.exists():
         old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
         _tourism_match_hash(old,previous_sha256)
         prior=_ce_json(old)
-        if (not isinstance(prior,dict) or prior.get("kind")!=_CE_KIND
-                or prior.get("catalogue")!=_CE_CATALOGUE or prior.get("commit_permitted") is not False
+        if (not isinstance(prior,dict) or prior.get("kind")!=kind
+                or prior.get("catalogue")!=catalogue or prior.get("commit_permitted") is not False
                 or prior.get("published_delta")!=0 or prior.get("evidence_mode")!="LIST_ONLY"):
             raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD")
         if candidate==prior:
@@ -1283,6 +1387,7 @@ _OD_BOARD_KIND = "EVENTRADAR_OPEN_DATA_REVIEW_BOARD_V1"
 
 def _od_board_catalogues():
     return {
+        _CITY121340_KIND: ("TAIPEI121340",_CITY121340_CATALOGUE,_CE_ID,"臺北市政府資訊局｜市政網站熱門活動"),
         _CE_KIND: ("TAIPEI151940", _CE_CATALOGUE, _CE_ID, "臺北市政府文化局｜文化快遞"),
         "EVENTRADAR_NTPC_123038_ISOLATED_REVIEW_V1":
             ("NTPC123038",_NTPC_CATALOGUE,_NTPC_ID,"新北市政府研究發展考核委員會｜近期活動"),
@@ -1313,7 +1418,7 @@ def _od_board_row(row, source, today):
     if precision=="LIST_CALENDAR_DAYS_ONLY" and code!="TOURISM7778":
         start,end=(_ce_day(rc.get(k)) for k in ("period_start_date","period_end_date"))
         end_local=end
-    elif precision=="LIST_TIMESTAMP_PERIOD_ONLY" and code=="TOURISM7778":
+    elif precision=="LIST_TIMESTAMP_PERIOD_ONLY" and code in {"TOURISM7778","TAIPEI121340"}:
         start,end=(utc(rc.get(k)) for k in ("period_start_at","period_end_at"))
         end_local=end.astimezone(_TOURISM_TZ).date()
     else:
@@ -1401,7 +1506,7 @@ def _open_data_review_board_file(manifest, output, previous_sha256):
     if not isinstance(manifest,dict) or set(manifest)!={"as_of","snapshots"}:
         raise ValueError("OD_BOARD_MANIFEST_SCHEMA_HOLD")
     pairs=manifest["snapshots"]
-    if not isinstance(pairs,list) or not 1<=len(pairs)<=3:
+    if not isinstance(pairs,list) or not 1<=len(pairs)<=len(_od_board_catalogues()):
         raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
     target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
     inputs=[]
@@ -1490,7 +1595,7 @@ def _open_data_review_preview_components(raw, board_sha256):
         members=card.get("members")
         if (not title or not location or not isinstance(decision,str) or decision not in labels
                 or not isinstance(members,list)
-                or not ((2<=len(members)<=3) if decision=="POSSIBLE_DUPLICATE_REVIEW" else len(members)==1)):
+                or not ((2<=len(members)<=len(codes)) if decision=="POSSIBLE_DUPLICATE_REVIEW" else len(members)==1)):
             raise ValueError("OD_PREVIEW_CARD_SCHEMA_HOLD")
         rendered_sources=[]
         member_sources=set()
@@ -1685,6 +1790,8 @@ def main():
     open_data = ap.add_mutually_exclusive_group()
     open_data.add_argument("--tourism-7778", action="store_true", help="Offline preserved Tourism LIST/DETAIL files only")
     open_data.add_argument("--ntpc-123038", action="store_true", help="Offline preserved New Taipei CSV and same-ID detail")
+    open_data.add_argument("--taipei-121340", action="store_true",
+                           help="Offline Taipei city portal JSON LIST_ONLY files; no HTTP")
     open_data.add_argument("--taipei-151940", action="store_true",
                            help="Offline Culture Express JSON LIST_ONLY files; no HTTP")
     open_data.add_argument("--open-data-review-board", action="store_true",
@@ -1711,7 +1818,7 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
-    if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940):
+    if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940 or args.taipei_121340):
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
         ap.error("--registry-sha256 requires the registry rehearsal")
@@ -1774,10 +1881,11 @@ def main():
         print(json.dumps({"decision":result["decision"],"coverage":result["coverage"],
                           "isolated_sha256":digest,"identity_merges":0,"native_get":0,"published_delta":0},sort_keys=True))
         return 0
-    if args.taipei_151940:
+    if args.taipei_151940 or args.taipei_121340:
         if args.previous_plan is not None or args.tainex_native_audits_dir is not None:
             raise ValueError("CE_CROSS_SOURCE_SNAPSHOT_HOLD")
-        result,digest=_cultureexpress_file_candidate(source,args.input,args.output,args.previous_sha256)
+        result,digest=_cultureexpress_file_candidate(source,args.input,args.output,args.previous_sha256,
+                                                        city_portal=args.taipei_121340)
         print(json.dumps({"decision":result["decision"],"evidence_mode":"LIST_ONLY",
                           "detail_decision":"HOLD","coverage":result["coverage"],
                           "isolated_sha256":digest,"native_get":0,"published_delta":0},sort_keys=True))

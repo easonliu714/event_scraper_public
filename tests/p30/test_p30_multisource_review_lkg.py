@@ -2339,6 +2339,81 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
             self.assertIn("CE_FILE_OR_DETAIL_HOLD",self.run_cli(root,"--previous-sha256",digest).stderr)
 
 
+class TaipeiCity121340FileOnlyTest(unittest.TestCase):
+    source="https://data.gov.tw/dataset/121340"
+    stamp="2026-12-12T10:00:00+00:00"
+
+    def row(self,key,**extra):
+        x={"DataSN":key,"title":"展覽測試","地點":"示範展覽室","活動開始時間":"2026-12-12T12:00:00+08:00",
+           "活動結束時間":"2026-12-13T17:00:00+08:00","費用":"免費","購票資訊":"https://ticket.invalid/",
+           "聯絡人":"不應輸出的聯絡測試","連絡e-mail":"someone@example.invalid",
+           "相關圖片":[{"url":"https://asset.invalid/private.jpg"}]}
+        x.update(extra)
+        return x
+
+    def run_file(self,root,payload,observed=None,*flags):
+        raw=json.dumps(payload,ensure_ascii=False).encode()
+        (root/"preserved.json").write_bytes(raw)
+        (root/"input.json").write_text(json.dumps({"list_file":"preserved.json",
+             "list_sha256":hashlib.sha256(raw).hexdigest(),"catalogue":self.source,
+             "observed_at":observed or self.stamp,"as_of":self.stamp}))
+        repo=Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                "--taipei-121340","--open-data-list-only","--input","input.json",
+                "--output","_isolated_review/taipei-portal.json",*flags],cwd=root,
+                env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
+                capture_output=True,text=True,timeout=8)
+
+    def test_cli_projects_only_documented_fields_and_integrates_board_with_precision(self):
+        from scripts import p30_multisource_review_lkg as src
+        rows=[self.row("alpha"),self.row("beta",活動開始時間="2026-12-12",活動結束時間="2026-12-13"),
+              self.row("x",活動開始時間="2026-12-12 12:00:00"),
+              self.row("clash"),self.row("clash",地點="不同場地"),
+              self.row("expired",活動開始時間="2026-12-01",活動結束時間="2026-12-11"),
+              self.row("bad-id",title="聯絡人 02-12345678")]
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            result=self.run_file(root,rows)
+            self.assertEqual(result.returncode,0,result.stderr)
+            raw=(root/"_isolated_review/taipei-portal.json").read_bytes()
+            snap=json.loads(raw)
+            self.assertEqual((snap["coverage"]["candidate_rows"],snap["coverage"]["ambiguous_ids"],
+                              snap["coverage"]["invalid_rows"],snap["coverage"]["expired_rows"]),(2,1,2,1))
+            self.assertEqual(snap["coverage"]["required_fields_complete"],5)
+            self.assertEqual({r["_candidate"]["source_event_id"] for r in snap["review_rows"]},{"alpha","beta"})
+            for x in ("someone@example.invalid","asset.invalid","ticket.invalid","不應輸出的聯絡測試","免費"):
+                self.assertNotIn(x,raw.decode())
+            for r in snap["review_rows"]:
+                self.assertEqual(r["_candidate"]["field_evidence"]["Price"],"UNKNOWN")
+                self.assertEqual(r["_candidate"]["field_evidence"]["Showtimes"],"UNKNOWN")
+            prior_hash=hashlib.sha256(raw).hexdigest()
+            board=src._build_open_data_review_board([(raw,prior_hash)],src.utc(self.stamp))
+            self.assertEqual({c["period_precision"] for c in board["cards"]},
+                             {"LIST_TIMESTAMP_PERIOD_ONLY","LIST_CALENDAR_DAYS_ONLY"})
+            board_raw=json.dumps(board,ensure_ascii=False).encode()
+            html=src.render_open_data_review_preview(board_raw,hashlib.sha256(board_raw).hexdigest()).decode()
+            self.assertIn("臺北市政府資訊局",html)
+            self.assertIn("活動區間，非場次",html)
+            self.assertIn("未知／未知",html)
+            self.assertIn("待驗（HOLD）",html)
+
+    def test_unverified_envelope_or_overcap_or_empty_data_hold_last_known_good(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            result=self.run_file(root,[self.row("first")])
+            self.assertEqual(result.returncode,0,result.stderr)
+            out=root/"_isolated_review/taipei-portal.json"
+            original=out.read_bytes()
+            prior=hashlib.sha256(original).hexdigest()
+            for payload,mark in (({"data":[self.row("x")]},"UNVERIFIED_JSON_ENVELOPE"),
+                                 ([self.row(f"r-{i}") for i in range(51)],"UNVERIFIED_JSON_ENVELOPE"),
+                                 ([self.row("x",活動開始時間="2026/12/12")],"NO_ACTIVE_CANDIDATES")):
+                r=self.run_file(root,payload,self.stamp,"--previous-sha256",prior)
+                self.assertNotEqual(r.returncode,0)
+                self.assertIn(mark,r.stderr)
+                self.assertEqual(out.read_bytes(),original)
+
+
 class OpenDataReviewBoardCLI(unittest.TestCase):
     stamp="2026-12-12T10:00:00+00:00"
 
