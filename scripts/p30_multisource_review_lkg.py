@@ -841,19 +841,49 @@ def _tourism_detail_bound(raw, event_id, rec):
         raise ValueError("TOURISM_STATUS_NOT_CONFIRMED_HOLD")
 
 
-def tourism_7778_review(*, listing, detail, event_id, detail_url, as_of,
-                        list_sha256, detail_sha256):
+_OPEN_DATA_DETAIL_HOLDS = frozenset({"NOT_ATTEMPTED", "NOT_AVAILABLE", "NOT_AUTHORIZED", "ACCESS_DENIED"})
+
+
+def _open_data_detail_is_held(detail, detail_url, detail_hash, detail_hold):
+    if detail_hold is None:
+        return False  # Pair mode never falls back on missing or failed DETAIL.
+    if not isinstance(detail_hold, str) or detail_hold not in _OPEN_DATA_DETAIL_HOLDS:
+        raise ValueError("OPEN_DATA_DETAIL_HOLD_REASON_INVALID")
+    if any(value is not None for value in (detail, detail_url, detail_hash)):
+        raise ValueError("OPEN_DATA_LIST_ONLY_AMBIGUOUS_DETAIL_HOLD")
+    return True
+
+
+def _mark_open_data_list_only(result, reason, precision):
+    row, = result["review_rows"]
+    candidate = row["_candidate"]
+    result.update(evidence_mode="LIST_ONLY", detail_decision="HOLD", detail_hold_reason=reason,
+                  detail_sha256=None)
+    # No DETAIL-dependent claim survives this explicit evidence mode.
+    result.pop("detail_license", None)
+    candidate.update(evidence_mode="LIST_ONLY", detail_decision="HOLD", detail_hold_reason=reason,
+                     period_precision=precision,
+                     field_evidence={"SourceID": "LIST_ONLY", "Title": "LIST_ONLY",
+                                     "Location": "LIST_ONLY", "Period": "LIST_ONLY",
+                                     "Category": "LIST_ONLY" if candidate.get("source_category") else "UNKNOWN",
+                                     "Price": "UNKNOWN", "Showtimes": "UNKNOWN", "Detail": "HOLD"})
+    return result
+
+
+def tourism_7778_review(*, listing, event_id, as_of, list_sha256, detail=None,
+                        detail_url=None, detail_sha256=None, detail_hold=None):
     """File-only candidate; input SHA pins prove byte identity, not acquisition."""
     if not isinstance(event_id, str) or not _TOURISM_ID.fullmatch(event_id):
         raise ValueError("TOURISM_ID_FORMAT_HOLD")
     expected = "https://media.taiwan.net.tw/zh-tw/portal/travel/details/" + event_id.lower()
-    if detail_url != expected:
+    list_only = _open_data_detail_is_held(detail, detail_url, detail_sha256, detail_hold)
+    if not list_only and detail_url != expected:
         raise ValueError("TOURISM_DETAIL_ORIGIN_HOLD")
     if (not isinstance(listing, bytes) or not 0 < len(listing) <= _TOURISM_LIST_CAP
-            or not isinstance(detail, bytes) or not 0 < len(detail) <= _TOURISM_DETAIL_CAP):
+            or (not list_only and (not isinstance(detail, bytes)
+                                   or not 0 < len(detail) <= _TOURISM_DETAIL_CAP))):
         raise ValueError("TOURISM_ORIGINAL_SIZE_HOLD")
     _tourism_match_hash(listing, list_sha256)
-    _tourism_match_hash(detail, detail_sha256)
     rec = _tourism_list_record(listing, event_id)
     # UpdateTime is the source's version stamp, not a request timestamp.
     if (not isinstance(as_of, datetime) or as_of.utcoffset() is None
@@ -861,8 +891,12 @@ def tourism_7778_review(*, listing, detail, event_id, detail_url, as_of,
             or not rec["updated"] <= rec["list_updated"] <= as_of
             or as_of - rec["list_updated"] > timedelta(hours=48)):
         raise ValueError("TOURISM_EVENT_INACTIVE_OR_SNAPSHOT_STALE_HOLD")
-    _tourism_detail_bound(detail, event_id, rec)
-    return {
+    if rec["status"] not in ("EventScheduled", "EventRescheduled"):
+        raise ValueError("TOURISM_STATUS_NOT_CONFIRMED_HOLD")
+    if not list_only:
+        _tourism_match_hash(detail, detail_sha256)
+        _tourism_detail_bound(detail, event_id, rec)
+    result = {
         "kind": "EVENTRADAR_TOURISM_7778_ISOLATED_REVIEW_V1",
         "decision": "REVIEW_ONLY", "release_state": HOLD, "source_ready": False,
         "commit_permitted": False, "formal_data_mutated": False,
@@ -874,7 +908,7 @@ def tourism_7778_review(*, listing, detail, event_id, detail_url, as_of,
         "list_source_updated_at": rec["list_updated"].isoformat(),
         "review_rows": [{
             "title": rec["title"], "location": rec["venue"], "date": "未確認",
-            "price": "未確認", "url": expected,
+            "price": "未確認", "url": _TOURISM_7778 if list_only else expected,
             "platform": "交通部觀光署開放資料", "type": "活動",
             "_candidate": {
                 "record_id": "TOURISM7778:" + event_id,
@@ -891,6 +925,8 @@ def tourism_7778_review(*, listing, detail, event_id, detail_url, as_of,
             },
         }],
     }
+
+    return _mark_open_data_list_only(result, detail_hold, "LIST_TIMESTAMP_PERIOD_ONLY") if list_only else result
 
 
 # Documented government CSV distribution + publisher's separately linked
@@ -914,26 +950,29 @@ def _ntpc_day(v):
     raise ValueError("NTPC_DATE_HOLD")
 
 
-def _ntpc_candidate_review(*, listing, detail, list_url, detail_url, event_id,
-                           list_sha256, detail_sha256, as_of):
+def _ntpc_candidate_review(*, listing, list_url, event_id, list_sha256, as_of,
+                           detail=None, detail_url=None, detail_sha256=None, detail_hold=None):
     import csv
     import io
 
+    list_only = _open_data_detail_is_held(detail, detail_url, detail_sha256, detail_hold)
     if (not isinstance(listing, bytes) or not 0 < len(listing) <= _TOURISM_LIST_CAP
-            or not isinstance(detail, bytes) or not 0 < len(detail) <= _TOURISM_DETAIL_CAP):
+            or (not list_only and (not isinstance(detail, bytes)
+                                   or not 0 < len(detail) <= _TOURISM_DETAIL_CAP))):
         raise ValueError("NTPC_ORIGINAL_SIZE_HOLD")
     if not isinstance(event_id, str) or not _NTPC_ID.fullmatch(event_id):
         raise ValueError("NTPC_ID_FORMAT_HOLD")
     # The OAS defaults are page 0, size 100. Only an explicitly qualified first
     # page is accepted; never claim this gives coverage of the entire dataset.
-    if list_url != _NTPC_LIST + "?page=0&size=100" or detail_url != _NTPC_DETAIL + event_id:
+    if (list_url != _NTPC_LIST + "?page=0&size=100"
+            or (not list_only and detail_url != _NTPC_DETAIL + event_id)):
         raise ValueError("NTPC_SOURCE_URL_HOLD")
     _tourism_match_hash(listing, list_sha256)
-    _tourism_match_hash(detail, detail_sha256)
     try:
         csv_rows = csv.DictReader(io.StringIO(listing.decode("utf-8-sig", "strict")), strict=True)
         headers = csv_rows.fieldnames or []
-        if len(headers) != len(set(headers)) or not _NTPC_HEADERS <= set(headers):
+        required_headers = _NTPC_HEADERS - {"address", "aboutUrl", "className"} if list_only else _NTPC_HEADERS
+        if len(headers) != len(set(headers)) or not required_headers <= set(headers):
             raise ValueError("NTPC_CSV_SCHEMA_HOLD")
         rows = list(csv_rows)
     except (UnicodeError, csv.Error) as exc:
@@ -941,12 +980,14 @@ def _ntpc_candidate_review(*, listing, detail, list_url, detail_url, event_id,
     if not 0 < len(rows) <= 100 or any(None in row or any(v is None for v in row.values()) for row in rows):
         raise ValueError("NTPC_CSV_ROWS_HOLD")
     matches = [row for row in rows if row["id"] == event_id]
-    if len(matches) != 1 or matches[0]["aboutUrl"].strip() != detail_url:
+    if len(matches) != 1 or (not list_only and matches[0]["aboutUrl"].strip() != detail_url):
         raise ValueError("NTPC_LIST_DETAIL_IDENTITY_HOLD")
     row = matches[0]
     title, address, venue, category, author = (
-        " ".join(row[key].split()) for key in ("title","address","place","className","author"))
-    if not all(0 < len(v) <= 300 for v in (title,address,venue,category,author)) or author == "測試機關":
+        " ".join(row.get(key, "").split()) for key in ("title","address","place","className","author"))
+    required = (title, venue, author) if list_only else (title, address, venue, category, author)
+    if (not all(0 < len(v) <= 300 for v in required) or len(category) > 300
+            or author == "測試機關"):
         raise ValueError("NTPC_REQUIRED_FIELDS_HOLD")
     start, end, modified = (_ntpc_day(row[key]) for key in ("activeDate","activeEndDate","modifiedDate"))
     if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
@@ -954,23 +995,26 @@ def _ntpc_candidate_review(*, listing, detail, list_url, detail_url, event_id,
     today = as_of.astimezone(_TOURISM_TZ).date()
     if end < max(start, today) or modified > today:
         raise ValueError("NTPC_EVENT_DATE_RANGE_HOLD")
-    p = _TourismDetail()
-    p.feed(detail.decode("utf-8-sig", "strict"))
-    p.close()
-    if title not in p.first_level:
-        raise ValueError("NTPC_DETAIL_TITLE_HOLD")
-    visible = " ".join(" ".join(p.visible).split())
-    venue_re = r"\s*".join(re.escape(c) for c in venue if not c.isspace())
-    address_re = r"\s*".join(re.escape(c) for c in address if not c.isspace())
-    matched_place = bool(re.search(r"(?:活動場地|活動地點|場地)\s*[:：]?\s*" + venue_re, visible))
-    matched_address = bool(re.search(r"(?:活動地址|活動地點|地址)\s*[:：]?\s*" + address_re, visible))
-    if not (matched_place or matched_address):
-        raise ValueError("NTPC_DETAIL_LOCATION_HOLD")
+    matched_address = False
+    if not list_only:
+        _tourism_match_hash(detail, detail_sha256)
+        p = _TourismDetail()
+        p.feed(detail.decode("utf-8-sig", "strict"))
+        p.close()
+        if title not in p.first_level:
+            raise ValueError("NTPC_DETAIL_TITLE_HOLD")
+        visible = " ".join(" ".join(p.visible).split())
+        venue_re = r"\s*".join(re.escape(c) for c in venue if not c.isspace())
+        address_re = r"\s*".join(re.escape(c) for c in address if not c.isspace())
+        matched_place = bool(re.search(r"(?:活動場地|活動地點|場地)\s*[:：]?\s*" + venue_re, visible))
+        matched_address = bool(re.search(r"(?:活動地址|活動地點|地址)\s*[:：]?\s*" + address_re, visible))
+        if not (matched_place or matched_address):
+            raise ValueError("NTPC_DETAIL_LOCATION_HOLD")
 
     # Date-only API fields are not event times and a missing price is not free.
     # Detail location confirms either venue or address, not both. Do not copy
     # contact details, images, descriptions, linked downloads or third-party material.
-    return {
+    result = {
         "kind":"EVENTRADAR_NTPC_123038_ISOLATED_REVIEW_V1", "decision":"REVIEW_ONLY",
         "release_state":HOLD, "source_ready":False, "commit_permitted":False,
         "formal_data_mutated":False, "native_get":0, "published_delta":0,
@@ -982,14 +1026,14 @@ def _ntpc_candidate_review(*, listing, detail, list_url, detail_url, event_id,
           datetime.combine(modified, datetime.min.time(), tzinfo=_TOURISM_TZ).isoformat(),
         "review_rows":[{
             "title":title, "location":address if matched_address else venue, "date":"未確認",
-            "price":"未確認", "type":"活動", "url":detail_url, "platform":"新北市政府開放資料",
+            "price":"未確認", "type":"活動", "url":_NTPC_CATALOGUE if list_only else detail_url, "platform":"新北市政府開放資料",
             "_candidate":{
                 "record_id":"NTPC123038:"+event_id, "source_event_id":event_id,
                 "platform_id":"NTPC123038", "scope":"CANDIDATE_PREVIEW_ONLY",
                 "decision":"REVIEW_WITH_HOLD","formal_field_pass":False,"published":False,
                 "period_start_date":start.isoformat(), "period_end_date":end.isoformat(),
                 "period_precision":"LIST_CALENDAR_DAYS_ONLY", "showtimes_verified":False,
-                "source_category":category,
+                "source_category":category or None,
                 "field_evidence":{"Title":"LIST_DETAIL_TITLE_MATCH",
                     "Location":"LIST_DETAIL_ADDRESS_MATCH" if matched_address else "LIST_DETAIL_VENUE_MATCH",
                     "Period":"LIST_ONLY","Price":"HOLD","Category":"LIST_ONLY"},
@@ -997,29 +1041,45 @@ def _ntpc_candidate_review(*, listing, detail, list_url, detail_url, event_id,
         }],
     }
 
+    return _mark_open_data_list_only(result, detail_hold, "LIST_CALENDAR_DAYS_ONLY") if list_only else result
 
-def _open_data_file_review(source, manifest_path, *, municipal=False):
-    names = ("list_file", "detail_file")
+
+def _open_data_file_review(source, manifest_path, *, municipal=False, list_only=False, output=None):
+    detail_keys = ("detail_file", "detail_url", "detail_sha256")
+    if list_only and any(k in source for k in detail_keys):
+        raise ValueError("OPEN_DATA_LIST_ONLY_AMBIGUOUS_DETAIL_HOLD")
+    if not list_only and "detail_hold_reason" in source:
+        raise ValueError("OPEN_DATA_DETAIL_HOLD_REQUIRES_LIST_ONLY")
+    names = ("list_file",) if list_only else ("list_file", "detail_file")
     if not all(isinstance(source.get(name), str) and source[name] for name in names):
         raise ValueError("TOURISM_ORIGINAL_FILE_REQUIRED")
     directory = manifest_path.resolve().parent
     inputs = []
     for name in names:
         requested = Path(source[name])
-        if requested.name != source[name] or requested.name in ("", ".", ".."):
+        if requested.name != source[name] or source[name] in (".", ".."):
             raise ValueError("TOURISM_ORIGINAL_MUST_BE_ADJACENT_HOLD")
         actual = directory / requested
         if actual.is_symlink() or not actual.is_file():
             raise ValueError("TOURISM_ORIGINAL_NOT_REGULAR_HOLD")
         inputs.append(actual)
+    if output is not None:
+        target = Path(output).resolve()
+        if {manifest_path.resolve(), *inputs} & {target}:
+            raise ValueError("OPEN_DATA_ORIGINAL_OUTPUT_COLLISION_HOLD")
     listing = _tourism_read(inputs[0], _TOURISM_LIST_CAP)
-    detail = _tourism_read(inputs[1], _TOURISM_DETAIL_CAP)
-    collector = _ntpc_candidate_review if municipal else tourism_7778_review
     extra = {"list_url": source["list_url"]} if municipal else {}
-    return collector(
-        listing=listing, detail=detail, event_id=source["event_id"],
-        detail_url=source["detail_url"], as_of=utc(source["as_of"]),
-        list_sha256=source["list_sha256"], detail_sha256=source["detail_sha256"], **extra)
+    if list_only:
+        reason = source.get("detail_hold_reason", "NOT_ATTEMPTED")
+        if not isinstance(reason, str) or reason not in _OPEN_DATA_DETAIL_HOLDS:
+            raise ValueError("OPEN_DATA_DETAIL_HOLD_REASON_INVALID")
+        extra["detail_hold"] = reason
+    else:
+        extra.update(detail=_tourism_read(inputs[1], _TOURISM_DETAIL_CAP),
+                     detail_url=source["detail_url"], detail_sha256=source["detail_sha256"])
+    collector = _ntpc_candidate_review if municipal else tourism_7778_review
+    return collector(listing=listing, event_id=source["event_id"],
+                     as_of=utc(source["as_of"]), list_sha256=source["list_sha256"], **extra)
 
 
 def _write_tourism_lkg(result, output, root, expected_sha256):
@@ -1045,7 +1105,13 @@ def _write_tourism_lkg(result, output, root, expected_sha256):
         raise ValueError("TOURISM_PRIOR_SNAPSHOT_BINDING_HOLD") from exc
     if result == prior:
         return expected_sha256
-    if new_seen <= old_seen:
+    old_list_only = prior.get("evidence_mode") == "LIST_ONLY"
+    new_list_only = result.get("evidence_mode") == "LIST_ONLY"
+    if new_list_only and not old_list_only:
+        raise ValueError("OPEN_DATA_LKG_EVIDENCE_DOWNGRADE_HOLD")
+    same_list_promotion = (old_list_only and not new_list_only and new_seen == old_seen
+                           and result["list_sha256"] == prior.get("list_sha256"))
+    if new_seen <= old_seen and not same_list_promotion:
         raise ValueError("TOURISM_NON_ADVANCING_REVISION_HOLD")
     return write_isolated(result, output, root)
 
@@ -1055,6 +1121,8 @@ def main():
     open_data = ap.add_mutually_exclusive_group()
     open_data.add_argument("--tourism-7778", action="store_true", help="Offline preserved Tourism LIST/DETAIL files only")
     open_data.add_argument("--ntpc-123038", action="store_true", help="Offline preserved New Taipei CSV and same-ID detail")
+    ap.add_argument("--open-data-list-only", action="store_true",
+                    help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
     ap.add_argument("--input", type=Path, required=True)
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--tainex-native-audits-dir", type=Path, default=None,
@@ -1064,11 +1132,14 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
+    if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038):
+        ap.error("--open-data-list-only requires an Open Data adapter")
     source = json.loads(args.input.read_text(encoding="utf-8"))
     if args.tourism_7778 or args.ntpc_123038:
         if any((args.previous_plan, args.tainex_native_audits_dir)):
             raise ValueError("TOURISM_CROSS_SOURCE_SNAPSHOT_HOLD")
-        result = _open_data_file_review(source, args.input, municipal=args.ntpc_123038)
+        result = _open_data_file_review(source, args.input, municipal=args.ntpc_123038,
+                                        list_only=args.open_data_list_only, output=args.output)
         digest = _write_tourism_lkg(result, args.output, Path.cwd(), args.previous_sha256)
         print(json.dumps({"decision": result["decision"], "review_rows": 1,
                           "isolated_sha256": digest, "native_get": 0, "published_delta": 0},

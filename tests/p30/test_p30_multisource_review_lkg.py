@@ -1619,5 +1619,130 @@ class NTPC123038Candidate(unittest.TestCase):
             src._ntpc_candidate_review(**inp)
 
 
+class OpenDataListOnlyCandidate(unittest.TestCase):
+    def _run_cli(self, root, source, output, adapter, *flags):
+        import os
+        import subprocess
+        import sys
+
+        from scripts import p30_multisource_review_lkg as src
+
+        checkout = Path(src.__file__).resolve().parent.parent
+        return subprocess.run(
+            [sys.executable, "-B", "-m", "scripts.p30_multisource_review_lkg", adapter,
+             "--input", str(source), "--output", str(output), *flags],
+            cwd=root, env={**os.environ, "PYTHONPATH": str(checkout)},
+            capture_output=True, text=True, timeout=5)
+
+    def test_tourism_cli_list_only_hold_original_lkg_promotion_no_downgrade(self):
+        import hashlib
+
+        case = Tourism7778Candidate()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            listing = root / "EventList.xml"
+            listing.write_bytes(case.LIST)
+            detail = root / "detail.html"
+            detail.write_bytes(case.DETAIL)
+            source = root / "manifest.json"
+            output = root / "_isolated_review" / "od.json"
+            pair = case._manifest()
+            only = {k: v for k, v in pair.items() if not k.startswith("detail_")}
+            only["detail_hold_reason"] = "ACCESS_DENIED"
+            source.write_text(json.dumps(only), encoding="utf-8")
+            r = self._run_cli(root, source, output, "--tourism-7778")
+            self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertFalse(output.exists())  # Pair mode never silently downgrades.
+            r = self._run_cli(root, source, output, "--tourism-7778", "--open-data-list-only")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            old = output.read_bytes()
+            parsed = json.loads(old)
+            row, = parsed["review_rows"]
+            self.assertEqual(parsed["detail_decision"], "HOLD")
+            self.assertEqual(parsed["detail_hold_reason"], "ACCESS_DENIED")
+            self.assertEqual(parsed["evidence_mode"], "LIST_ONLY")
+            self.assertIsNone(parsed["detail_sha256"])
+            self.assertEqual(parsed["list_sha256"], hashlib.sha256(case.LIST).hexdigest())
+            self.assertEqual(row["url"], parsed["catalogue"])
+            self.assertEqual(row["_candidate"]["period_precision"], "LIST_TIMESTAMP_PERIOD_ONLY")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Period"], "LIST_ONLY")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Price"], "UNKNOWN")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Showtimes"], "UNKNOWN")
+            self.assertEqual((row["date"], row["price"]), ("未確認", "未確認"))
+            self.assertFalse(row["_candidate"]["formal_field_pass"])
+            self.assertEqual((parsed["native_get"], parsed["published_delta"]), (0, 0))
+
+            prev = hashlib.sha256(old).hexdigest()
+            source.write_text(json.dumps(pair), encoding="utf-8")
+            detail.write_bytes(case.DETAIL.replace(b"15:45", b"16:45"))
+            r = self._run_cli(root, source, output, "--tourism-7778", "--previous-sha256", prev)
+            self.assertIn("ORIGINAL_SHA", r.stderr)
+            self.assertEqual(output.read_bytes(), old)
+            detail.write_bytes(case.DETAIL)
+            r = self._run_cli(root, source, output, "--tourism-7778", "--previous-sha256", prev)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            promoted = output.read_bytes()
+            self.assertNotEqual(promoted, old)
+            self.assertEqual(json.loads(promoted)["detail_sha256"], pair["detail_sha256"])
+            source.write_text(json.dumps(only), encoding="utf-8")
+            r = self._run_cli(root, source, output, "--tourism-7778", "--open-data-list-only",
+                              "--previous-sha256", hashlib.sha256(promoted).hexdigest())
+            self.assertIn("EVIDENCE_DOWNGRADE_HOLD", r.stderr)
+            self.assertEqual(output.read_bytes(), promoted)
+            self.assertEqual(listing.read_bytes(), case.LIST)
+
+    def test_ntpc_csv_list_only_missing_detail_fields_and_never_overwrites_original(self):
+        import csv
+        import hashlib
+        import io
+
+        inp = NTPC123038Candidate()._inputs()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            isolated = root / "_isolated_review"
+            isolated.mkdir()
+            listing = isolated / "list.csv"
+            fields = {"address", "aboutUrl", "className"}
+            old_row, = csv.DictReader(io.StringIO(inp["listing"].decode()))
+            data = {k: v for k, v in old_row.items() if k not in fields}
+            buf = io.StringIO(newline="")
+            csvwriter = csv.DictWriter(buf, list(data))
+            csvwriter.writeheader()
+            csvwriter.writerow(data)
+            raw = buf.getvalue().encode()
+            listing.write_bytes(raw)
+            only = {"event_id": inp["event_id"], "list_url": inp["list_url"],
+                    "list_sha256": hashlib.sha256(raw).hexdigest(),
+                    "as_of": inp["as_of"].isoformat(), "list_file": listing.name,
+                    "detail_hold_reason": "NOT_AUTHORIZED"}
+            source = isolated / "input.json"
+            source.write_text(json.dumps(only), encoding="utf-8")
+            dest = isolated / "output.json"
+            args = ["--ntpc-123038", "--open-data-list-only"]
+            r = self._run_cli(root, source, listing, *args)
+            self.assertIn("ORIGINAL_OUTPUT_COLLISION_HOLD", r.stderr)
+            r = self._run_cli(root, source, source, *args)
+            self.assertIn("ORIGINAL_OUTPUT_COLLISION_HOLD", r.stderr)
+            r = self._run_cli(root, source, dest, *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            payload = dest.read_text()
+            self.assertNotIn("unused@example.invalid", payload)
+            result = json.loads(payload)
+            self.assertIn("研究發展考核委員會", result["attribution"])
+            row, = result["review_rows"]
+            self.assertEqual(row["_candidate"]["field_evidence"]["Category"], "UNKNOWN")
+            self.assertEqual(row["location"], data["place"])
+            self.assertEqual(row["_candidate"]["period_end_date"], "2026-12-30")
+            self.assertNotIn("detail_license", result)
+            self.assertEqual(listing.read_bytes(), raw)
+            for extra, why in (({"detail_url": inp["detail_url"]}, "AMBIGUOUS_DETAIL"),
+                               ({"detail_hold_reason": "PASS"}, "DETAIL_HOLD_REASON_INVALID"),
+                               ({"list_sha256": "0" * 64}, "ORIGINAL_SHA")):
+                source.write_text(json.dumps({**only, **extra}), encoding="utf-8")
+                r = self._run_cli(root, source, dest, *args)
+                self.assertIn(why, r.stderr)
+                self.assertEqual(dest.read_text(), payload)
+
+
 if __name__ == "__main__":
     unittest.main()
