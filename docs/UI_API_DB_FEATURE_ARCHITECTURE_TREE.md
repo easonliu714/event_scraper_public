@@ -10286,3 +10286,11 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 - Owner 決策：TaiNEX 來源方證據 HOLD 不阻斷產品；不寄詢問信，A1/A2/Source/Test/CI／裝置均保留、不重做。依既有授權優先政府開放活動資料，唯一 Writer、NEVER_RERUN 和 HARD_HOLD_NO_PUBLICATION 不變。
 - [交通部觀光署資料集 #7778](https://data.gov.tw/dataset/7778) 活動 XML V2.1，每日更新，適用 [政府資料開放授權條款 v1](https://data.gov.tw/license)。[#247 工程 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7646684293) exact `75d6d2d44f4fd587f51d8659353c3cb8d9c1a7dc` 加入原始檔 LIST→同 ID 官方 DETAIL→候選端欄位與隔離 LKG；顯名必保留；價格／場次無獨立證據不填，formal FIELD/ SOURCE_READY 未通過。
 - [Exact CI 48943564244](https://github.com/easonliu714/event_scraper_public/actions/runs/48943564244) 91 tests，Artifact 16603950839 ZIP CRC／成員 SHA 獨立完成，保留四筆歷史 REVIEW。新來源僅以合成輸入測試；搜尋索引不是原始回應。NEXT：取得另行授權的一次真實資料檔與同 ID 詳情，驗證實際欄位、時區及來源標示；不改 CI、main、正式資料或發布。OWNER_DIRECT，不混入自主輪次。
+
+
+## 2026-12-12 Asia/Taipei｜政府 Open Data 類別首驗試行（Owner 核准，尚未啟用）
+
+- 授權狀態 `APPROVED_PENDING_SAFETY_ACCEPTANCE`；生效 UTC `null`、到期 UTC `null`。共用准入、可信時鐘、權威共用帳本、原子 Claim/消耗、異常與恢復驗收通過，再正式啟用並獨立讀回；從確認的讀回 UTC 起 90 天不續期。唯一 Dot Writer 原每小時不變。
+- 只限真正獨立、官方資料目錄與機關、精確 HTTPS 端點（含查詢限制）、可驗證自動取用、授權留存及顯名的白名單。依 [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html#section-2.3.1.3) 分類，只讓確認為單純原站 robots 不存在且無既有拒絕的官方機器端點走 404 例外；一般 HTML 不適用，拒絕、限流、轉址或不確定一律停／HOLD。首次每資料集最多 4 GET、2 主機、LIST 首頁 ≤100 或單一有界檔、同 ID DETAIL ≤1 且另驗；並行 1、間隔 ≥10 秒或來源更嚴；滑動單主機 4/24h、全域 8/24h、24/7d。原子記 PENDING、扣權限及額度後才能出站；未知或中斷算已耗，不重送、不做週期抓取。
+- #7778 已耗 1 GET，robots 404；#123038 已耗 1 GET，robots HTTP 200 但內容明確拒絕，第二主機及 LIST/DETAIL 均未請求；私存證據已讀回；本試行不回溯兩來源。TaiNEX 原 HOLD 不變。禁止以別名、端點、代理、執行環境等重開拒絕或耗用紀錄。
+- 官方結構化原件證明穩定 ID／名稱／有效期間／場地即允許 LIST_ONLY 隔離候選；DETAIL 缺失、拒絕或無適用授權維持 HOLD，不偽報、不丟棄合法 LIST；以實際來源標註欄位證據，未知票價及場次標 UNKNOWN。候選不含個資或權利未明素材；私人資料、完整 HTTP 原件與憑證不入治理。NEXT_ACTION：[#247](https://github.com/easonliu714/event_scraper_public/pull/247) 共用 Source/Core、帳本、LIST_ONLY、跨來源去重、候選 PWA 與實機；以真實有效活動、欄位覆蓋、可重用 Adapter、候選及實機交付為績效。NEVER_RERUN／HARD_HOLD_NO_PUBLICATION；無正式 Publisher、正式資料、main、部署或發布授權。
