@@ -10306,3 +10306,9 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 
 - 唯一 Writer 自主輪次；名義時槽 09:02:40 UTC，service last_run_time 09:05:07 UTC，平台 Run ID null，不回填 GOV06。[#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7648884841) exact `067785f551eaec303c185f525793ef965cf2d1dc` 僅既有 Source/Test；[既有 CI 48955968132](https://github.com/easonliu714/event_scraper_public/actions/runs/48955968132) SUCCESS，Artifact 16608669470 CRC／SHA／2 成員已獨立驗證，歷史 REVIEW 4→4。
 - [文化快遞 #151940 政府目錄](https://data.gov.tw/dataset/151940) 提供欄位及顯名依據；本輪僅離線 JSON 檔案 Schema 候選，無真實當期原件或准入。CLI 保留 LIST_ONLY、DETAIL HOLD、欄位品質與缺失值 UNKNOWN；重複身分衝突隔離、不帶聯絡和媒體、惡化資料不覆寫 SHA 綁定的 LKG。128 項阻網回歸含實際 subprocess CLI；真實活動數未測得。NEXT：驗證正式入口的共用權威、可信 UTC／啟用讀回、白名單與實際來源格式；#151940 尚未列入白名單、試行時鐘未起算。NEVER_RERUN／HARD_HOLD_NO_PUBLICATION，無新增來源 GET／Claim 或發布。
+
+
+### 2026-12-12 18:02 Asia/Taipei｜跨來源去重提示與候選卡片
+
+- 唯一 Writer 自主產品輪次，名義 10:02:40 UTC；觀測 service last_run_time 10:00:32 UTC 不當觸發實際執行時間，Run ID null。[#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7649614941) exact `7546ad671bd9dc75eb5ebab17698b8bd9e5f586d` 僅既有 Source/Test。[CI 48960975293](https://github.com/easonliu714/event_scraper_public/actions/runs/48960975293) SUCCESS，Artifact 16611251719 讀回 CRC／成員 SHA，歷史 REVIEW 4→4；131 項阻網回歸含實際 CLI。
+- 同名稱／場地／期間精度證據的不同來源僅提示可能重複、保留每個來源 ID、授權和顯名；同來源衝突或不可比較期間維持分列。快照缺來源或雜湊不符不覆寫候選 LKG，不合併正式身分、不推論價格或場次。NEXT：接續隔離候選呈現與真實資料准入，正式取證仍待受保護共用權威、可信 UTC、白名單及實際入口驗證。試行未起算、既有拒絕不重試，無來源 GET／Claim、正式資料、部署或發布。
