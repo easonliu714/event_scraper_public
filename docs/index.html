@@ -98,7 +98,36 @@
       <input id="candidate-file-input" type="file" accept=".json,application/json" onchange="loadCandidateReview(event)" hidden>
       <span id="candidate-review-msg" role="status" style="font-size:0.78rem;color:#fbbf24"></span>
     </div>
+    <button id="v3-local-open" type="button" class="action-btn" aria-controls="v3-local-panel"
+        aria-expanded="false">開啟本機個人化（候選）</button>
 </header>
+
+<section id="v3-local-panel" hidden aria-label="本機個人化活動"
+    style="max-width:800px;margin:auto;padding:16px;border-bottom:1px solid #496179">
+    <h2>本機個人化活動</h2>
+    <p>收藏、已讀和偏好只存於這個瀏覽器。不登入、不上傳，不會更改正式清單。</p>
+    <p id="v3-local-status" role="status"></p>
+    <fieldset id="v3-local-controls" disabled style="padding:12px">
+        <legend>找活動</legend>
+        <label>關鍵字 <input type="search" id="v3-local-search" maxlength="100"></label>
+        <label>票價 <select id="v3-local-price">
+            <option value="">不限</option><option value="free">免費</option>
+            <option value="paid">付費</option><option value="unknown">未標示</option>
+        </select></label>
+        <label><input id="v3-local-favorite" type="checkbox">只看收藏</label>
+        <label><input id="v3-local-unread" type="checkbox">只看未讀</label>
+        <label><input id="v3-local-match" type="checkbox">只看符合偏好</label>
+        <form id="v3-local-preferences">
+            <label>偏好縣市 <select id="v3-local-regions" multiple size="4"></select></label>
+            <label>偏好類別 <select id="v3-local-types" multiple size="4"></select></label>
+            <label><input id="v3-local-notices" type="checkbox">記錄新符合偏好的活動</label>
+            <button type="submit">儲存到此手機</button>
+        </form>
+    </fieldset>
+    <p id="v3-local-count" role="status"></p>
+    <div id="v3-local-rows"></div>
+    <details><summary>本機通知記錄（不推播）</summary><div id="v3-local-inbox"></div></details>
+</section>
 
 <!-- PUB-OD-02: formal feed remains the existing data.json; this panel is read-only.
      No token, public dispatch, crawler GET or publication permission is present. -->
@@ -397,6 +426,7 @@
             });
             candidateReviewRows = items;
             candidateReviewActive = true;
+            window.EventRadarV3Local?.suspend();
             for (const sel of ['#event-list', '.pagination', '.filter-section', '.list-header', '#search'])
                 document.querySelector(sel).hidden = true;
             document.getElementById('candidate-review-list').hidden = false;
@@ -576,6 +606,9 @@
             renderChips();
             applyFilters();
             hasLoadedFormalFeed = true;
+            // Personalization is an optional observer of the existing successful
+            // static read, not another fetch or a replacement of formal cards.
+            window.EventRadarV3Local?.observe(allEvents, formalCardPriceSummary);
         } catch (error) {
             console.error('Formal event refresh failed:', error);
             if (hasLoadedFormalFeed) {
@@ -1044,6 +1077,11 @@
         const statusMap = { 'default': '未詢問', 'granted': '✅ 已開啟', 'denied': '🚫 已封鎖' };
         document.getElementById('notify-status').textContent = `狀態: ${statusMap[p] || '此瀏覽器不支援通知'}`;
     }
+
+    document.getElementById('v3-local-open').addEventListener('click', () => {
+        if (candidateReviewActive) return;
+        window.EventRadarV3Local?.activate(hasLoadedFormalFeed ? allEvents : null, formalCardPriceSummary);
+    });
 
     init();
 </script>

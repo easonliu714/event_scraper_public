@@ -319,6 +319,119 @@ async function testOptionalNotificationIsolation(html) {
   console.log("PASS PUB_OD_02_OPTIONAL_NOTIFICATION_DOES_NOT_BLOCK_FORMAL_CARDS");
 }
 
+// Async request/commit model for branch CI; this is not native Android IDB.
+function testFactory() {
+  const objects = new Map();
+  let opens = 0;
+  let rejectWrite = false;
+  const db = {
+    close() {},
+    transaction(store, mode) {
+      assert.equal(store, "kv");
+      let aborted = false;
+      const pending = new Map();
+      const tx = {
+        error:null,
+        abort() {
+          if (aborted) return;
+          aborted=true;
+          queueMicrotask(()=>tx.onabort());
+        },
+        objectStore() { return {
+          get(key) {
+            const req={};
+            queueMicrotask(()=>{
+              if (!aborted) {
+                req.result=structuredClone(objects.get(key));
+                req.onsuccess?.();
+              }
+            });
+            return req;
+          },
+          put(value,key) {
+            assert.equal(mode,"readwrite");
+            if (rejectWrite) { rejectWrite=false; throw new Error("quota"); }
+            pending.set(key,structuredClone(value));
+          }
+        }; }
+      };
+      setImmediate(()=>{
+        if (aborted) return;
+        for (const [key,value] of pending) objects.set(key,value);
+        tx.oncomplete();
+      });
+      return tx;
+    }
+  };
+  return {
+    opens:()=>opens, rejectNextWrite:()=>{ rejectWrite=true; },
+    open(name,version) {
+      opens++;
+      assert.equal(name,"eventradar-pwa-v3-draft-local-v1");
+      assert.equal(version,1);
+      const request={result:db};
+      queueMicrotask(()=>request.onsuccess());
+      return request;
+    }
+  };
+}
+
+async function testLocalV3() {
+  const {openDB,getLocal,commitVersion,savePersonal,projectFormalRows,bindLocalPanel} =
+    require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  const factory=testFactory();
+  const item = { title:"樣本 <b>只作文字</b>", type:"展覽", location:"臺北市",
+    source_event_id:"one", platform:"fixture", url:"https://example.invalid/event?id=1",
+    price:"NT$100", scraped_at:"2026-11-08T21:15:54+08:00" };
+  const data = projectFormalRows([item], ()=>"票價詳官方資訊");
+  assert.equal(data.rows[0].priceFrom,null,"legacy price is not evidence");
+  assert.equal(projectFormalRows([item],()=> "免費（詳官方）").rows[0].priceFrom,0);
+  assert.equal(projectFormalRows([item],()=> "NT$100 起（詳官方）").rows[0].priceFrom,null);
+  assert.throws(()=>projectFormalRows([{...item,_candidate:true}],()=>""), /候選資料/);
+  assert.throws(()=>projectFormalRows([item,item],()=>""),/重複/);
+
+  const db=await openDB(factory);
+  const old={...data,version:"v1"};
+  assert.equal((await commitVersion(db,old,null,10)).status,"applied");
+  await savePersonal(db,{type:"prefs",values:{regions:["臺北市"],types:["展覽"],notices:true}});
+  await savePersonal(db,{type:"mark",bucket:"favorites",id:data.rows[0].id,enabled:true});
+  assert.equal((await commitVersion(db,{...old,feedStamp:data.feedStamp+200},"v1",15)).status,"unchanged");
+  assert.equal((await getLocal(db)).catalog.feedStamp,data.feedStamp+200);
+  const newer=projectFormalRows([item,{...item,title:"第二筆",source_event_id:"two"}],()=> "");
+  const v2={...newer,version:"v2",feedStamp:data.feedStamp+100};
+  assert.equal((await commitVersion(db,v2,"v1",20)).status,"preserved","older feed floor must win");
+  v2.feedStamp=data.feedStamp+300;
+  assert.equal((await commitVersion(db,v2,"wrong-context",30)).status,"conflict");
+  factory.rejectNextWrite();
+  await assert.rejects(commitVersion(db,v2,"v1",30),/quota/);
+  assert.equal((await getLocal(db)).catalog.version,"v1");
+  assert.equal((await commitVersion(db,v2,"v1",30)).status,"applied");
+  const reopened=await openDB(factory);
+  const local=await getLocal(reopened);
+  assert.equal(local.catalog.version,"v2");
+  assert.equal(local.persona.favorites[data.rows[0].id],true);
+  assert.equal(Object.keys(local.persona.notices).length,1);
+
+  // Exercise entrypoint with an offline reread: no fetch API is supplied.
+  const browserFactory=testFactory();
+  const ui=browserContext(makeClock(),()=>assert.fail("local panel must not fetch"));
+  const panel=bindLocalPanel(ui.context.document,{factory:browserFactory,crypto:webcrypto});
+  await panel.observe([item],()=> "");
+  assert.equal(browserFactory.opens(),0,"no database until user opts in");
+  await panel.activate([item],()=> "");
+  assert.match(ui.nodes.get("v3-local-count").textContent,/符合 1 筆/);
+  await panel.observe([item,item],()=> "");
+  assert.match(ui.nodes.get("v3-local-status").textContent,/保留/);
+  const offline=bindLocalPanel(ui.context.document,{factory:browserFactory,crypto:webcrypto});
+  await offline.activate(null,()=> "");
+  assert.match(ui.nodes.get("v3-local-status").textContent,/保存的本機快照/);
+  assert.match(ui.nodes.get("v3-local-count").textContent,/符合 1 筆/);
+  offline.suspend();
+  assert.equal(ui.nodes.get("v3-local-panel").hidden,true);
+  console.log("PASS V3_G04_LOCAL_OPT_IN_ATOMIC_CATALOG_LKG_AND_PERSONAL_MARKS");
+}
+
 async function main() {
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
@@ -470,6 +583,7 @@ async function main() {
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);
+  await testLocalV3();
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

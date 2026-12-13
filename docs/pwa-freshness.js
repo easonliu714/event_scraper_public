@@ -159,3 +159,325 @@
     });
   }
 })(typeof window === "undefined" ? null : window);
+
+
+/* V3-G04 local-only candidate. Reuses catalog, preference and IndexedDB
+ * logic from the isolated prototype within the Draft's existing JS path. */
+(function (root) {
+"use strict";
+const REGIONS = ['臺北市','新北市','基隆市','桃園市','新竹市','新竹縣','苗栗縣','臺中市','彰化縣','南投縣','雲林縣','嘉義市','嘉義縣','臺南市','高雄市','屏東縣','宜蘭縣','花蓮縣','臺東縣','澎湖縣','金門縣','連江縣'];
+const UNKNOWN = '未標示';
+const regionOf = (region, location) => REGIONS.find(city => region.replaceAll('台','臺') === city) ??
+  REGIONS.find(city => location.replaceAll('台','臺').includes(city)) ?? UNKNOWN;
+const idPart = (s, cap) => typeof s==='string' && s.length<=cap && !/[\x00-\x1f\x7f]/.test(s) ? s.trim() : '';
+const clean = (s, cap=200) => typeof s === 'string' ? s.normalize('NFKC').trim().slice(0,cap) : '';
+const collate = (a,b) => a < b ? -1 : a > b ? 1 : 0;
+const isOwn = (obj,key) => Object.prototype.hasOwnProperty.call(obj,key);
+function safeLink(value) {
+  if (typeof value !== 'string' || value.length > 2000 || /[\x00-\x20]/.test(value)) return '';
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' || u.username || u.password) return '';
+    u.hash = '';
+    return u.href;
+  } catch { return ''; }
+}
+function parsePrice(v) {
+  const s = clean(v,80).replace(/[\s,]/g,'');
+  if (s === '免費' || s === '0' || s === 'NT$0' || s === '0元') return 0;
+  const m = /^(?:NT\$|TWD|\$)?([1-9]\d{0,6})(?:元)?(?:[-~至–](?:NT\$|TWD|\$)?([1-9]\d{0,6})(?:元)?)?$/i.exec(s);
+  return m && (!m[2] || Number(m[2]) >= Number(m[1])) ? Number(m[1]) : null;
+}
+function dateKey(label) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2})?(Z|[+-]\d{2}:\d{2})?)?$/.exec(label);
+  if (!m) return null;
+  const d = Date.parse(m[1]+'T00:00:00Z');
+  if (!Number.isFinite(d) || new Date(d).toISOString().slice(0,10) !== m[1]) return null;
+  if (!m[2]) return Date.parse(m[1]+'T00:00:00+08:00');
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(m[2])) return null;
+  const parsed = Date.parse(m[1]+'T'+m[2]+':00'+(m[3]??'+08:00'));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function normalizeCatalog(raw) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 10000) throw new Error('清單空白或格式不符，保留上次有效版本');
+  const ids = new Set();
+  const rows = raw.map((r,i) => {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) throw new Error('清單含無效項目 '+i);
+    const title=clean(r.title), location=clean(r.location), date=clean(r.date,80), type=clean(r.type,60)||UNKNOWN;
+    const platform=clean(r.platform,100), url=safeLink(r.url), description=clean(r.description,500);
+    const sourceID=typeof r.source_event_id === 'number' && Number.isSafeInteger(r.source_event_id) ?
+      String(r.source_event_id) : idPart(r.source_event_id,100);
+    const source=idPart(r.platform,100);
+    const price=typeof r.price==='number' && Number.isSafeInteger(r.price) && r.price>=0 ?
+      String(r.price) : clean(r.price,80);
+    if (!title || (!url && !(source && sourceID))) throw new Error('清單缺少標題或可核對身分 '+i);
+    const id=JSON.stringify(source && sourceID ? ['source',source,sourceID] : ['url',platform,url]);
+    if (ids.has(id)) throw new Error('版本含重複來源身分，保留上次有效版本');
+    ids.add(id);
+    return {id,title,location,date,dateKey:dateKey(date),type,platform,url,description,
+      price,priceFrom:parsePrice(price),region:regionOf(clean(r.region),location)};
+  });
+  return rows.sort((a,b)=>collate(a.id,b.id));
+}
+async function catalogVersion(rows, crypto=globalThis.crypto) {
+  if (!crypto?.subtle) throw new Error('需安全環境才可驗證活動版本');
+  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(rows)));
+  return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+function newPersona() {
+  return {prefs:{regions:[],types:[],notices:false},favorites:{},read:{},notices:{}};
+}
+function sanitizePreferences(input) {
+  const regions=Array.isArray(input?.regions) ? [...new Set(input.regions.filter(x=>REGIONS.includes(x)))] : [];
+  const types=Array.isArray(input?.types) ? [...new Set(input.types.map(v=>clean(v,60)).filter(Boolean))].slice(0,60) : [];
+  return {regions,types,notices:input?.notices===true};
+}
+const preferred=(r,prefs)=> (prefs.regions.length>0 || prefs.types.length>0) &&
+  (!prefs.regions.length||prefs.regions.includes(r.region)) && (!prefs.types.length||prefs.types.includes(r.type));
+function previewRows(rows,filters,persona) {
+  const q=clean(filters.query,100).toLocaleLowerCase('zh-TW');
+  return rows.filter(r=>
+    (!filters.region||r.region===filters.region)&&(!filters.type||r.type===filters.type)&&
+    (filters.price==='free' ? r.priceFrom===0 : filters.price==='paid' ? r.priceFrom>0 : filters.price==='unknown' ? r.priceFrom===null : true)&&
+    (!filters.favorites||isOwn(persona.favorites,r.id))&&(!filters.unread||!isOwn(persona.read,r.id))&&
+    (filters.onlyMatching!==true||preferred(r,persona.prefs))&&
+    (!q||[r.title,r.location,r.platform,r.description].join(' ').toLocaleLowerCase('zh-TW').includes(q))
+  ).sort((a,b)=>{
+    const date=(a.dateKey??Number.MAX_SAFE_INTEGER)-(b.dateKey??Number.MAX_SAFE_INTEGER);
+    if (filters.sort==='title') return a.title.localeCompare(b.title,'zh-TW')||date||collate(a.id,b.id);
+    if (filters.sort==='preferred') return Number(preferred(b,persona.prefs))-Number(preferred(a,persona.prefs))||date||collate(a.id,b.id);
+    return date||collate(a.id,b.id);
+  });
+}
+function applyCatalog(local, persona, incoming, expectedVersion, observedAt) {
+  if ((local?.version??null)!==expectedVersion) return {status:'conflict',catalog:local,persona};
+  if (local?.version===incoming.version) return {status:'unchanged',catalog:local,persona};
+  if (local && persona.prefs.notices) {
+    const ids=new Set(local.rows.map(r=>r.id));
+    for (const r of incoming.rows) {
+      if (!ids.has(r.id)&&preferred(r,persona.prefs)&&!isOwn(persona.notices,r.id)) {
+        persona.notices[r.id]={id:r.id,title:r.title,created:observedAt,read:false};
+      }
+    }
+  }
+  return {status:'applied',catalog:{...incoming,observedAt},persona};
+}
+function setMark(persona, bucket, id, enabled) {
+  if (!['favorites','read'].includes(bucket)||typeof id!=='string'||id[0]!=='['||id.length>4500) throw new Error('不支援的個人狀態');
+  if (enabled) persona[bucket][id]=true; else delete persona[bucket][id];
+}
+const DBNAME='eventradar-pwa-v3-draft-local-v1';
+function openDB(factory=globalThis.indexedDB) {
+  return new Promise((resolve,reject)=>{
+    if (!factory) return reject(new Error('此瀏覽器未提供 IndexedDB'));
+    const req=factory.open(DBNAME,1);
+    req.onupgradeneeded=()=>req.result.createObjectStore('kv');
+    req.onerror=()=>reject(req.error);
+    let blocked=false;
+    req.onblocked=()=>{blocked=true;reject(new Error('請關閉其他候選預覽分頁後重試'));};
+    req.onsuccess=()=>{
+      if (blocked) {req.result.close();return;}
+      req.result.onversionchange=()=>req.result.close();
+      resolve(req.result);
+    };
+  });
+}
+function transact(db,write,fn) {
+  return new Promise((resolve,reject)=>{
+    const t=db.transaction('kv',write?'readwrite':'readonly');
+    const s=t.objectStore('kv');
+    const a=s.get('catalog'), b=s.get('persona');
+    let result,failure;
+    b.onsuccess=()=>{
+      try { result=fn(a.result??null,b.result??newPersona(),s); }
+      catch (err) { failure=err;t.abort(); }
+    };
+    t.oncomplete=()=>resolve(result);
+    t.onabort=()=>reject(failure??t.error??new Error('本機交易未完成'));
+    t.onerror=()=>{};
+  });
+}
+const getLocal = db=>transact(db,false,(catalog,persona)=>({catalog,persona}));
+const commitVersion = (db,incoming,expectedVersion,observedAt)=>transact(db,true,(catalog,persona,s)=>{
+  if (catalog?.version === expectedVersion && catalog.version !== incoming.version &&
+      (incoming.feedStamp === null || catalog.feedStamp !== null && incoming.feedStamp <= catalog.feedStamp))
+    return {status:'preserved',catalog,persona};
+  const result=applyCatalog(catalog,persona,incoming,expectedVersion,observedAt);
+  if (result.status==='applied') {s.put(result.catalog,'catalog');s.put(result.persona,'persona');}
+  if (result.status==='unchanged' && incoming.feedStamp !== null &&
+      (catalog.feedStamp === null || incoming.feedStamp > catalog.feedStamp)) {
+    // Identical projected rows still advance the UI floor, without generating
+    // duplicate notices or replacing personal data.
+    result.catalog={...catalog,feedStamp:incoming.feedStamp};
+    s.put(result.catalog,'catalog');
+  }
+  return result;
+});
+function savePersonal(db,change) {
+  return transact(db,true,(_catalog,persona,s)=>{
+    if (change.type==='prefs') persona.prefs=sanitizePreferences(change.values);
+    else if (change.type==='mark') setMark(persona,change.bucket,change.id,change.enabled);
+    else if (change.type==='noticeRead'&&Object.hasOwn(persona.notices,change.id)) persona.notices[change.id].read=true;
+    else throw new Error('無法儲存指定個人狀態');
+    s.put(persona,'persona');return persona;
+  });
+}
+
+function projectFormalRows(raw, priceSummary) {
+  // Never use the display-only legacy price label as admission evidence.
+  let feedStamp = null;
+  if (!Array.isArray(raw) || raw.length > 10000) throw new Error('本機活動清單過大或格式不符');
+  const accepted = raw.map(row => {
+    if (!row || typeof row !== 'object' || row._candidate)
+      throw new Error('候選資料不得進入本機正式活動快照');
+    const stamp = typeof row.scraped_at === 'string' && /(?:Z|[+-]\d\d:\d\d)$/i.test(row.scraped_at)
+      ? Date.parse(row.scraped_at) : NaN;
+    if (Number.isFinite(stamp) && (feedStamp === null || stamp > feedStamp)) feedStamp = stamp;
+    const label = priceSummary(row);
+    const known = /^(免費|NT\$[0-9,]+)(（詳官方）)$/u.exec(label);
+    return {
+      platform: row.platform, source_event_id: row.source_event_id, url: row.url, title: row.title,
+      location: row.location, region: row.region, type: row.type, date: row.date,
+      description: row.description, price: known ? known[1] : ''
+    };
+  });
+  return { rows:normalizeCatalog(accepted), feedStamp };
+}
+
+function bindLocalPanel(document, {factory, crypto}) {
+  const node = id => document.getElementById('v3-local-'+id);
+  let db, work = Promise.resolve(), opened = false, snapshot, dirty = false;
+  const status = message => { node('status').textContent = message; };
+  // Serialize callback ordering within this tab, not at the cost of blocking
+  // formal refresh. Cross-tab writes still use IndexedDB and catalog CAS.
+  const queue = action => {
+    work = work.then(action).catch(() => status('未能更新本機資料，保留上次可用版本。'));
+    return work;
+  };
+
+  const element = (tag,text) => {
+    const el=document.createElement(tag);
+    el.textContent=text;
+    return el;
+  };
+  function choices(id, values, selected) {
+    node(id).replaceChildren(...values.map(value => {
+      const option=element('option',value);
+      option.value=value;
+      option.selected=selected.includes(value);
+      return option;
+    }));
+  }
+  const selections = id => Array.from(node(id).selectedOptions, x=>x.value);
+  function personally(change) {
+    return queue(async () => {
+      await savePersonal(db,change);
+      snapshot=await getLocal(db);
+      if (change.type==='prefs') dirty=false;
+      render(true);
+      status('已儲存於此瀏覽器。');
+    });
+  }
+  function render(preferences=false) {
+    const {catalog,persona}=snapshot;
+    if (preferences && !dirty) {
+      choices('regions',REGIONS,persona.prefs.regions);
+      const types=[...new Set([...persona.prefs.types,...(catalog?.rows??[]).map(r=>r.type)])].sort();
+      choices('types',types,persona.prefs.types);
+      node('notices').checked=persona.prefs.notices;
+    }
+    const list=previewRows(catalog?.rows??[],{
+      query:node('search').value,price:node('price').value,favorites:node('favorite').checked,
+      unread:node('unread').checked,onlyMatching:node('match').checked,sort:'preferred'
+    },persona);
+    node('count').textContent=catalog ? `符合 ${list.length} 筆（最多顯示 50 筆）` : '尚未建立本機快照。';
+    node('rows').replaceChildren(...list.slice(0,50).map(row => {
+      const article=document.createElement('article');
+      article.append(element('strong',row.title),
+        element('p',[row.date,row.location,row.type,row.price || '票價請見正式清單'].filter(Boolean).join('｜')));
+      for (const [bucket, label, undo] of [['favorites','收藏','取消收藏'],['read','標為已讀','標為未讀']]) {
+        const marked=isOwn(persona[bucket],row.id);
+        const button=element('button',marked ? undo : label);
+        button.type='button';
+        button.addEventListener('click',()=>personally({type:'mark',bucket,id:row.id,enabled:!marked}));
+        article.append(button);
+      }
+      return article;
+    }));
+    node('inbox').replaceChildren(...Object.values(persona.notices).sort((a,b)=>b.created-a.created)
+      .slice(0,50).map(notice => {
+        const p=element('p',notice.title);
+        if (!notice.read) {
+          const btn=element('button','標為已讀'); btn.type='button';
+          btn.addEventListener('click',()=>personally({type:'noticeRead',id:notice.id}));
+          p.append(btn);
+        }
+        return p;
+      }));
+  }
+  async function accept(raw, priceSummary, onlyIfEmpty) {
+    snapshot=await getLocal(db);
+    if (!raw || (onlyIfEmpty && snapshot.catalog)) return;
+    const expected=snapshot.catalog?.version??null;
+    const candidate=projectFormalRows(raw,priceSummary);
+    const version=await catalogVersion(candidate.rows,crypto);
+    const result=await commitVersion(db,{...candidate,version},expected,Date.now());
+    snapshot=await getLocal(db);
+    status(result.status==='preserved' || result.status==='conflict'
+      ? '保留上次可用的本機快照。' : '本機活動快照已就緒。');
+  }
+
+  function activate(raw, priceSummary) {
+    if (opened) {
+      node('panel').hidden=true;
+      node('open').setAttribute('aria-expanded','false');
+      opened=false;
+      return Promise.resolve();
+    }
+    opened=true;
+    node('panel').hidden=false;
+    node('open').setAttribute('aria-expanded','true');
+    return queue(async () => {
+      if (!db) {
+        try { db=await openDB(factory); }
+        catch { status('瀏覽器無法使用本機資料庫；正式清單不受影響。'); return; }
+        for (const id of ['search','price','favorite','unread','match'])
+          node(id).addEventListener('input',()=>{ if (snapshot) render(); });
+        node('preferences').addEventListener('input', () => { dirty=true; });
+        node('preferences').addEventListener('submit', event => {
+          event.preventDefault();
+          void personally({type:'prefs',values:{regions:selections('regions'),types:selections('types'),notices:node('notices').checked}});
+        });
+      }
+      snapshot=await getLocal(db);
+      node('controls').disabled=false;
+      render(true);
+      status(snapshot.catalog ? '顯示瀏覽器保存的本機快照。' : '等待下一次成功讀取正式靜態清單。');
+      await accept(raw,priceSummary,true);
+      render(true);
+    });
+  }
+  function observe(raw, priceSummary) {
+    if (!opened) return;
+    return queue(async () => {
+      if (!db) return;
+      await accept(raw,priceSummary,false);
+      render(true);
+    });
+  }
+  function suspend() {
+    if (!opened) return;
+    opened=false;
+    node('panel').hidden=true;
+    node('open').setAttribute('aria-expanded','false');
+  }
+  return {activate,observe,suspend};
+}
+if (typeof module !== 'undefined' && module.exports)
+  module.exports.v3Local={openDB,getLocal,commitVersion,savePersonal,projectFormalRows,bindLocalPanel};
+if (root && typeof document !== 'undefined' && document.getElementById('v3-local-panel')) {
+  let factory, crypto;
+  try { factory=root.indexedDB; crypto=root.crypto; } catch { /* unsupported storage mode */ }
+  root.EventRadarV3Local=bindLocalPanel(document,{factory,crypto});
+}
+})(typeof window === "undefined" ? null : window);
