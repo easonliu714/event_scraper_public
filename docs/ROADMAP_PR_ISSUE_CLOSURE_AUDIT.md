@@ -5589,3 +5589,8 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 | V3-G05 | 本機通知、已讀與防重，Android 實機驗收；背景與推播能力另驗，不預設可用。 |
 
 **目前狀態。** 架構決定不等於實機驗收。90 天類別試行維持 `NOT_ACTIVE`，手機權威、可信 UTC、既有授權耗用遷移、唯一取證者暨正式入口驗收後才可按既有條件啟用及獨立讀回。#7778/#123038 不重跑、TaiNEX 原 HOLD 與歷史拒絕／消耗都保留。不改 main、正式資料、不啟用 Publisher、不部署、不發布。NEXT：V3-G01 完整隔離 Toolkit；V3-G04 本機個人化候選平行施工。
+
+### 2026-12-13 · V3-G01 STALLED_ESCALATE 實質交付（#247 Draft）
+- 先前隔離工作區／手機工具包未投影至 GitHub；不將其計為 Commit 或 CI。首個未完工程操作是把 V3-G01 讀回與 PENDING 保全接入已允許的 #247 Source/Test 並提交；不是排程停用。已提交 `22aaca0dfbf62846dd2a5d6fd290af3dca183e6b`，只改既有兩個 Source/Test 檔。自然 exact-HEAD CI [49090523559](https://github.com/easonliu714/event_scraper_public/actions/runs/49090523559) SUCCESS，review job `151005741731`、artifact `16665809664`，[CP 7669446850](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7669446850)。
+- 手機首次離線建置、PENDING 防重、備份及隔離唯讀還原證據保留。後續手機讀回因目錄識別不符而 HOLD；新核心以獨立留存的先前備份雜湊，唯讀逐筆核對原 PENDING 僅供保全，無權繞過舊身分鎖、還原、重新取證或發布。隔離通過不等於 Android 重啟或正式驗收。
+- NEXT_ACTION：獨立驗證正式手機身分及防倒退帳本；可信 UTC、正式沿用歷史用額及取證入口仍未驗收。V3-G04 Android 候選驗收獨立進行。90 天 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION` 不變。正式 GET／Claim／Publisher/main／正式資料／合併／部署均未變更。

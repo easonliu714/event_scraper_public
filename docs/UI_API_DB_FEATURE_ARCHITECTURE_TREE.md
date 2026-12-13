@@ -10373,3 +10373,7 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 | V3-G05 | 本機通知、已讀與防重，Android 實機驗收；背景與推播能力另驗，不預設可用。 |
 
 **目前狀態。** 架構決定不等於實機驗收。90 天類別試行維持 `NOT_ACTIVE`，手機權威、可信 UTC、既有授權耗用遷移、唯一取證者暨正式入口驗收後才可按既有條件啟用及獨立讀回。#7778/#123038 不重跑、TaiNEX 原 HOLD 與歷史拒絕／消耗都保留。不改 main、正式資料、不啟用 Publisher、不部署、不發布。NEXT：V3-G01 完整隔離 Toolkit；V3-G04 本機個人化候選平行施工。
+
+### 2026-12-13 · V3-G01 SQLite 讀回與正式權威分離
+- #247 `22aaca0dfbf62846dd2a5d6fd290af3dca183e6b` 把已保存的合成 SQLite PENDING 與外部先前備份釘選整合至候選 CLI。共用 Ledger 欄位逐筆核對，拒絕備份雜湊不符、PENDING 被改動或消失；只分析臨時副本，不修改原帳本、目錄指紋或已耗用歷史。即使搬移副本內容一致，也不代表原 Writer 授權能移轉或備份是往後最新狀態。
+- 舊目錄檢查保持 fail-closed；手機身分及獨立最新帳本狀態是兩件事，仍須與可信 UTC、歷史耗用、唯一候選入口一併正式驗收。GitHub 僅為候選程式及治理的版本控制，不承擔即時帳本。CI [49090523559](https://github.com/easonliu714/event_scraper_public/actions/runs/49090523559) 為隔離證據，不是 90 天試行啟用收據。
