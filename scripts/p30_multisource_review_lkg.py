@@ -4690,46 +4690,112 @@ def _mobile_lkg_read(directory_fd,name):
     return raw
 
 
+_MOBILE_LKG_PREVIEW_FILTER = r"""(() => {
+  "use strict";
+  const get = (id) => document.getElementById(id);
+  const controls = get("review-filters");
+  const query = get("review-query"), version = get("review-version"), source = get("review-source");
+  const count = get("review-count"), empty = get("review-empty");
+  const normalize = (value) => value.normalize("NFKC").toLocaleLowerCase("zh-TW").trim();
+  const rows = [...document.querySelectorAll("#review-cards > article")].map((card) => ({
+    card,
+    text: normalize([card.querySelector("h3").textContent, card.querySelector(".venue").textContent].join(" ")),
+    version: card.dataset.version,
+    source: card.dataset.source,
+  }));
+  const apply = () => {
+    const words = normalize(query.value).split(/\s+/u).filter(Boolean);
+    let shown = 0;
+    for (const row of rows) {
+      const match = (!version.value || row.version === version.value)
+        && (!source.value || row.source === source.value)
+        && words.every((word) => row.text.includes(word));
+      row.card.hidden = !match;
+      if (match) shown++;
+    }
+    count.textContent = `顯示 ${shown} / ${rows.length} 筆候選版本`;
+    empty.hidden = shown !== 0;
+  };
+  query.addEventListener("input", apply);
+  version.addEventListener("change", apply);
+  source.addEventListener("change", apply);
+  get("review-reset").addEventListener("click", () => {
+    query.value = version.value = source.value = "";
+    apply();
+    query.focus();
+  });
+  window.addEventListener("pageshow", apply);
+  apply();
+  controls.hidden = false;
+})();"""
+
+
 def _render_mobile_lkg_preview(states, selected, state_pin):
     """Show only fields derived from the exact SQLite-bound projection."""
     from html import escape
 
     before,current=(_ce_json(states[name]) for name in ("prior","current"))
     state={"prior":before,"current":current}[selected]
-    item=state["candidate_feed"][0]
     left,right=(row["candidate_feed"][0] for row in (before,current))
     labels={"title":"名稱","location":"場地","date":"起日","period_end_date":"迄日",
             "price":"票價","type":"類型"}
     esc=lambda value:escape(str(value))
     delta="".join(f"<tr><th scope=\"row\">{label}</th><td>{esc(left[k])}</td><td>{esc(right[k])}</td></tr>"
                   for k,label in labels.items() if left[k]!=right[k])
-    prior_caption="前版" if selected=="prior" else "目前版"
-    period=f'{esc(item["date"])} 至 {esc(item["period_end_date"])}（日期範圍，非演出場次）'
+    captions={"prior":"前版","current":"目前版"}
+    entries=(("current",right),("prior",left))
+    sources={name:str(i) for i,name in enumerate(sorted({item["platform"] for _,item in entries}),1)}
+    options="".join(f'<option value="{key}">{esc(name)}</option>' for name,key in sources.items())
+    cards=[]
+    for version,item in entries:
+        period=f'{esc(item["date"])} 至 {esc(item["period_end_date"])}（日期範圍，非演出場次）'
+        ribbon=captions[version]+(" · 輸出時選取" if selected==version else "")
+        cards.append(f'<article data-version="{version}" data-source="{sources[item["platform"]]}">'
+                     f'<span class="tag">{ribbon}</span><h3>{esc(item["title"])}</h3>'
+                     f'<dl><dt>來源</dt><dd>{esc(item["platform"])}（{esc(item["source_event_id"])}）</dd>'
+                     f'<dt>場地</dt><dd class="venue">{esc(item["location"])}</dd>'
+                     f'<dt>活動期間</dt><dd>{period}</dd><dt>場次／票價</dt><dd>未知／未知</dd>'
+                     '<dt>詳情</dt><dd>待驗（HOLD）</dd></dl></article>')
     proof=state["source_snapshot_proof"]
     hashes=(("選取狀態 SHA256",state_pin),("前版 SQLite 快照",proof["previous_snapshot"]),
             ("目前版 SQLite 快照",proof["current_snapshot"]),("來源備份清冊 SHA256",proof["manifest_sha256"]),
             ("選取清單 SHA256",state["feed_sha256"]))
     fingerprints="".join(f"<dt>{esc(label)}</dt><dd><code>{esc(value)}</code></dd>" for label,value in hashes)
-    policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    controller=_MOBILE_LKG_PREVIEW_FILTER
+    script_pin=base64.b64encode(hashlib.sha256(controller.encode("utf-8")).digest()).decode("ascii")
+    policy=("default-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; "
+            f"script-src 'sha256-{script_pin}'; form-action 'none'; base-uri 'none'")
     return ('<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
             '<title>EventRadar｜SQLite 候選版本審閱</title>'
             f'<style>{_OD_BOARD_PREVIEW_STYLE} code{{overflow-wrap:anywhere}} '
+            '[hidden]{display:none!important}.filter-grid{display:flex;flex-wrap:wrap;gap:.75rem;align-items:end}'
+            '.filter-grid label{display:grid;gap:.25rem;min-width:0}.filter-grid input,.filter-grid select,'
+            '.filter-grid button{font:inherit;padding:.4rem;min-height:2.75rem;max-width:100%;box-sizing:border-box}'
+            'article h3{overflow-wrap:anywhere}'
             'table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;'
             'border-bottom:1px solid #8b9a9f}</style></head><body><main>'
             '<p class="eyebrow">EventRadar · 離線快照</p><h1>SQLite 候選版本審閱</h1>'
             '<p class="notice"><strong>合成資料・未發布（HOLD）。</strong>'
             '僅反映產生頁面時的本機選取，不是正式活動、票務或可執行回復介面。</p>'
-            f'<section><h2>選取：{prior_caption}</h2><article><h3>{esc(item["title"])}</h3>'
-            f'<dl><dt>來源</dt><dd>{esc(item["platform"])}（{esc(item["source_event_id"])}）</dd>'
-            f'<dt>場地</dt><dd>{esc(item["location"])}</dd><dt>活動期間</dt><dd>{period}</dd>'
-            '<dt>場次／票價</dt><dd>未知／未知</dd><dt>詳情</dt><dd>待驗（HOLD）</dd></dl></article></section>'
+            f'<section><h2>選取：{captions[selected]}</h2>'
+            '<p>這是輸出時的 LKG 選取。篩選只改變下方可見的版本，不會回復或寫入資料。</p>'
+            '<div id="review-filters" class="filter-grid" hidden>'
+            '<label>搜尋活動名稱或場地<input id="review-query" type="search" autocomplete="off"></label>'
+            '<label>版本<select id="review-version"><option value="">全部版本</option>'
+            '<option value="current">目前版</option><option value="prior">前版</option></select></label>'
+            '<label>來源<select id="review-source"><option value="">全部來源</option>'
+            f'{options}</select></label><button id="review-reset" type="button">清除篩選</button></div>'
+            '<p id="review-count" role="status" aria-atomic="true">顯示 2 / 2 筆候選版本</p>'
+            '<p id="review-empty" hidden>找不到符合的候選版本。請更換關鍵字或清除篩選。</p>'
+            '<noscript><p>未啟用本機篩選，仍可查看下方兩個版本和欄位差異。</p></noscript>'
+            f'<div id="review-cards" class="cards">{"".join(cards)}</div></section>'
             '<section><h2>前版與目前版的差異</h2><table><thead><tr><th scope="col">欄位</th>'
             '<th scope="col">前版</th><th scope="col">目前版</th></tr></thead>'
             f'<tbody>{delta}</tbody></table></section>'
             f'<details><summary>查看版本校驗值</summary><dl>{fingerprints}</dl></details>'
-            '</main></body></html>\n').encode("utf-8")
+            f'</main><script>{controller}</script></body></html>\n').encode("utf-8")
 
 
 def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,manifest_pin):

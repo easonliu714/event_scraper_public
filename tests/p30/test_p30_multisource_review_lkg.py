@@ -3470,14 +3470,119 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
 
             from html.parser import HTMLParser
             class OfflineMarkup(HTMLParser):
+                def __init__(self,test):
+                    super().__init__()
+                    self.test=test
+                    self.scripts=[]
+                    self.script=False
+                    self.policy=None
+
                 def handle_starttag(self,tag,attrs):
-                    self.test.assertNotIn(tag,{"script","link","iframe","form","img","object","embed","a","base"})
+                    self.test.assertNotIn(tag,{"link","iframe","form","img","object","embed","a","base"})
                     self.test.assertFalse(any(name.startswith("on") or name in {"src","href","srcset","action"}
                                               for name,_ in attrs))
-            markup=OfflineMarkup()
-            markup.test=self
+                    values=dict(attrs)
+                    if tag=="script":
+                        self.test.assertFalse(attrs)
+                        self.script=True
+                        self.scripts.append("")
+                    if tag=="meta" and values.get("http-equiv")=="Content-Security-Policy":
+                        self.test.assertIsNone(self.policy)
+                        self.test.assertFalse(self.scripts)
+                        self.policy=values["content"]
+
+                def handle_data(self,data):
+                    if self.script:
+                        self.scripts[-1]+=data
+
+                def handle_endtag(self,tag):
+                    if tag=="script":
+                        self.script=False
+
+            markup=OfflineMarkup(self)
             markup.feed(html)
-            self.assertIn("default-src 'none'",html)
+            self.assertEqual(len(markup.scripts),1)
+            script_pin=base64.b64encode(hashlib.sha256(markup.scripts[0].encode()).digest()).decode()
+            self.assertEqual(set(markup.policy.split("; ")),{
+                "default-src 'none'","connect-src 'none'","style-src 'unsafe-inline'",
+                f"script-src 'sha256-{script_pin}'","form-action 'none'","base-uri 'none'"})
+            self.assertIn('<div id="review-filters" class="filter-grid" hidden>',html)
+            self.assertIn("<noscript>",html)
+            self.assertIn('<p id="review-count" role="status" aria-atomic="true">顯示 2 / 2 筆候選版本',html)
+            self.assertEqual(html.count('<article data-version='),2)
+            self.assertIn('<article data-version="current" data-source="1">',html)
+            self.assertIn('<article data-version="prior" data-source="1">',html)
+            self.assertEqual(html.count("未知／未知"),2)
+            self.assertEqual(html.count("待驗（HOLD）"),2)
+            self.assertIn(f'<option value="1">{new["platform"]}</option>',html)
+
+            # Run the exact controller emitted by the real CLI in a minimal DOM
+            # model when Node is available; Android/native browser is separate.
+            import shutil
+            if node:=shutil.which("node"):
+                model=r"""
+                const assert = require("node:assert/strict"), vm = require("node:vm");
+                const {script, entries} = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                const el = () => ({
+                  value: "", hidden: true, listeners: {}, focused: false,
+                  addEventListener(name, fn) { this.listeners[name] = fn; },
+                  focus() { this.focused = true; },
+                });
+                const ids = Object.fromEntries(["filters","query","version","source","reset","count","empty"]
+                  .map((key) => ["review-" + key, el()]));
+                const [query, version, source, reset, count, empty, controls] =
+                  ["query","version","source","reset","count","empty","filters"].map((key) => ids["review-" + key]);
+                const rows = entries.map(([version, title, venue]) => ({
+                  hidden: false, dataset: {version, source:"1"},
+                  querySelector(selector) {
+                    assert.ok(["h3",".venue"].includes(selector));
+                    return {textContent: selector === "h3" ? title : venue};
+                  },
+                }));
+                const document = {
+                  getElementById: (key) => ids[key],
+                  querySelectorAll: (selector) => {
+                    assert.equal(selector, "#review-cards > article");
+                    return rows;
+                  },
+                };
+                const window = el();
+                vm.runInNewContext(script, {document, window}, {timeout: 1000});
+                const expect = (visible) => {
+                  assert.equal(rows.filter((row) => !row.hidden).map((row) => row.dataset.version).join(","), visible);
+                  const length = visible ? visible.split(",").length : 0;
+                  assert.equal(count.textContent, `顯示 ${length} / 2 筆候選版本`);
+                  assert.equal(empty.hidden, length !== 0);
+                };
+                assert.equal(controls.hidden, false);
+                expect("current,prior");
+                query.value = "　" + entries[0][2] + "　　第二版　";
+                query.listeners.input();
+                expect("current");
+                version.value = "prior";
+                version.listeners.change();
+                expect("");
+                query.value = entries[1][2];
+                query.listeners.input();
+                expect("prior");
+                source.value = "1";
+                source.listeners.change();
+                expect("prior");
+                source.value = "unlisted";
+                source.listeners.change();
+                expect("");
+                reset.listeners.click();
+                expect("current,prior");
+                assert.equal(query.focused, true);
+                query.value = "找不到的詞";
+                window.listeners.pageshow();
+                expect("");
+                """
+                checked=subprocess.run([node,"-e",model],input=json.dumps({
+                    "script":markup.scripts[0],
+                    "entries":[(key,row["title"],row["location"]) for key,row in (("current",new),("prior",old))]
+                }),capture_output=True,text=True,timeout=8)
+                self.assertEqual(checked.returncode,0,checked.stderr)
             original_report=digest(report)
             self.assertEqual(preview(current_verified,report).returncode,2)
             self.assertEqual(digest(report),original_report)
