@@ -204,6 +204,44 @@ function dateKey(label) {
   const parsed = Date.parse(m[1]+'T'+m[2]+':00'+(m[3]??'+08:00'));
   return Number.isFinite(parsed) ? parsed : null;
 }
+// Reminder timestamps do not use dateKey(): dates, local times without an
+// explicit offset, and descriptive sale/period text do not authorize a timer.
+function exactReminderTime(value) {
+  const m=typeof value==='string' && /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/.exec(value);
+  if (!m || m[2]==='-00:00' || /^[+-]14:(?!00)/.test(m[2])) return null;
+  const day=Date.parse(m[1]+'T00:00:00Z');
+  const ms=Date.parse(value);
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0,10)===m[1] &&
+    Number.isSafeInteger(ms) && ms>0 ? ms : null;
+}
+const KIND_LABEL={show:'活動開始',sale:'售票開始'};
+const REMINDER_LIMIT=100;
+const CATCHUP_MS=24*60*60*1000;
+const reminderKey = (row,point) => JSON.stringify(['reminder',row.id,point.kind,point.at]);
+function qualifiedReminderTimes(row, isOfficialUrl) {
+  if (row.published!==true || row.formal_field_pass!==true || typeof isOfficialUrl!=='function' ||
+      !safeLink(row.url) || !isOfficialUrl(row.url)) return [];
+  const eventId = typeof row.source_event_id==='number' && Number.isSafeInteger(row.source_event_id)
+    ? String(row.source_event_id) : idPart(row.source_event_id,100);
+  if (!eventId || !idPart(row.platform,100)) return [];
+  const stamp = row._formal_field_evidence?.date;
+  const result=[];
+  if (stamp?.role==='EVENT_SHOW_START' && stamp.decision==='ACCEPTED' &&
+      stamp.source===row.url && stamp.source_url===row.url && stamp.event_id===eventId &&
+      stamp.value===row.date && exactReminderTime(stamp.observed_at)!==null) {
+    const at=exactReminderTime(stamp.value);
+    if(at!==null) result.push({kind:'show',at});
+  }
+  if (row.golden_accepted===true && Array.isArray(row.detail_evidence) && row.detail_evidence.length<=20) {
+    const rows=row.detail_evidence.filter(x=>x?.role==='SALE_START' && x.decision==='GOLDEN_ACCEPTED');
+    const times = new Set(rows.map(x => x.source===row.url &&
+      (x.event_id===undefined || x.event_id===eventId) && exactReminderTime(x.observed_at)!==null
+        ? exactReminderTime(x.value) : null));
+    const [at]=times;
+    if (times.size===1 && at!==null) result.push({kind:'sale',at});
+  }
+  return result;
+}
 function normalizeCatalog(raw) {
   if (!Array.isArray(raw) || !raw.length || raw.length > 10000) throw new Error('清單空白或格式不符，保留上次有效版本');
   const ids = new Set();
@@ -221,7 +259,8 @@ function normalizeCatalog(raw) {
     if (ids.has(id)) throw new Error('版本含重複來源身分，保留上次有效版本');
     ids.add(id);
     return {id,title,location,date,dateKey:dateKey(date),type,platform,url,description,
-      price,priceFrom:parsePrice(price),region:regionOf(clean(r.region),location)};
+      price,priceFrom:parsePrice(price),region:regionOf(clean(r.region),location),
+      reminders:r.reminders};
   });
   return rows.sort((a,b)=>collate(a.id,b.id));
 }
@@ -231,7 +270,7 @@ async function catalogVersion(rows, crypto=globalThis.crypto) {
   return [...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,'0')).join('');
 }
 function newPersona() {
-  return {prefs:{regions:[],types:[],notices:false},favorites:{},read:{},notices:{}};
+  return {prefs:{regions:[],types:[],notices:false},favorites:{},read:{},notices:{},reminders:{}};
 }
 function sanitizePreferences(input) {
   const regions=Array.isArray(input?.regions) ? [...new Set(input.regions.filter(x=>REGIONS.includes(x)))] : [];
@@ -273,11 +312,14 @@ function setMark(persona, bucket, id, enabled) {
   if (enabled) persona[bucket][id]=true; else delete persona[bucket][id];
 }
 const DBNAME='eventradar-pwa-v3-draft-local-v1';
-function openDB(factory=globalThis.indexedDB) {
+function openDB(factory=globalThis.indexedDB, allowCreate=true) {
   return new Promise((resolve,reject)=>{
     if (!factory) return reject(new Error('此瀏覽器未提供 IndexedDB'));
     const req=factory.open(DBNAME,1);
-    req.onupgradeneeded=()=>req.result.createObjectStore('kv');
+    req.onupgradeneeded=()=>{
+      if (!allowCreate) req.transaction.abort();
+      else req.result.createObjectStore('kv');
+    };
     req.onerror=()=>reject(req.error);
     let blocked=false;
     req.onblocked=()=>{blocked=true;reject(new Error('請關閉其他候選預覽分頁後重試'));};
@@ -319,17 +361,57 @@ const commitVersion = (db,incoming,expectedVersion,observedAt)=>transact(db,true
   }
   return result;
 });
-function savePersonal(db,change) {
-  return transact(db,true,(_catalog,persona,s)=>{
+function reminderPoint(catalog, id, key) {
+  const row=catalog?.rows.find(r=>r.id===id);
+  const point=row?.reminders?.find(p=>reminderKey(row,p)===key);
+  return point && {row,point};
+}
+function scanReminders(db,now) {
+  return transact(db,true,(catalog,persona,s)=>{
+    if (!Number.isSafeInteger(now) || now<=0) throw new Error('本機時間不可用');
+    let changed=false;
+    for (const [key, entry] of Object.entries(persona.reminders ?? {})) {
+      const source=reminderPoint(catalog,entry.rowId,key);
+      if (!source || source.row.url!==entry.source || now-entry.at>CATCHUP_MS) {
+        // The former source/time is no longer visible in the latest known
+        // catalog, or the catch-up window expired. Do not resurrect it.
+        delete persona.reminders[key]; changed=true;
+      } else if (now>=entry.at) {
+        if (!isOwn(persona.notices,key)) persona.notices[key]={
+          id:key,title:source.row.title,kind:entry.kind,at:entry.at,created:now,read:false
+        };
+        delete persona.reminders[key]; changed=true;
+      }
+    }
+    if (changed) s.put(persona,'persona');
+    return {catalog,persona};
+  });
+}
+function savePersonal(db,change,now=Date.now()) {
+  return transact(db,true,(catalog,persona,s)=>{
     if (change.type==='prefs') persona.prefs=sanitizePreferences(change.values);
     else if (change.type==='mark') setMark(persona,change.bucket,change.id,change.enabled);
     else if (change.type==='noticeRead'&&Object.hasOwn(persona.notices,change.id)) persona.notices[change.id].read=true;
+    else if (change.type==='reminder') {
+      persona.reminders ??= {};
+      if (change.enabled) {
+        const source=reminderPoint(catalog,change.id,change.key);
+        if (!source || source.row.url!==change.source || source.point.at<=now || !Number.isSafeInteger(now) || now<=0 ||
+            !Object.hasOwn(KIND_LABEL,source.point.kind) || isOwn(persona.notices,change.key) ||
+            (!isOwn(persona.reminders,change.key) && Object.keys(persona.reminders).length>=REMINDER_LIMIT))
+          throw new Error('提醒已到期、來源時間已變更或本機提醒已滿');
+        persona.reminders[change.key]={
+          rowId:source.row.id,source:source.row.url,kind:source.point.kind,at:source.point.at
+        };
+      } else if (isOwn(persona.reminders,change.key)) delete persona.reminders[change.key];
+      else throw new Error('找不到要取消的提醒');
+    }
     else throw new Error('無法儲存指定個人狀態');
     s.put(persona,'persona');return persona;
   });
 }
 
-function projectFormalRows(raw, priceSummary) {
+function projectFormalRows(raw, priceSummary, isOfficialUrl) {
   // Never use the display-only legacy price label as admission evidence.
   let feedStamp = null;
   if (!Array.isArray(raw) || raw.length > 10000) throw new Error('本機活動清單過大或格式不符');
@@ -344,15 +426,15 @@ function projectFormalRows(raw, priceSummary) {
     return {
       platform: row.platform, source_event_id: row.source_event_id, url: row.url, title: row.title,
       location: row.location, region: row.region, type: row.type, date: row.date,
-      description: row.description, price: known ? known[1] : ''
+      description: row.description, price: known ? known[1] : '', reminders:qualifiedReminderTimes(row,isOfficialUrl)
     };
   });
   return { rows:normalizeCatalog(accepted), feedStamp };
 }
 
-function bindLocalPanel(document, {factory, crypto}) {
+function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()}) {
   const node = id => document.getElementById('v3-local-'+id);
-  let db, work = Promise.resolve(), opened = false, snapshot, dirty = false;
+  let db, work = Promise.resolve(), opened = false, snapshot, dirty = false, bound=false;
   const status = message => { node('status').textContent = message; };
   // Serialize callback ordering within this tab, not at the cost of blocking
   // formal refresh. Cross-tab writes still use IndexedDB and catalog CAS.
@@ -375,10 +457,32 @@ function bindLocalPanel(document, {factory, crypto}) {
     }));
   }
   const selections = id => Array.from(node(id).selectedOptions, x=>x.value);
+  const fmt = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'});
+  const buttons = (text,action) => {
+    const b=element('button',text); b.type='button'; b.addEventListener('click',action); return b;
+  };
+  function badge() {
+    const unread=Object.values(snapshot?.persona?.notices??{}).filter(n=>n.kind&&!n.read).length;
+    node('reminder-count').textContent=unread ? `有 ${unread} 筆未讀到期提醒` : '';
+  }
+  const visible = () => !view || document.visibilityState==='visible';
+  async function refreshDue() {
+    if (!visible()) return;
+    if (!db && factory?.databases) {
+      // Never create a persona database on a visit that has not opted in.
+      // Browsers without enumeration still check when the panel is opened.
+      if (!(await factory.databases()).some(x=>x.name===DBNAME)) return;
+      db=await openDB(factory,false);
+    }
+    if (!db || !visible()) return;
+    snapshot=await scanReminders(db,clock());
+    badge();
+    if (opened) render(true);
+  }
   function personally(change) {
     return queue(async () => {
-      await savePersonal(db,change);
-      snapshot=await getLocal(db);
+      await savePersonal(db,change,clock());
+      snapshot=visible() ? await scanReminders(db,clock()) : await getLocal(db);
       if (change.type==='prefs') dirty=false;
       render(true);
       status('已儲存於此瀏覽器。');
@@ -386,6 +490,7 @@ function bindLocalPanel(document, {factory, crypto}) {
   }
   function render(preferences=false) {
     const {catalog,persona}=snapshot;
+    badge();
     if (preferences && !dirty) {
       choices('regions',REGIONS,persona.prefs.regions);
       const types=[...new Set([...persona.prefs.types,...(catalog?.rows??[]).map(r=>r.type)])].sort();
@@ -408,11 +513,28 @@ function bindLocalPanel(document, {factory, crypto}) {
         button.addEventListener('click',()=>personally({type:'mark',bucket,id:row.id,enabled:!marked}));
         article.append(button);
       }
+      for (const point of row.reminders??[]) {
+        const key=reminderKey(row,point);
+        const armed=isOwn(persona.reminders??{},key);
+        if (armed || point.at>clock() && !isOwn(persona.notices,key)) {
+          const verb=armed ? '取消' : '設定';
+          article.append(buttons(`${verb}${KIND_LABEL[point.kind]}提醒（${fmt.format(point.at)} 臺灣時間）`,
+            ()=>personally({type:'reminder',id:row.id,source:row.url,key,enabled:!armed})));
+        }
+      }
       return article;
     }));
+    node('reminders').replaceChildren(...Object.entries(persona.reminders??{}).sort((a,b)=>a[1].at-b[1].at)
+      .map(([key,entry])=>{
+        const row=catalog?.rows.find(r=>r.id===entry.rowId);
+        const p=element('p',`${KIND_LABEL[entry.kind]}｜${row?.title??'原活動'}｜${fmt.format(entry.at)} 臺灣時間`);
+        p.append(buttons('取消提醒',()=>personally({type:'reminder',id:entry.rowId,key,enabled:false})));
+        return p;
+      }));
     node('inbox').replaceChildren(...Object.values(persona.notices).sort((a,b)=>b.created-a.created)
       .slice(0,50).map(notice => {
-        const p=element('p',notice.title);
+        const p=element('p',notice.kind
+          ? `${KIND_LABEL[notice.kind]}提醒｜${notice.title}｜${fmt.format(notice.at)} 臺灣時間` : notice.title);
         if (!notice.read) {
           const btn=element('button','標為已讀'); btn.type='button';
           btn.addEventListener('click',()=>personally({type:'noticeRead',id:notice.id}));
@@ -421,11 +543,11 @@ function bindLocalPanel(document, {factory, crypto}) {
         return p;
       }));
   }
-  async function accept(raw, priceSummary, onlyIfEmpty) {
+  async function accept(raw, priceSummary, onlyIfEmpty, isOfficialUrl) {
     snapshot=await getLocal(db);
     if (!raw || (onlyIfEmpty && snapshot.catalog)) return;
     const expected=snapshot.catalog?.version??null;
-    const candidate=projectFormalRows(raw,priceSummary);
+    const candidate=projectFormalRows(raw,priceSummary,isOfficialUrl);
     const version=await catalogVersion(candidate.rows,crypto);
     const result=await commitVersion(db,{...candidate,version},expected,Date.now());
     snapshot=await getLocal(db);
@@ -433,7 +555,7 @@ function bindLocalPanel(document, {factory, crypto}) {
       ? '保留上次可用的本機快照。' : '本機活動快照已就緒。');
   }
 
-  function activate(raw, priceSummary) {
+  function activate(raw, priceSummary, isOfficialUrl) {
     if (opened) {
       node('panel').hidden=true;
       node('open').setAttribute('aria-expanded','false');
@@ -447,8 +569,12 @@ function bindLocalPanel(document, {factory, crypto}) {
       if (!db) {
         try { db=await openDB(factory); }
         catch { status('瀏覽器無法使用本機資料庫；正式清單不受影響。'); return; }
+      }
+      if (!bound) {
+        bound=true;
         for (const id of ['search','price','favorite','unread','match'])
           node(id).addEventListener('input',()=>{ if (snapshot) render(); });
+        node('check-reminders').addEventListener('click',()=>queue(refreshDue));
         node('preferences').addEventListener('input', () => { dirty=true; });
         node('preferences').addEventListener('submit', event => {
           event.preventDefault();
@@ -459,15 +585,17 @@ function bindLocalPanel(document, {factory, crypto}) {
       node('controls').disabled=false;
       render(true);
       status(snapshot.catalog ? '顯示瀏覽器保存的本機快照。' : '等待下一次成功讀取正式靜態清單。');
-      await accept(raw,priceSummary,true);
+      await accept(raw,priceSummary,true,isOfficialUrl);
+      await refreshDue();
       render(true);
     });
   }
-  function observe(raw, priceSummary) {
+  function observe(raw, priceSummary, isOfficialUrl) {
     if (!opened) return;
     return queue(async () => {
       if (!db) return;
-      await accept(raw,priceSummary,false);
+      await accept(raw,priceSummary,false,isOfficialUrl);
+      await refreshDue();
       render(true);
     });
   }
@@ -477,14 +605,20 @@ function bindLocalPanel(document, {factory, crypto}) {
     node('panel').hidden=true;
     node('open').setAttribute('aria-expanded','false');
   }
-  return {activate,observe,suspend,hasSnapshot:()=>Boolean(snapshot?.catalog)};
+  function foreground() {
+    if (visible()) return queue(refreshDue);
+  }
+  // No periodic background task, permission request, push or OS alarms.
+  view?.addEventListener('pageshow',foreground);
+  if (view) document.addEventListener('visibilitychange',foreground);
+  return {activate,observe,suspend,foreground,hasSnapshot:()=>Boolean(snapshot?.catalog)};
 }
 if (typeof module !== 'undefined' && module.exports)
-  module.exports.v3Local={openDB,getLocal,commitVersion,savePersonal,projectFormalRows,bindLocalPanel};
+  module.exports.v3Local={openDB,getLocal,commitVersion,savePersonal,projectFormalRows,bindLocalPanel,scanReminders};
 if (root && typeof document !== 'undefined' && document.getElementById('v3-local-panel')) {
   let factory, crypto;
   try { factory=root.indexedDB; crypto=root.crypto; } catch { /* unsupported storage mode */ }
-  root.EventRadarV3Local=bindLocalPanel(document,{factory,crypto});
+  root.EventRadarV3Local=bindLocalPanel(document,{factory,crypto,view:root});
 }
 })(typeof window === "undefined" ? null : window);
 
@@ -493,9 +627,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-3";
-  const htmlSha = "4f583ca3a6ea1e1dc8ab51eab81215efb61f99c85303366e5af667b6436aa646";
-  const jsSha = "d232f459433e0db14915cbcfca441f191ff869d1cabba3e284903b46ec597e11";
+  const version = "ER-V3-G04-4";
+  const htmlSha = "c63e4bd87eee374752b9918d7428c0ab523f51854d54889c719d3836aee75e35";
+  const jsSha = "216d7c1e1d01415fba7ac55bca946ab9f82cacae64ec355bd80010f4536ff485";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -507,7 +641,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const cachedScriptTag = '<script src="'+scriptName+'" defer></script>';
   const workerName = 'pwa-freshness.js?v3_offline_worker=' + version;
   // The only older registration actually built by the prior Drafts.
-  const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1'];
+  const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;

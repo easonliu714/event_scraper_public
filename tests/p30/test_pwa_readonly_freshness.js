@@ -49,7 +49,7 @@ function browserContext(clock, fetch) {
   };
   const createNode = () => ({
     innerHTML: "", textContent: "", value: "", style: {},
-    append() {}, replaceChildren() {}, addEventListener() {}, setAttribute() {}
+    append() {}, replaceChildren(...children) { this.children=children; }, addEventListener() {}, setAttribute() {}
   });
   const document = {
     visibilityState: "visible",
@@ -365,6 +365,7 @@ function testFactory() {
   };
   return {
     opens:()=>opens, rejectNextWrite:()=>{ rejectWrite=true; },
+    databases:async()=>opens ? [{name:"eventradar-pwa-v3-draft-local-v1",version:1}] : [],
     open(name,version) {
       opens++;
       assert.equal(name,"eventradar-pwa-v3-draft-local-v1");
@@ -430,6 +431,107 @@ async function testLocalV3() {
   offline.suspend();
   assert.equal(ui.nodes.get("v3-local-panel").hidden,true);
   console.log("PASS V3_G04_LOCAL_OPT_IN_ATOMIC_CATALOG_LKG_AND_PERSONAL_MARKS");
+}
+
+
+async function testLocalDueReminders() {
+  const {openDB,getLocal,commitVersion,savePersonal,scanReminders,projectFormalRows,bindLocalPanel}=
+    require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  const official="https://fixture.invalid/program/1";
+  const source=u=>u===official;
+  const price=()=>"";
+  const start="2030-01-06T19:30:00+08:00", sale="2030-01-05T12:00:00+08:00";
+  const observed="2030-01-04T12:00:00+08:00", now=Date.parse(observed);
+  const showReceipt={role:"EVENT_SHOW_START",decision:"ACCEPTED",source:official,source_url:official,event_id:"1",
+    value:start,observed_at:observed};
+  const saleReceipt={role:"SALE_START",decision:"GOLDEN_ACCEPTED",source:official,value:sale,observed_at:observed};
+  const item={published:true,formal_field_pass:true,golden_accepted:true,url:official,platform:"fixture",
+    source_event_id:"1",title:"提醒樣本",location:"臺北市",type:"展覽",date:start,scraped_at:observed,
+    _formal_field_evidence:{date:showReceipt},detail_evidence:[saleReceipt]};
+  const projection=(x,s=source)=>projectFormalRows([x],price,s);
+  const row=projection(item).rows[0];
+  const show={kind:"show",at:Date.parse(start)}, ticket={kind:"sale",at:Date.parse(sale)};
+  assert.deepEqual(row.reminders,[show,ticket]);
+  assert.deepEqual(projection({...item,published:false}).rows[0].reminders,[]);
+  assert.deepEqual(projection({...item,formal_field_pass:false}).rows[0].reminders,[]);
+  assert.deepEqual(projection(item,()=>false).rows[0].reminders,[]);
+  assert.throws(()=>projection({...item,_candidate:true}),/候選資料/);
+  for (const date of ["2030-01-06","2030-01-06 19:30","2030-01-06T19:30",
+    "2030-02-30T19:30:00Z","2030-01-06T19:30-00:00","2030-01-06T19:30+14:59"]) {
+    assert.deepEqual(projection({...item,date,_formal_field_evidence:{date:{...showReceipt,value:date}},
+      detail_evidence:[{...saleReceipt,value:date}]}).rows[0].reminders,[],date);
+  }
+  for (const receipt of [{...showReceipt,event_id:"other"},{...showReceipt,source_url:"https://other.invalid/"},
+    {...showReceipt,role:"VENUE_EVENT_DATE"},{...showReceipt,decision:"REVIEW"},
+    {...showReceipt,observed_at:"2030-01-04"}])
+    assert.deepEqual(projection({...item,_formal_field_evidence:{date:receipt}}).rows[0].reminders,[ticket]);
+  for (const other of [{...saleReceipt,value:"2030-01-05T13:00:00+08:00"},{...saleReceipt,value:"日期待確認"},
+    {...saleReceipt,source:"https://other.invalid/"}]) {
+    assert.deepEqual(projection({...item,detail_evidence:[saleReceipt,other]}).rows[0].reminders,[show]);
+  }
+  assert.deepEqual(projection({...item,golden_accepted:false}).rows[0].reminders,[show]);
+  const key=p=>JSON.stringify(["reminder",row.id,p.kind,p.at]);
+  const f=testFactory(), db=await openDB(f);
+  await commitVersion(db,{...projection(item),version:"original"},null,now);
+  const mark=(p,enabled=true)=>({type:"reminder",id:row.id,source:official,key:key(p),enabled});
+  const past=await scanReminders(db,ticket.at+1000);
+  assert.deepEqual(past.persona.notices,{},"qualified is not opted in");
+  await assert.rejects(savePersonal(db,mark(ticket),ticket.at),/到期/);
+  await assert.rejects(savePersonal(db,{...mark(show),source:"https://other.invalid/"},now),/來源/);
+  await savePersonal(db,mark(show),now);
+  await savePersonal(db,mark(ticket),now);
+  await savePersonal(db,mark(show,false),now);
+  assert.equal(Object.keys((await getLocal(db)).persona.reminders).length,1);
+  const d2=await openDB(f);
+  assert.deepEqual((await scanReminders(d2,ticket.at-1)).persona.notices,{});
+  f.rejectNextWrite();
+  await assert.rejects(scanReminders(d2,ticket.at),/quota/);
+  assert.ok((await getLocal(db)).persona.reminders[key(ticket)],"abort cannot spend a due reminder");
+  const due=await scanReminders(d2,ticket.at);
+  assert.equal(due.persona.notices[key(ticket)].kind,"sale");
+  assert.equal(due.persona.reminders[key(ticket)],undefined);
+  await savePersonal(db,{type:"noticeRead",id:key(ticket)},ticket.at);
+  assert.equal((await scanReminders(d2,ticket.at+1)).persona.notices[key(ticket)].read,true);
+  assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1);
+  await savePersonal(db,mark(show),ticket.at);
+  const changed="2030-01-06T21:00:00+08:00", edited=projection({...item,date:changed,
+    scraped_at:"2030-01-05T13:00:00+08:00",_formal_field_evidence:{date:{...showReceipt,value:changed}}});
+  await commitVersion(db,{...edited,version:"changed"},"original",ticket.at);
+  assert.equal(Object.keys((await scanReminders(d2,show.at)).persona.reminders).length,0,"revised time cancels older intent");
+  assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1,"no inferred replacement reminder");
+  const editPoint={kind:"show",at:Date.parse(changed)};
+  await savePersonal(db,mark(editPoint),show.at);
+  assert.equal(Object.keys((await scanReminders(db,editPoint.at+86400001)).persona.reminders).length,0);
+  assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1,"old reminders expire, don't fire");
+  assert.equal((await getLocal(db)).catalog.version,"changed","reminders do not write catalog");
+
+  // The actual binding keeps a non-opted profile untouched and a returning
+  // foreground profile can see its due badge without re-opening the panel.
+  let testNow=now;
+  const ui=browserContext(makeClock(),()=>assert.fail("reminders must not fetch"));
+  const local=testFactory();
+  const opts={factory:local,crypto:webcrypto,view:{addEventListener() {}},clock:()=>testNow};
+  ui.context.document.visibilityState="visible";
+  const panel=bindLocalPanel(ui.context.document,opts);
+  await panel.foreground();
+  assert.equal(local.opens(),0);
+  await panel.activate([item],price,source);
+  const uiDB=await openDB(local);
+  await savePersonal(uiDB,mark(ticket),testNow);
+  panel.suspend();
+  testNow=ticket.at;
+  ui.context.document.visibilityState="hidden";
+  const reopened=bindLocalPanel(ui.context.document,opts);
+  await reopened.foreground();
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,0,"hidden never fires");
+  ui.context.document.visibilityState="visible";
+  await reopened.foreground();
+  assert.match(ui.nodes.get("v3-local-reminder-count").textContent,/1 筆未讀/);
+  await reopened.activate(null,price,source);
+  assert.match(ui.nodes.get("v3-local-inbox").children[0].textContent,/售票開始提醒/);
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1);
+  console.log("PASS V3_G05_EXACT_FOREGROUND_LOCAL_REMINDER_LIFECYCLE");
 }
 
 
@@ -827,6 +929,7 @@ async function main() {
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);
   await testLocalV3();
+  await testLocalDueReminders();
   await testOfflineColdShell(html,js);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
 }
