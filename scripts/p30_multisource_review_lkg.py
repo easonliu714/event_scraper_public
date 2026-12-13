@@ -3298,10 +3298,13 @@ class FirstCapturePlan:
     list_url: str
     detail_prefix: str | None = None
     minimum_interval: int = MIN_INTERVAL
+    alias_keys: tuple[str, ...] = ()
 
     def stages(self):
         _gov_od_require(isinstance(self.dataset, str) and _gov_od_DATASET.fullmatch(self.dataset)
                  and not any(part in BLOCKED_DATASETS for part in re.split(r"[._:-]", self.dataset))
+                 and type(self.alias_keys) is tuple and len(self.alias_keys) <= 34
+                 and all(type(k) is str and _gov_od_DATASET.fullmatch(k) for k in self.alias_keys)
                  and _gov_od_digest(self.manifest_sha256) and type(self.minimum_interval) is int
                  and self.minimum_interval >= MIN_INTERVAL, "OD_MANIFEST_HOLD")
         data_host = _gov_od_host(self.list_url)
@@ -3320,7 +3323,10 @@ class FirstCapturePlan:
         return stages
 
     def identity_hash(self):
-        return _gov_od_hash([self.dataset, self.manifest_sha256, self.minimum_interval, self.stages()])
+        parts = [self.dataset, self.manifest_sha256, self.minimum_interval, self.stages()]
+        if self.alias_keys:
+            parts.append(self.alias_keys)
+        return _gov_od_hash(parts)
 
 
 _OD_REGISTRY_KIND = "EVENTRADAR_GOV_OD_LIST_REGISTRY_V1"
@@ -3407,11 +3413,53 @@ def validate_government_open_data_registry(raw, expected_sha256):
         _gov_od_require(identity not in endpoints,"OD_REGISTRY_SHARED_PAYLOAD_HOLD")
         endpoints.add(identity)
         plan=FirstCapturePlan(stable,_gov_od_hash(entry),endpoint,
-                              minimum_interval=entry["minimum_interval"])
+                              minimum_interval=entry["minimum_interval"], alias_keys=tuple(names[1:]))
         plan.stages()
         plans[stable]=plan
         aliases.update({n:stable for n in names})
     return plans, aliases
+
+
+def _gov_od_history_rows(raw, expected_pin):
+    """Validate the independently pinned archive projection, not the originals.
+
+    An upper bound must come from the verifier, never from the local clock.
+    Missing bounds keep even known debits in the safety window indefinitely.
+    Archive and alias completeness are still external acceptance conditions.
+    """
+    _gov_od_require(type(raw) is bytes and 0 < len(raw) <= 65536
+                    and _gov_od_digest(expected_pin)
+                    and hashlib.sha256(raw).hexdigest() == expected_pin,
+                    "OD_HISTORY_PIN_HOLD")
+    doc = _ce_json(raw)
+    _gov_od_require(type(doc) is dict and set(doc) == {"kind", "entries"}
+                    and doc["kind"] == "EVENTRADAR_OD_HISTORY_V1"
+                    and type(doc["entries"]) is list and 3 <= len(doc["entries"]) <= 128,
+                    "OD_HISTORY_FORMAT_HOLD")
+    rows, used_aliases = {}, set()
+    for row in doc["entries"]:
+        _gov_od_require(type(row) is dict and set(row) == {
+            "dataset", "aliases", "host", "count", "upper", "receipt"}, "OD_HISTORY_FORMAT_HOLD")
+        d, aliases, host, count, upper, receipt = (row[k] for k in
+            ("dataset", "aliases", "host", "count", "upper", "receipt"))
+        _gov_od_require(type(aliases) is list and len(aliases) <= 32
+                        and all(type(a) is str and _gov_od_DATASET.fullmatch(a)
+                                for a in [d, *aliases])
+                        and len(set([d, *aliases])) == len(aliases) + 1
+                        and used_aliases.isdisjoint([d, *aliases])
+                        and (host is None or (type(host) is str and (host in BLOCKED_HOSTS or _gov_od_ORIGIN.fullmatch(host))))
+                        and (upper is None or (type(upper) is int and 0 < upper <= 2**63-1))
+                        and ((count is None and host is None and receipt is None)
+                             or (type(count) is int and 1 <= count <= 4 and host is not None
+                                 and _gov_od_digest(receipt))), "OD_HISTORY_FORMAT_HOLD")
+        used_aliases.update([d, *aliases])
+        rows[d] = row
+    _gov_od_require(BLOCKED_DATASETS <= rows.keys()
+                    and rows["tainex"]["count"] is None
+                    and rows["7778"]["count"] == rows["123038"]["count"] == 1
+                    and rows["7778"]["host"] == "media.taiwan.net.tw"
+                    and rows["123038"]["host"] == "data.ntpc.gov.tw", "OD_HISTORY_COVERAGE_HOLD")
+    return tuple(rows.values())
 
 
 class GovOpenDataLedger:
@@ -3423,12 +3471,19 @@ class GovOpenDataLedger:
     a future independently validated disposition exists. No restore/replay API.
     """
 
-    def __init__(self, root, activation, *, bootstrap_offline=False, expected_id=None):
+    def __init__(self, root, activation, *, bootstrap_offline=False, expected_id=None,
+                 history_payload=None, expected_history_pin=None):
         try:
             import fcntl
         except ImportError as exc:
             raise ValueError("OD_SINGLE_EXECUTOR_LOCK_UNAVAILABLE") from exc
         _gov_od_require(isinstance(activation, PilotActivation), "OD_NOT_ACTIVE")
+        self._history_pin = expected_history_pin
+        if history_payload is not None or expected_history_pin is not None:
+            _gov_od_require(bootstrap_offline is (history_payload is not None)
+                            and _gov_od_digest(expected_history_pin), "OD_HISTORY_PIN_HOLD")
+            if bootstrap_offline:
+                _gov_od_history_rows(history_payload, expected_history_pin)
         self._activation = activation
         pin = activation.receipt_hash()
         root = Path(root).absolute()
@@ -3483,14 +3538,22 @@ class GovOpenDataLedger:
                     PRAGMA user_version=2;
                 """)
                 expected_id = secrets.token_hex(32)
+                self._db.execute("BEGIN IMMEDIATE")
+                if history_payload is not None:
+                    self._db.execute("CREATE TABLE retired_history (id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL)")
+                    self._db.execute("INSERT INTO retired_history VALUES (1,?)", (history_payload,))
+                    self._db.execute("PRAGMA user_version=3")
                 self._db.execute("INSERT INTO meta VALUES (1,?,?,?)", (expected_id, pin, fingerprint))
-            _gov_od_require(self._db.execute("PRAGMA user_version").fetchone() == (2,),
+                self._db.commit()
+            _gov_od_require(self._db.execute("PRAGMA user_version").fetchone()
+                            == (3 if self._history_pin is not None else 2,),
                             "OD_LEDGER_SCHEMA_READBACK_REQUIRED_HOLD")
             meta = self._db.execute("SELECT ledger_id,activation_pin,root_pin FROM meta WHERE singleton=1").fetchone()
             _gov_od_require(meta == (expected_id, pin, fingerprint)
                      and self._db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
                      and self._db.execute("PRAGMA quick_check").fetchone() == ("ok",),
                      "OD_LEDGER_IDENTITY_OR_INTEGRITY_HOLD")
+            self._retired_history()
             self.ledger_id = expected_id
             self._session = secrets.token_hex(32)
             _tainex_sync_directory(root)
@@ -3535,6 +3598,34 @@ class GovOpenDataLedger:
                     FROM intents ORDER BY serial
                 """)]
 
+    def _retired_history(self):
+        if self._history_pin is None:
+            return ()
+        try:
+            payload = self._db.execute("SELECT payload FROM retired_history WHERE id=1").fetchone()
+        except sqlite3.DatabaseError as exc:
+            raise ValueError("OD_HISTORY_READBACK_HOLD") from exc
+        _gov_od_require(payload is not None, "OD_HISTORY_READBACK_HOLD")
+        return _gov_od_history_rows(payload[0], self._history_pin)
+
+    def _historical_quota(self, plan, host, lower):
+        rows = self._retired_history()
+        keys = {plan.dataset, *plan.alias_keys}
+        for row in rows:
+            # Frozen identifiers never age out; quota debits do.
+            _gov_od_require(keys.isdisjoint([row["dataset"], *row["aliases"]]),
+                            "OD_HISTORY_NEVER_RERUN_HOLD")
+            upper, count = row["upper"], row["count"]
+            _gov_od_require(upper is not None, "OD_HISTORY_TIME_UNVERIFIED_HOLD")
+            _gov_od_require(count is not None or upper <= lower-7*DAY,
+                            "OD_HISTORY_UNKNOWN_QUOTA_HOLD")
+            _gov_od_require(lower >= upper + plan.minimum_interval, "OD_HISTORY_DELAY_HOLD")
+        return (
+            sum(r["count"] or 0 for r in rows if r["upper"] > lower-DAY),
+            sum(r["count"] or 0 for r in rows if r["upper"] > lower-7*DAY),
+            sum(r["count"] or 0 for r in rows if r["host"] == host and r["upper"] > lower-DAY),
+        )
+
     def claim_pending(self, *, plan, seq, clock, detail_id=None):
         _gov_od_require(isinstance(plan, FirstCapturePlan) and isinstance(clock, TrustedClockBounds)
                  and type(seq) is int, "OD_BAD_INTENT")
@@ -3555,6 +3646,7 @@ class GovOpenDataLedger:
         db = self._db
         db.execute("BEGIN IMMEDIATE")
         try:
+            old_24, old_7, old_host = self._historical_quota(plan, host, clock.lower)
             last = db.execute("""
                 SELECT dataset,seq,manifest_pin,session,possible_upper,completed_upper,proceed,min_gap
                 FROM intents ORDER BY serial DESC LIMIT 1
@@ -3600,7 +3692,8 @@ class GovOpenDataLedger:
                              AS latest_possible, host FROM intents)
                 WHERE latest_possible > ?
             """, (clock.lower-DAY, clock.lower-DAY, host, clock.lower-7*DAY)).fetchone()
-            _gov_od_require(c_24 < MAX_GLOBAL_24H and c_7 < MAX_GLOBAL_7D and c_host < MAX_HOST_24H,
+            _gov_od_require(c_24 + old_24 < MAX_GLOBAL_24H and c_7 + old_7 < MAX_GLOBAL_7D
+                            and c_host + old_host < MAX_HOST_24H,
                      "OD_ROLLING_QUOTA_HOLD")
             db.execute("""
                 INSERT INTO intents(dataset,seq,manifest_pin,session,role,host,url,possible_upper,min_gap)

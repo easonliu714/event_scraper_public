@@ -3079,3 +3079,79 @@ class MobileV3PinnedRecovery(unittest.TestCase):
                     c.reconcile_mobile_lab_backup(copied,pin,"f"*64)
             finally:
                 os.umask(umask)
+
+
+class MobileV3RetiredHistory(unittest.TestCase):
+    def packet(self, *, unknown_upper=ACT.effective_at-7*DAY, extra=()):
+        stamp = ACT.effective_at-100
+        entries = [
+            dict(dataset="7778", aliases=["oldtourism-list"], host="media.taiwan.net.tw",
+                 count=1, upper=stamp, receipt="a"*64),
+            dict(dataset="123038", aliases=["oldntpc-list"], host="data.ntpc.gov.tw",
+                 count=1, upper=stamp, receipt="b"*64),
+            dict(dataset="tainex", aliases=[], host=None, count=None, upper=unknown_upper, receipt=None),
+            *extra,
+        ]
+        raw = json.dumps({"kind":"EVENTRADAR_OD_HISTORY_V1","entries":entries}).encode()
+        return raw, hashlib.sha256(raw).hexdigest()
+
+    def test_independent_pin_required_on_reopen_and_alias_never_ages_out(self):
+        raw, anchor = self.packet()
+        with tempfile.TemporaryDirectory() as root:
+            with GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw,
+                                   expected_history_pin=anchor) as ledger:
+                ledger_id = ledger.ledger_id
+            with self.assertRaisesRegex(ValueError, "OD_LEDGER_SCHEMA"):
+                GovOpenDataLedger(root, ACT, expected_id=ledger_id)
+            with self.assertRaisesRegex(ValueError, "OD_HISTORY_PIN"):
+                GovOpenDataLedger(root, ACT, expected_id=ledger_id, expected_history_pin="f"*64)
+            with GovOpenDataLedger(root, ACT, expected_id=ledger_id, expected_history_pin=anchor) as ledger:
+                alias = FirstCapturePlan("gov:999", "d"*64, "https://elsewhere.gov.tw/api",
+                                         alias_keys=("oldntpc-list",))
+                with self.assertRaisesRegex(ValueError, "OD_HISTORY_NEVER_RERUN"):
+                    ledger.claim_pending(plan=alias, seq=0, clock=C(8*DAY))
+                self.assertEqual(ledger.readback(), [])
+
+    def test_unknown_charge_is_not_zero_and_rolls_only_at_verified_seven_day_edge(self):
+        for upper, reason in ((None, "TIME_UNVERIFIED"), (ACT.effective_at-7*DAY+1, "UNKNOWN_QUOTA")):
+            with self.subTest(upper=upper), tempfile.TemporaryDirectory() as root:
+                raw, anchor = self.packet(unknown_upper=upper)
+                with GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw,
+                                       expected_history_pin=anchor) as ledger:
+                    with self.assertRaisesRegex(ValueError, "OD_HISTORY_"+reason):
+                        ledger.claim_pending(plan=P(1), seq=0, clock=C(0))
+                    self.assertEqual(ledger.readback(), [])
+                    if upper is not None:
+                        claim = ledger.claim_pending(plan=P(1), seq=0, clock=C(1))
+                        self.assertFalse(claim["production_authority"])
+
+    def test_old_and_new_host_debits_share_same_rolling_quota_transaction(self):
+        row = dict(dataset="closed-other", aliases=[], host="same.gov.tw", count=4,
+                   upper=ACT.effective_at-100, receipt="c"*64)
+        raw, anchor = self.packet(extra=[row])
+        with tempfile.TemporaryDirectory() as root:
+            with GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw,
+                                   expected_history_pin=anchor) as ledger:
+                with self.assertRaisesRegex(ValueError, "OD_ROLLING_QUOTA"):
+                    ledger.claim_pending(plan=P(1, host="same.gov.tw"), seq=0, clock=C(DAY-101))
+                self.assertEqual(ledger.readback(), [])
+                ledger.claim_pending(plan=P(1, host="same.gov.tw"), seq=0, clock=C(DAY-100))
+                self.assertEqual(ledger.readback()[0]["state"], "PENDING")
+                ledger_id = ledger.ledger_id
+            with GovOpenDataLedger(root, ACT, expected_id=ledger_id, expected_history_pin=anchor) as ledger:
+                with self.assertRaisesRegex(ValueError, "OD_UNCERTAIN_NO_REPLAY"):
+                    ledger.claim_pending(plan=P(2), seq=0, clock=C(DAY))
+
+    def test_missing_or_mutated_history_does_not_create_or_allow_a_clean_journal(self):
+        raw, anchor = self.packet()
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(ValueError, "OD_HISTORY_PIN"):
+                GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw+b" ",
+                                  expected_history_pin=anchor)
+            self.assertFalse((Path(root)/"od-ledger.db").exists())
+            with GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw,
+                                   expected_history_pin=anchor) as ledger:
+                ledger._db.execute("DELETE FROM retired_history")
+                with self.assertRaisesRegex(ValueError, "OD_HISTORY_READBACK"):
+                    ledger.claim_pending(plan=P(1), seq=0, clock=C(0))
+                self.assertEqual(ledger.readback(), [])
