@@ -440,8 +440,9 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const workerURL=app+"?v3_offline_worker=1";
+  const legacyWorkerURL=app+"?v3_offline_worker=1";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
+  const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
   const {webcrypto,createHash}=require("node:crypto");
   const key=base+"__eventradar_v3_offline_pair__/"+version;
@@ -615,19 +616,28 @@ async function testOfflineColdShell(html,js) {
   doc.currentScript={src:app};
   online.location={href:index};
   online.isSecureContext=true;
-  online.caches=caches;
-  let clicked, registrations=0, foreign=false;
+  let clicked, registrations=0, cacheReads=0, foreignURL=null, activation="current", reg;
+  online.caches={async match(...args) {
+    cacheReads++;
+    const record=await caches.match(...args);
+    if (activation==="changed-during-cache-read") reg.waiting={scriptURL:workerURL,state:"installed"};
+    return record;
+  }};
   doc.getElementById("v3-offline-enable").addEventListener=(type,fn)=>{
     assert.equal(type,"click");clicked=fn;
   };
   online.navigator={serviceWorker:{
     async getRegistration(){
-      return foreign ? {scope:base,active:{scriptURL:base+"other-worker.js"}} : undefined;
+      if (foreignURL) return {scope:base,active:{scriptURL:foreignURL,state:"activated"}};
+      if (activation==="waiting") return {scope:base,active:{scriptURL:legacyWorkerURL,state:"activated"}};
+      return undefined;
     },
     async register(url,options){
       registrations++;
       assert.equal(url,workerURL);assert.equal(options.scope,base);
-      return {scope:base,active:{scriptURL:url,state:"activated"}};
+      reg=activation==="waiting" ? {scope:base,active:{scriptURL:legacyWorkerURL,state:"activated"},
+        waiting:{scriptURL:url,state:"installed"}} : {scope:base,active:{scriptURL:url,state:"activated"}};
+      return reg;
     }
   }};
   optin.context.TextDecoder=TextDecoder;
@@ -638,12 +648,26 @@ async function testOfflineColdShell(html,js) {
   await clicked();
   assert.equal(registrations,0,"must have a saved snapshot");
   online.EventRadarV3Local.hasSnapshot=()=>true;
-  foreign=true;
+  for (const url of [base+"other-worker.js",legacyWorkerURL+"&other=1",app+"?v3_offline_worker=ER-V3-G04-999"]) {
+    foreignURL=url;
+    await clicked();
+    assert.equal(registrations,0,"must not replace a foreign or unknown later worker");
+  }
+  foreignURL=null;
+  // The new release's valid shell is already staged, but the actual active
+  // controller is the legacy worker. This must not become ready.
+  activation="waiting";
+  assert.equal(held.get(name+"\0"+key),original);
   await clicked();
-  assert.equal(registrations,0,"must not replace an incumbent foreign worker");
-  foreign=false;
+  assert.equal(registrations,1,"allow the single exact legacy project URL to upgrade");
+  assert.equal(cacheReads,0,"staged cache does not certify a waiting worker");
+  assert.match(optin.nodes.get("v3-offline-status").textContent,/尚未啟用/);
+  activation="changed-during-cache-read";
   await clicked();
-  assert.equal(registrations,1);
+  assert.match(optin.nodes.get("v3-offline-status").textContent,/尚未啟用/);
+  activation="current";
+  await clicked();
+  assert.equal(registrations,3);
   assert.match(optin.nodes.get("v3-offline-status").textContent,/已準備離線開啟/);
   held.delete(name+"\0"+key);
   await clicked();

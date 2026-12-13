@@ -493,9 +493,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-2";
-  const htmlSha = "cbb295538607f64b3150e7626bbbaa6ce25d3d6182bf7c812dc0e6520c12b528";
-  const jsSha = "1d95d5c239a9230881c4e7b92b5dfd597e46925ef4806c88a93a5a88c0d002a0";
+  const version = "ER-V3-G04-3";
+  const htmlSha = "4f583ca3a6ea1e1dc8ab51eab81215efb61f99c85303366e5af667b6436aa646";
+  const jsSha = "d232f459433e0db14915cbcfca441f191ff869d1cabba3e284903b46ec597e11";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -505,7 +505,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const manifestTag = '<link rel="manifest" href="manifest.json">';
   const scriptName = 'pwa-freshness.js?v3_offline_shell=' + version + '.' + jsSha;
   const cachedScriptTag = '<script src="'+scriptName+'" defer></script>';
-  const workerName = 'pwa-freshness.js?v3_offline_worker=1';
+  const workerName = 'pwa-freshness.js?v3_offline_worker=' + version;
+  // The only older registration actually built by the prior Drafts.
+  const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -648,19 +650,22 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
       (page.pathname!==scope.pathname && page.pathname!==new URL("index.html",scope).pathname)) return;
   el("controls").hidden=false;
   const expected=new URL(workerName,scope).href;
-  const ready = async registration => {
+  const ownedWorkerURLs=new Set([expected,...legacyWorkerNames.map(name=>new URL(name,scope).href)]);
+  const isConfirmed=registration=>registration.scope===scope.href &&
+    registration.active?.scriptURL===expected && registration.active.state==="activated" &&
+    !registration.installing && !registration.waiting;
+  const ACTIVATION_PENDING="OFFLINE_SHELL_ACTIVATION_PENDING";
+  const ready=async registration=>{
     if (registration.scope!==scope.href) throw new Error("OFFLINE_SHELL_SCOPE_MISMATCH");
-    const active = () => registration.active?.scriptURL===expected &&
-      registration.active.state==="activated";
-    if (active()) return;
-    // ServiceWorkerContainer.ready can identify a parent/sibling registration;
-    // observe this exact fixed registration instead, with a bounded wait.
-    for (let retry=0;retry<40;retry++) {
+    // The previous worker might control this exact page. Do not force
+    // activation and do not mistake a staged cache for a serving worker.
+    for (let retry=0;!isConfirmed(registration)&&retry<40;retry++) {
+      if (registration.waiting && registration.active) throw new Error(ACTIVATION_PENDING);
+      if (!registration.installing && !registration.waiting && registration.active?.state!=="activating")
+        throw new Error("OFFLINE_SHELL_NOT_ACTIVE");
       await new Promise(resolve=>setTimeout(resolve,250));
-      if (active()) return;
-      if (!registration.installing && !registration.waiting && registration.active?.state!=="activating") break;
     }
-    throw new Error("OFFLINE_SHELL_NOT_ACTIVE");
+    if (!isConfirmed(registration)) throw new Error(ACTIVATION_PENDING);
   };
   el("enable").addEventListener("click",async()=>{
     if (!root.EventRadarV3Local?.hasSnapshot()) {
@@ -672,17 +677,21 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     try {
       el("status").textContent="正在準備離線啟動畫面…";
       const incumbent=await sw.getRegistration(scope.href);
-      if (incumbent?.scope===scope.href &&
-          [incumbent.active,incumbent.waiting,incumbent.installing].some(w=>w && w.scriptURL!==expected))
+      if (incumbent?.scope===scope.href && [incumbent.active,incumbent.waiting,incumbent.installing]
+          .some(w=>w && !ownedWorkerURLs.has(w.scriptURL)))
         throw new Error("OFFLINE_SHELL_FOREIGN_REGISTRATION");
-      await ready(await sw.register(expected,{scope:scope.href,updateViaCache:"none"}));
+      const registration=await sw.register(expected,{scope:scope.href,updateViaCache:"none"});
+      await ready(registration);
       const {storageKey,cacheName}=bindingOf(scope);
       const record=await root.caches?.match(storageKey,{cacheName});
       if (!record || !await validPair(JSON.parse(await boundedText(record,storedLimit))))
         throw new Error("OFFLINE_SHELL_CACHE_MISSING");
+      if (!isConfirmed(registration)) throw new Error(ACTIVATION_PENDING);
       el("status").textContent="已準備離線開啟；只讀取本機快照，不代表活動是最新的。";
-    } catch {
-      el("status").textContent="離線啟動尚未就緒；不會刪除既有活動、收藏或偏好。";
+    } catch (error) {
+      el("status").textContent=error?.message===ACTIVATION_PENDING
+        ? "新離線畫面尚未啟用。請關閉此站所有分頁後重新開啟，再確認離線準備。"
+        : "離線啟動尚未就緒；不會刪除既有活動、收藏或偏好。";
     } finally { button.disabled=false; }
   });
 })(typeof window === "undefined" ? null : window,
