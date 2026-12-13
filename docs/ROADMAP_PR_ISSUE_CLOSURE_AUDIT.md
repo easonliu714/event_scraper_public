@@ -5565,3 +5565,9 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 
 - [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7656157603) exact `d78234baaa8243b0f042ebbad3102f3da93318c4` 只改既有 Source/Test；145 項阻網測試 PASS。[自然 CI 49001639684](https://github.com/easonliu714/event_scraper_public/actions/runs/49001639684) SUCCESS，Artifact 16628386668 ZIP／CRC／兩成員 SHA 獨立讀回，歷史 REVIEW 4→4。
 - 離線 Diff 以來源／活動鍵區分新增、欄位修訂、展示分組、已過期、未觀察。歷史版不改寫；摘要錯誤、缺來源或舊時間不提交。測試例新增 1、場地改 1、展示分組改 1，不計真活動。NEXT：候選預覽整合差異與實機材料；正式帳本、可信 UTC 及獨立簽章等候可驗證載體，90 天未起算。#7778/#123038 不重送，TaiNEX HOLD；無新原件、部署或發布。
+
+### 2026-12-13 08:50 台北｜#121340 候選到期修補與權威帳本評估
+
+- [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7663016075) exact `00a00d3b351d9562f977495eb4ef8beeaa3248c6` 只改既有 Source/Test 兩檔。#121340 有明確時區的活動到期即退出候選；僅日期者仍包含結束日。Adapter、隔離看板與 Diff 同步；原 LKG 不覆寫。
+- [既有自然 CI 49046969433](https://github.com/easonliu714/event_scraper_public/actions/runs/49046969433) 成功，Job `150866613506`、Artifact `16647930649`。ZIP、CRC、兩成員雜湊已核對，歷史 REVIEW 4→4。不重跑來源、不改正式資料、不部署或發布。
+- 政府 Open Data 90 天仍 `NOT_ACTIVE`。私有 GitHub Ruleset 非唯一方案；優先驗證固定唯一取證主機、持久本地 SQLite、獨立唯讀讀回與防倒退見證。下一步是單一無來源整合驗收設計：主機限定與拒絕接手、真重啟保留、原子扣額及 PENDING 不重送、可信 UTC 與獨立核對。未驗收不移轉執行權。#7778／#123038 保留 NEVER_RERUN，TaiNEX 保留 HOLD。
