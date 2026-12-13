@@ -10414,3 +10414,29 @@ NEXT：V3-G01 真實手機身分、持久獨立見證及可信時間仍須同一
 - #247 `80a215a6a7c00615f2bd631d825679b246bcde41` / [natural exact-head CI](https://github.com/easonliu714/event_scraper_public/actions/runs/49119680799) PASS / [Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7673818752).
 - Pinned private synthetic backup → immutable read-only SQLite copy → prior/current candidate feeds and derived title Diff → local ZIP with a checksum receipt. Live ledger and formal destinations are not opened.
 - One synthetic activity, zero real activities and zero official GET; DETAIL remains HOLD and price/showtimes stay UNKNOWN. Formal IndexedDB ingest rejects the candidate marker. No Android claim, no change to formal data or publication. NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION.
+
+
+### 2026-12-13 V3-G03 rollback and dual-agent acceptance boundaries
+
+The Owner-directed first dual-agent transaction (not an autonomous slot) produced #247 `cfddb819513337a9ea212da1692f6f99afeaf5b1`, scoped PASS only, [Checkpoint 7674503662](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7674503662). Exact-head natural CI 49124120818/job 151111865768 SUCCESS, artifact 16680009179 (independently verified historical REVIEW artifact bytes/member SHA; not the mobile bundle). Distinct implementation and verification tasks completed; Verification used logically read-only access, technical privilege isolation not established.
+
+The private isolated LKG file accepts only a bounded, externally SHA-pinned fixed synthetic bundle. The verified current-state SHA is required for current-to-prior rollback. Stale pins, malformed members or lock contention retain the prior verified state. Separate readback proves the selected local state. The release path is not wired to this file.
+
+A newly externally repinned, internally consistent ZIP can relabel well-shaped candidate-diff.current_snapshot because the ZIP lacks SQLite preimage/pins. It verifies fixed synthetic feeds/custody under an already trusted external ZIP pin, not independent source DB snapshot identity. NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION. No real activity, official source GET, Claim, deployment or publication.
+
+Continue V3-G01 only with verifiable external-authority prerequisites; otherwise rotate to V3-G04 isolated offline cold start without repeating the accepted indexed snapshot case.
+
+| R | Gate / dependencies | Component and readiness criteria | Evidence and acceptance boundary |
+| --- | --- | --- | --- |
+| R01 | V3-G01 #247 | Existing SQLite/WAL, PENDING, backup/reconcile Toolkit. Isolated restore and restart cannot resend. | Toolkit V2 isolated PASS; #247 22aaca0 / CI 49090523559. |
+| R02 | V3-G01 #247 · R01 | Core/Test signed clock, mobile proof, historical migration and unique entry. Fixed phone, protected latest witness, trusted UTC and history prove the same offline transaction before live entry. | Software rehearsal #247 d003403 only; formal phone authority HOLD. |
+| R03 | V3-G02 #247 · R02 | Existing LIST_ONLY adapters plus same-ID DETAIL and SQLite. One newly authorized legal source, matching original evidence and persistent SQLite. | No live source; valid LIST_ONLY can be retained, but not counted as complete same-ID DETAIL. |
+| R04 | V3-G02 #247 · R03 | Existing FIELD parser/adapter, identity grouping and attribution. Real activities, evidence-complete fields, lawful provenance and cross-source deduplication. | Offline/archived evidence only until formal authorized intake. |
+| R05 | V3-G03 #247 · R01, R02 for real data | scripts/p30_multisource_review_lkg.py and tests/p30/test_p30_multisource_review_lkg.py. Verified candidate ZIP, Diff and LKG rollback; corrupt input cannot replace verified candidate. | This Draft verifies synthetic scope; real source, Publisher and production rollback remain held. |
+| R06 | V3-G04 #249 · candidate feed | docs/pwa-freshness.js and tests/p30/test_pwa_readonly_freshness.js. Exclusive IndexedDB snapshot, offline persistence, cold start independently on Android. | #249 4bbc697 Android IndexedDB PASS; Service Worker offline cold start not accepted. |
+| R07 | V3-G04 #249 · R06 | Existing candidate UI, location/category filters, search, verified fare projection. Search, location/category, verified price, recommendations and sourced details; preferences stay on device. | Previously verified personal preferences only; remaining production detail and recommendation acceptance open. |
+| R08 | V3-G04/G05 #249 · R06, R07 | Existing favourites, read markers, local notice dedup; scheduling/notice centre to integrate. Activity and ticket time visibility plus local reminders and dedup. | Foreground/IndexedDB evidence only; no promised push or precise background delivery. |
+| R09 | V3-G05 #249 · R03–R08 | Existing Android candidate PWA and Termux Toolkit. Real legal event → candidate → Android detail/preferences/notification and loss-of-network recovery. | Device run for synthetic IndexedDB is not a real-event E2E PASS. |
+| R10 | V3-G05 #8 · R09 and separate Owner approval | Existing Pages/static data distribution and candidate release proof. Exact separately approved release, external readback and rehearsed rollback. | HARD_HOLD_NO_PUBLICATION; no main, merge, deploy or formal data writes. |
+| R11 | #8 existing Writer · first verified dual-agent handoff | Existing hourly observation and CP, role/task return receipts. 24 separate fixed slots; capture actual IDs/null, real progress, witnessed recovery and all failures. | Owner-initiated first round excluded; no backfill or additional Writer. |
+| R12 | #8 existing Gates · R02/R10 as applicable | Existing provenance/ledger/QC/LKG and incident records. Lawful source maintenance, field quality, failure repair and version rollback while keeping consumed grants. | No recurring source capture or publication privileges granted. |
