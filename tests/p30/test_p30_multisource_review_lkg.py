@@ -2397,6 +2397,39 @@ class TaipeiCity121340FileOnlyTest(unittest.TestCase):
             self.assertIn("未知／未知",html)
             self.assertIn("待驗（HOLD）",html)
 
+    def test_exact_end_expires_consistently_but_calendar_end_day_remains(self):
+        from scripts import p30_multisource_review_lkg as src
+        end = "2026-12-12T18:00:00+08:00"
+        payload = [self.row("timed", 活動結束時間=end),
+                   self.row("date", 活動開始時間="2026-12-12", 活動結束時間="2026-12-12")]
+        native = json.dumps(payload, ensure_ascii=False).encode()
+        before = src.utc("2026-12-12T09:59:59Z")
+        at_end = src.utc(self.stamp)
+
+        def review(as_of):
+            return src.taipei_city_121340_list_review(
+                raw=native, list_sha256=hashlib.sha256(native).hexdigest(), catalogue=self.source,
+                observed_at=before, as_of=as_of)
+
+        def board(candidate, moment):
+            raw = json.dumps(candidate).encode()
+            return src._build_open_data_review_board([(raw, hashlib.sha256(raw).hexdigest())], moment)
+
+        initial, current = review(before), review(at_end)
+        self.assertEqual(current["coverage"]["expired_rows"], 1)
+        self.assertEqual(current["coverage"]["candidate_rows"], 1)
+        old_board, new_board = board(initial, before), board(initial, at_end)
+        self.assertEqual(new_board["coverage"]["expired_rows"], 1)
+        self.assertEqual(new_board["cards"], board(current, at_end)["cards"])
+        self.assertEqual([m["source_event_id"] for c in new_board["cards"] for m in c["members"]], ["date"])
+        old_raw, new_raw = (json.dumps(v).encode() for v in (old_board, new_board))
+        diff = src.diff_open_data_review_boards(
+            prior_raw=old_raw, prior_sha256=hashlib.sha256(old_raw).hexdigest(),
+            candidate_raw=new_raw, candidate_sha256=hashlib.sha256(new_raw).hexdigest())
+        self.assertEqual(diff["counts"]["expired"], 1)
+        self.assertEqual(diff["counts"]["not_observed"], 0)
+        self.assertEqual(diff["lkg_action"], "RETAIN_PINNED_PRIOR")
+
     def test_unverified_envelope_or_overcap_or_empty_data_hold_last_known_good(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

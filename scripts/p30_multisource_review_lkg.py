@@ -1295,7 +1295,7 @@ def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of
             precision,start,end=_city121340_period(row.get("活動開始時間"),row.get("活動結束時間"))
             if end<start:
                 raise ValueError("CITY121340_INVERTED_PERIOD_HOLD")
-            end_day=end if precision=="LIST_CALENDAR_DAYS_ONLY" else end.astimezone(_TOURISM_TZ).date()
+            expired=(end<today if precision=="LIST_CALENDAR_DAYS_ONLY" else end<=as_of)
             period=True
         except (ValueError,OverflowError):
             period=False
@@ -1315,13 +1315,13 @@ def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of
                 blocked.add(key)
         else:
             accepted[key]=evidence
-        if end_day<today:
+        if expired:
             counts["expired_rows"]+=1
     blocked.update(set(accepted)&invalid_ids)
     out=[]
     for key,(title,location,precision,start,end) in sorted(accepted.items()):
         is_day=precision=="LIST_CALENDAR_DAYS_ONLY"
-        if key in blocked or (end if is_day else end.astimezone(_TOURISM_TZ).date())<today:
+        if key in blocked or (end<today if is_day else end<=as_of):
             continue
         suffix="date" if is_day else "at"
         row={"title":title,"location":location,"date":"未確認","price":"未確認","type":"活動",
@@ -1396,7 +1396,7 @@ def _od_board_catalogues():
     }
 
 
-def _od_board_row(row, source, today):
+def _od_board_row(row, source, as_of):
     code,catalogue,identity,attribution=source
     if not isinstance(row,dict) or not isinstance(row.get("_candidate"),dict):
         raise ValueError("OD_BOARD_ROW_SCHEMA_HOLD")
@@ -1427,7 +1427,9 @@ def _od_board_row(row, source, today):
         raise ValueError("OD_BOARD_PERIOD_ORDER_HOLD")
     member={"record_id":rc["record_id"],"source_event_id":source_id,"source_id":code,
             "catalogue":catalogue,"attribution":attribution,"license":_TOURISM_LICENSE}
-    if end_local<today:
+    expired=(end<=as_of if code=="TAIPEI121340" and precision=="LIST_TIMESTAMP_PERIOD_ONLY"
+             else end_local<as_of.astimezone(_TOURISM_TZ).date())
+    if expired:
         return member,None,None
     # Normalize only Unicode composition, case and whitespace; don't drop symbols
     # or words, fuzzy-match, or equate date-only periods with exact timestamps.
@@ -1443,7 +1445,6 @@ def _build_open_data_review_board(inputs, as_of):
     sources=_od_board_catalogues()
     if not isinstance(as_of,datetime) or as_of.utcoffset() is None or not 1<=len(inputs)<=len(sources):
         raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
-    today=as_of.astimezone(_TOURISM_TZ).date()
     groups,seen,source_ids,digests={},set(),set(),[]
     expired=0
     for raw,digest in inputs:
@@ -1469,7 +1470,7 @@ def _build_open_data_review_board(inputs, as_of):
         source_ids.add(source[0])
         digests.append({"source_id":source[0],"snapshot_sha256":digest,"list_sha256":document["list_sha256"]})
         for row in rows:
-            member,key,card=_od_board_row(row,source,today)
+            member,key,card=_od_board_row(row,source,as_of)
             if member["record_id"] in seen:
                 raise ValueError("OD_BOARD_DUPLICATE_RECORD_ID_HOLD")
             seen.add(member["record_id"])
@@ -1712,6 +1713,8 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
             period_end=a[1][3]
             expired=(_ce_day(period_end) if a[1][-1]=="LIST_CALENDAR_DAYS_ONLY"
                      else utc(period_end).astimezone(_TOURISM_TZ).date())<day
+            if a[0]=="TAIPEI121340" and a[1][-1]=="LIST_TIMESTAMP_PERIOD_ONLY":
+                expired=utc(period_end)<=now
             state="expired" if expired else "not_observed"
             row={"record_id":key,"source_id":a[0],"state":
                  "EXPIRED_BY_PRIOR_PERIOD" if expired else "NOT_OBSERVED_RETAIN_LKG_REVIEW"}
