@@ -5571,3 +5571,21 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 - [#247 CP](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7663016075) exact `00a00d3b351d9562f977495eb4ef8beeaa3248c6` 只改既有 Source/Test 兩檔。#121340 有明確時區的活動到期即退出候選；僅日期者仍包含結束日。Adapter、隔離看板與 Diff 同步；原 LKG 不覆寫。
 - [既有自然 CI 49046969433](https://github.com/easonliu714/event_scraper_public/actions/runs/49046969433) 成功，Job `150866613506`、Artifact `16647930649`。ZIP、CRC、兩成員雜湊已核對，歷史 REVIEW 4→4。不重跑來源、不改正式資料、不部署或發布。
 - 政府 Open Data 90 天仍 `NOT_ACTIVE`。私有 GitHub Ruleset 非唯一方案；優先驗證固定唯一取證主機、持久本地 SQLite、獨立唯讀讀回與防倒退見證。下一步是單一無來源整合驗收設計：主機限定與拒絕接手、真重啟保留、原子扣額及 PENDING 不重送、可信 UTC 與獨立核對。未驗收不移轉執行權。#7778／#123038 保留 NEVER_RERUN，TaiNEX 保留 HOLD。
+
+### 2026-12-13 10:10 台北｜Owner 選定 EventRadar V3.0 Mobile-first Hybrid（方案 B）
+
+**架構決策與資料邊界。** Owner Android Termux 是唯一正式候選來源取證主機與 SQLite Writer（待驗，未移轉正式執行權）。Python＋SQLite 管理全台活動、來源與授權、Ledger、欄位證據／場次／票務、LKG、Diff、JSON 匯出與發布歷史。手機故障、帳本遺失、歷史不全、時間不可信或寫入身分不符時 HOLD，不自動接手。GitHub 保留既有正式 Source Repository、Pages、PWA、Source/Test/CI 與雙治理，只做版本控制和靜態分發，不承擔 SQLite 或來源交易；Dot 是唯一自主 GitHub 工程 Writer，正式發布另授權。初期維持 `docs/data.json` 相容，Manifest／分區／增量待效能與流量實測。無零成本以外新服務、私有分散式 GitHub 帳本或升級要求。
+
+**使用者 PWA。** IndexedDB 存本機活動快照與區域、分類、票價、關鍵字、排序、收藏、已讀及通知紀錄；不強制登入、不上傳偏好。先完成前景版本檢查、原子同步、失敗保留前版、離線瀏覽、個人本機通知中心與防重。背景同步／Web Push 獨立驗收，靜態 Pages 不保證即時背景推播。
+
+**沿用的 Gate 證據與替代驗收。** 原 G01 已驗前景更新／使用者 Android 驗收仍有效，作為 V3-G04/G05 的回歸基線，非 V3 新功能驗收。原 G02／RAW5 A1/A2、Ledger、CAS、原子用額與歷史防重既有證據移入 V3-G01/G02，但不能取代手機冷啟、歷史遷移、可信 UTC 或入口綁定。原 G03 歷史封存／原件缺口與 G04 Terms／Android 既有證據原狀保留，合法原件與欄位核對延續至 V3-G02；不重跑封存或重開既有來源。原 G05 跨來源候選／LKG／Diff／回滾沿用於 V3-G03 和 V3-G05，不授予正式發布。Source/Test/CI、Adapter、Parser、Core、LIST_ONLY／FIELD 及 Android 歷史 PASS／HOLD／失敗分母保留，不重測相同範圍冒充新證據。
+
+| V3 Gate | 首個交付與驗收重點 |
+|---|---|
+| V3-G01 | 完整 Termux SQLite／Ledger Toolkit；先純離線隔離驗收，核對第二 Writer 禁止、交易中斷、PENDING、滑動配額、備份還原不重授權。正式切換另須實際 Android 冷啟、可信 UTC、歷史耗用完整遷移、同機唯一取證權與跨主機拒絕、最新 PENDING 防回退及正式入口綁定；無法核對則 HOLD。 |
+| V3-G02 | 驗收後先處理一個合法新來源的原件、活動身分／期間／場地／場次／票務證據、來源顯名與欄位未知標記，DETAIL 未驗可保留 LIST_ONLY。 |
+| V3-G03 | SQLite 至相容 JSON 候選、LKG、Diff、歷史及回滾；正式資料維持獨立發布核准。 |
+| V3-G04 | 平行開發 IndexedDB／本機偏好、過濾／推薦、前景同步版本與離線；不依賴正式來源 GET。 |
+| V3-G05 | 本機通知、已讀與防重，Android 實機驗收；背景與推播能力另驗，不預設可用。 |
+
+**目前狀態。** 架構決定不等於實機驗收。90 天類別試行維持 `NOT_ACTIVE`，手機權威、可信 UTC、既有授權耗用遷移、唯一取證者暨正式入口驗收後才可按既有條件啟用及獨立讀回。#7778/#123038 不重跑、TaiNEX 原 HOLD 與歷史拒絕／消耗都保留。不改 main、正式資料、不啟用 Publisher、不部署、不發布。NEXT：V3-G01 完整隔離 Toolkit；V3-G04 本機個人化候選平行施工。
