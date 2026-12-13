@@ -432,6 +432,189 @@ async function testLocalV3() {
   console.log("PASS V3_G04_LOCAL_OPT_IN_ATOMIC_CATALOG_LKG_AND_PERSONAL_MARKS");
 }
 
+
+// Run the actual worker script and page bootstrap in separate modeled globals.
+// Unlike a native Android cold reopen, neither CacheStorage nor IDB here is
+// provided by a mobile browser.
+async function testOfflineColdShell(html,js) {
+  const base="https://fixture.invalid/eventradar/";
+  const index=base+"index.html";
+  const app=base+"pwa-freshness.js";
+  const workerURL=app+"?v3_offline_worker=1";
+  const version="ER-V3-G04-1";
+  const key=base+"__eventradar_v3_offline_pair__/"+version;
+  const name="eventradar-v3-shell:/eventradar/:"+version;
+  const held= new Map([["other-app-cache\0asset","untouched"]]);
+  const events=new Map(), calls=[];
+  let network="online", failInstall=false, oversize=false, rejectPut=false, savedBytes, puts=0;
+  const caches={
+    async open(cacheName) {
+      assert.equal(cacheName,name);
+      return {put:async (url,response)=>{
+        assert.equal(url,key);
+        if (rejectPut) throw new Error("quota");
+        const body=await response.text();
+        held.set(cacheName+"\0"+url,body);
+        savedBytes=body;puts++;
+      }};
+    },
+    async match(url,options) {
+      assert.equal(options.cacheName,name);
+      assert.equal(url,key);
+      const v=held.get(options.cacheName+"\0"+url);
+      return v===undefined?undefined:new Response(v);
+    }
+  };
+  class ServiceWorkerGlobalScope {}
+  const self=Object.assign(new ServiceWorkerGlobalScope(),{
+    location:{href:workerURL},registration:{scope:base},caches,
+    addEventListener(type,fn) {events.set(type,fn);},
+    async fetch(request,options) {
+      if (typeof request==="object") {
+        assert.equal(options.cache,"no-store");
+        calls.push(request.url);
+        if (network==="offline") throw new Error("connection closed");
+        return new Response("live navigation",{status:network==="deny"?403:200});
+      }
+      calls.push(request);
+      assert.equal(options.redirect,"error");
+      assert.equal(options.cache,"no-store");
+      assert.ok(options.signal);
+      assert.ok(request===index||request===app);
+      const content=request===index?html:(failInstall?js.replace('const version = "ER-V3-G04-1";','const version = "bad";'):
+        oversize?"x".repeat(513*1024):js);
+      const res=new Response(content,{headers:{"Content-Type":request===index?"text/html; charset=utf-8":"application/javascript"}});
+      Object.defineProperty(res,"url",{value:request});
+      return res;
+    }
+  });
+  vm.runInNewContext(js,{self,ServiceWorkerGlobalScope,URL,Response,AbortController,
+                         TextDecoder,TextEncoder,setTimeout,clearTimeout},
+                     {filename:"eventradar-service-worker.js"});
+  function install() {
+    let queued;
+    events.get("install")({waitUntil(promise){queued=promise;}});
+    return queued;
+  }
+  function fetchThrough(request) {
+    let delivered;
+    events.get("fetch")({request,respondWith(promise){delivered=promise;}});
+    return delivered;
+  }
+  const nav=url=>({url,method:"GET",mode:"navigate"});
+  const script=url=>({url,method:"GET",mode:"same-origin",destination:"script"});
+  await install();
+  assert.deepEqual(calls,[index,app],"install downloads only same-directory HTML and JS");
+  const original=savedBytes;
+  assert.equal(puts,1,"the two assets commit in a single cache entry");
+  failInstall=true;
+  await assert.rejects(install(),/OFFLINE_SHELL_VERSION_MISMATCH/);
+  failInstall=false;oversize=true;
+  await assert.rejects(install(),/OFFLINE_SHELL_BODY_LIMIT/);
+  oversize=false;rejectPut=true;
+  await assert.rejects(install(),/quota/);
+  rejectPut=false;
+  assert.equal(savedBytes,original,"validation and quota failure preserve the incumbent pair");
+  assert.equal(puts,1);
+  assert.equal(held.get("other-app-cache\0asset"),"untouched");
+  assert.equal(events.has("push"),false);
+  assert.equal(events.has("sync"),false);
+  assert.equal((await fetchThrough(nav(index))).status,200);
+  network="deny";
+  assert.equal((await fetchThrough(nav(index))).status,403,"do not mask access denial");
+  network="offline";
+  const cached=await fetchThrough(nav(base));
+  assert.equal(cached.headers.get("Content-Type"),"text/html; charset=UTF-8");
+  const fallback=await cached.text();
+  assert.match(fallback,/<meta name="eventradar-offline-state" content="cached">/);
+  assert.doesNotMatch(fallback,/rel="manifest"/);
+  const deferred=app+"?v3_offline_shell="+version;
+  assert.ok(fallback.includes('src="pwa-freshness.js?v3_offline_shell='+version+'"'));
+  network="online"; // Reconnect before the deferred script: still use its pair.
+  const countBefore=calls.length;
+  assert.equal(await (await fetchThrough(script(deferred))).text(),js);
+  for (const extra of [base+"data.json",base+"platform_status.json",base+"manifest.json",
+                      base+"icons/pwa.png",app,base+"?q=1","https://fixture.invalid/pokemon/"])
+    assert.equal(fetchThrough(nav(extra)),undefined);
+  assert.equal(fetchThrough(script(app)),undefined);
+  assert.equal(fetchThrough({...nav(index),method:"POST"}),undefined);
+  assert.equal(calls.length,countBefore);
+  assert.equal((await fetchThrough(script(app+"?v3_offline_shell="+version))).status,200);
+  held.delete(name+"\0"+key);
+  network="offline";
+  assert.equal((await fetchThrough(nav(index))).type,"error","missing shell never invents data");
+  held.set(name+"\0"+key,original);
+
+  const {openDB,getLocal,commitVersion,savePersonal,projectFormalRows}=
+    require("../../docs/pwa-freshness.js").v3Local;
+  const factory=testFactory(), db=await openDB(factory);
+  const incoming=projectFormalRows([{platform:"fixture",source_event_id:"offline-1",title:"離線樣本",
+    location:"臺北市",date:"2026-12-14",type:"展覽",scraped_at:"2026-12-13T00:00:00Z"}],()=> "");
+  await commitVersion(db,{...incoming,version:"cached-fixture"},null,10);
+  await savePersonal(db,{type:"prefs",values:{regions:["臺北市"],types:["展覽"],notices:true}});
+  await savePersonal(db,{type:"mark",bucket:"favorites",id:incoming.rows[0].id,enabled:true});
+  const ui=browserContext(makeClock(),()=>assert.fail("offline boot must never fetch formal data"));
+  const {document}=ui.context;
+  document.currentScript={src:deferred};
+  document.querySelector=()=>({content:"cached"});
+  ui.context.indexedDB=factory;
+  ui.context.crypto=require("node:crypto").webcrypto;
+  let activated;
+  document.getElementById("v3-local-open").click=()=>{
+    activated=ui.context.EventRadarV3Local.activate(null,()=> "");
+  };
+  vm.runInContext(fallback.match(/<script>([\s\S]*?)<\/script>/)[1],ui.context);
+  vm.runInContext(await (await fetchThrough(script(deferred))).text(),ui.context);
+  await activated;
+  await ui.context.init();
+  await ui.context.EventRadarReadOnlyFreshness.refresh();
+  await ui.context.EventRadarReadOnlyFreshness.refreshPublishedCards();
+  assert.equal(ui.nodes.get("v3-offline-banner").hidden,false);
+  assert.match(ui.nodes.get("v3-local-count").textContent,/符合 1 筆/);
+  const state=await getLocal(db);
+  assert.equal(state.catalog.version,"cached-fixture");
+  assert.equal(state.persona.favorites[incoming.rows[0].id],true);
+  assert.deepEqual(state.persona.prefs.regions,["臺北市"]);
+
+  const optin=browserContext(makeClock(),()=>assert.fail("shell opt-in must not fetch from window"));
+  const online=optin.context, doc=online.document;
+  doc.currentScript={src:app};
+  online.location={href:index};
+  online.isSecureContext=true;
+  online.caches=caches;
+  let clicked, registrations=0, foreign=false;
+  doc.getElementById("v3-offline-enable").addEventListener=(type,fn)=>{
+    assert.equal(type,"click");clicked=fn;
+  };
+  online.navigator={serviceWorker:{
+    async getRegistration(){
+      return foreign ? {scope:base,active:{scriptURL:base+"other-worker.js"}} : undefined;
+    },
+    async register(url,options){
+      registrations++;
+      assert.equal(url,workerURL);assert.equal(options.scope,base);
+      return {scope:base,active:{scriptURL:url,state:"activated"}};
+    }
+  }};
+  optin.context.TextDecoder=TextDecoder;
+  vm.runInContext(js,online);
+  assert.equal(registrations,0,"must not register automatically");
+  await clicked();
+  assert.equal(registrations,0,"must have a saved snapshot");
+  online.EventRadarV3Local.hasSnapshot=()=>true;
+  foreign=true;
+  await clicked();
+  assert.equal(registrations,0,"must not replace an incumbent foreign worker");
+  foreign=false;
+  await clicked();
+  assert.equal(registrations,1);
+  assert.match(optin.nodes.get("v3-offline-status").textContent,/已準備離線開啟/);
+  held.delete(name+"\0"+key);
+  await clicked();
+  assert.match(optin.nodes.get("v3-offline-status").textContent,/尚未就緒/);
+  console.log("PASS V3_G04_OPT_IN_ATOMIC_SHELL_COLD_START_LKG_NODE_MODEL");
+}
+
 async function main() {
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
@@ -584,6 +767,7 @@ async function main() {
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);
   await testLocalV3();
+  await testOfflineColdShell(html,js);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

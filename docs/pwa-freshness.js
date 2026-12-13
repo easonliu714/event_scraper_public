@@ -103,6 +103,9 @@
   }
   let pending = null;
   function refresh() {
+    if (typeof document !== "undefined" &&
+        document.querySelector?.('meta[name="eventradar-offline-state"]')?.content === "cached")
+      return Promise.resolve(null);
     if (pending) return pending;
     const target = document.getElementById("pwa-freshness-detail");
     if (!target) return Promise.resolve(null);
@@ -131,6 +134,9 @@
   // on BFCache restore or foreground return; never GET source or dispatch.
   let cardsPending = null;
   function refreshPublishedCards() {
+    if (typeof document !== "undefined" &&
+        document.querySelector?.('meta[name="eventradar-offline-state"]')?.content === "cached")
+      return Promise.resolve(null);
     if (!root || typeof root.init !== "function") return Promise.resolve(null);
     if (cardsPending) return cardsPending;
     cardsPending = Promise.resolve().then(() => root.init())
@@ -471,7 +477,7 @@ function bindLocalPanel(document, {factory, crypto}) {
     node('panel').hidden=true;
     node('open').setAttribute('aria-expanded','false');
   }
-  return {activate,observe,suspend};
+  return {activate,observe,suspend,hasSnapshot:()=>Boolean(snapshot?.catalog)};
 }
 if (typeof module !== 'undefined' && module.exports)
   module.exports.v3Local={openDB,getLocal,commitVersion,savePersonal,projectFormalRows,bindLocalPanel};
@@ -481,3 +487,176 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   root.EventRadarV3Local=bindLocalPanel(document,{factory,crypto});
 }
 })(typeof window === "undefined" ? null : window);
+
+/* V3-G04 shell only: one matching HTML/JS pair is staged in one CacheStorage
+ * entry. The version marker must change whenever these shell assets become
+ * incompatible. No formal data or personal data enters this cache. */
+(function (root, worker) {
+  "use strict";
+  const version = "ER-V3-G04-1";
+  const assetLimit = 512 * 1024;
+  const storedLimit = assetLimit * 7;
+  const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
+  const jsMarker = 'const version = "' + version + '";';
+  const cachedMarker = '<meta name="eventradar-offline-state" content="cached">';
+  const scriptTag = '<script src="pwa-freshness.js" defer></script>';
+  const manifestTag = '<link rel="manifest" href="manifest.json">';
+  const scriptName = 'pwa-freshness.js?v3_offline_shell=' + version;
+  const cachedScriptTag = '<script src="'+scriptName+'" defer></script>';
+  const workerName = 'pwa-freshness.js?v3_offline_worker=1';
+  const isShellScope = scope => scope.pathname !== "/" ||
+    ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
+  const exactOne = (text,marker) => text.split(marker).length === 2;
+  const bindingOf = scope => ({
+    storageKey:new URL("__eventradar_v3_offline_pair__/"+version,scope).href,
+    cacheName:"eventradar-v3-shell:"+scope.pathname+":"+version
+  });
+  const validPair = pair => pair?.version===version && typeof pair.html==="string" &&
+    typeof pair.js==="string" && exactOne(pair.html,cachedMarker) && exactOne(pair.html,htmlMarker) &&
+    exactOne(pair.html,cachedScriptTag) && !pair.html.includes(manifestTag) && exactOne(pair.js,jsMarker);
+
+  async function boundedText(response,limit) {
+    if (!response.body) throw new Error("OFFLINE_SHELL_BODY_MISSING");
+    const reader=response.body.getReader();
+    const utf8=new TextDecoder("utf-8",{fatal:true});
+    let out="",size=0;
+    try {
+      while (true) {
+        const next=await reader.read();
+        if (next.done) break;
+        size+=next.value.byteLength;
+        if (size>limit) throw new Error("OFFLINE_SHELL_BODY_LIMIT");
+        out+=utf8.decode(next.value,{stream:true});
+      }
+      return out+utf8.decode();
+    } catch (error) {
+      void reader.cancel().catch(()=>{});
+      throw error;
+    } finally { reader.releaseLock(); }
+  }
+
+  function serveOfflineShell(sw) {
+    const scope=new URL(sw.registration.scope);
+    const index=new URL("index.html",scope).href;
+    const script=new URL("pwa-freshness.js",scope).href;
+    const cachedScript=new URL(scriptName,scope).href;
+    const {storageKey,cacheName}=bindingOf(scope);
+    if (!isShellScope(scope) || sw.location.href!==new URL(workerName,scope).href) return;
+
+    const readAsset = async(url, mime, signal) => {
+      const response=await sw.fetch(url,{cache:"no-store",redirect:"error",credentials:"same-origin",signal});
+      if (response.status!==200 || response.url!==url ||
+          !mime.test(response.headers.get("Content-Type") || ""))
+        throw new Error("OFFLINE_SHELL_ASSET_REJECTED");
+      return await boundedText(response,assetLimit);
+    };
+    sw.addEventListener("install",event=> {
+      event.waitUntil((async()=>{
+        const controller=new AbortController();
+        const timer=setTimeout(()=>controller.abort(),6000);
+        try {
+          const [html,js]=await Promise.all([
+            readAsset(index,/^text\/html\s*(;|$)/i,controller.signal),
+            readAsset(script,/^(text|application)\/(x-)?(javascript|ecmascript)\s*(;|$)/i,controller.signal)
+          ]);
+          if (!exactOne(html,htmlMarker)||!exactOne(html,scriptTag)||!exactOne(html,manifestTag)||
+              html.includes(cachedMarker)||!exactOne(js,jsMarker)) throw new Error("OFFLINE_SHELL_VERSION_MISMATCH");
+          const offlineHtml=html.replace(htmlMarker,htmlMarker+cachedMarker)
+            .replace(scriptTag,cachedScriptTag)
+            .replace(manifestTag,'');
+          const body=JSON.stringify({version,html:offlineHtml,js});
+          if (new TextEncoder().encode(body).byteLength>storedLimit)
+            throw new Error("OFFLINE_SHELL_BODY_LIMIT");
+          const cache=await sw.caches.open(cacheName);
+          await cache.put(storageKey,new Response(body,{headers:{"Content-Type":"application/json"}}));
+        } finally {
+          clearTimeout(timer);
+          controller.abort();
+        }
+      })());
+    });
+
+    async function saved(type) {
+      // Only this version in this exact project scope; never search other apps' caches.
+      try {
+        const record=await sw.caches.match(storageKey,{cacheName});
+        if (!record) return Response.error();
+        const pair=JSON.parse(await boundedText(record,storedLimit));
+        if (!validPair(pair)) return Response.error();
+        return new Response(type==="html"?pair.html:pair.js,{headers:{
+          "Content-Type":type==="html"?"text/html; charset=UTF-8":"application/javascript; charset=UTF-8",
+          "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
+        }});
+      } catch { return Response.error(); }
+    }
+    sw.addEventListener("fetch",event=>{
+      const r=event.request;
+      if (r.method!=="GET") return;
+      if (r.mode==="navigate" && (r.url===scope.href || r.url===index)) {
+        event.respondWith(sw.fetch(r,{cache:"no-store"}).catch(()=>saved("html")));
+      } else if (r.destination==="script" && r.url===cachedScript) {
+        // The recovered HTML always gets its own matching JS, even if the
+        // network reconnects between the navigation and its script request.
+        event.respondWith(saved("js"));
+      }
+    });
+  }
+
+  if (worker) serveOfflineShell(worker);
+  if (!root || typeof document==="undefined" || !document.currentScript?.src) return;
+  const el = id => document.getElementById("v3-offline-"+id);
+  if (document.querySelector?.('meta[name="eventradar-offline-state"]')?.content==="cached") {
+    el("banner").hidden=false;
+    el("reload").addEventListener("click",()=>root.location.reload());
+    const panel=document.getElementById("pwa-freshness-detail");
+    panel.textContent="離線期間不會重新讀取正式發布狀態。";
+    document.getElementById("v3-local-open").click();
+    return;
+  }
+
+  const scope=new URL(".",document.currentScript.src);
+  const page=new URL(root.location.href);
+  const sw=root.navigator.serviceWorker;
+  if (!root.isSecureContext || !sw || !isShellScope(scope) || page.origin!==scope.origin ||
+      (page.pathname!==scope.pathname && page.pathname!==new URL("index.html",scope).pathname)) return;
+  el("controls").hidden=false;
+  const expected=new URL(workerName,scope).href;
+  const ready = async registration => {
+    if (registration.scope!==scope.href) throw new Error("OFFLINE_SHELL_SCOPE_MISMATCH");
+    const active = () => registration.active?.scriptURL===expected &&
+      registration.active.state==="activated";
+    if (active()) return;
+    // ServiceWorkerContainer.ready can identify a parent/sibling registration;
+    // observe this exact fixed registration instead, with a bounded wait.
+    for (let retry=0;retry<40;retry++) {
+      await new Promise(resolve=>setTimeout(resolve,250));
+      if (active()) return;
+      if (!registration.installing && !registration.waiting && registration.active?.state!=="activating") break;
+    }
+    throw new Error("OFFLINE_SHELL_NOT_ACTIVE");
+  };
+  el("enable").addEventListener("click",async()=>{
+    if (!root.EventRadarV3Local?.hasSnapshot()) {
+      el("status").textContent="先在線上讀取活動，建立此瀏覽器的本機快照。";
+      return;
+    }
+    const button=el("enable");
+    button.disabled=true;
+    try {
+      el("status").textContent="正在準備離線啟動畫面…";
+      const incumbent=await sw.getRegistration(scope.href);
+      if (incumbent?.scope===scope.href &&
+          [incumbent.active,incumbent.waiting,incumbent.installing].some(w=>w && w.scriptURL!==expected))
+        throw new Error("OFFLINE_SHELL_FOREIGN_REGISTRATION");
+      await ready(await sw.register(expected,{scope:scope.href,updateViaCache:"none"}));
+      const {storageKey,cacheName}=bindingOf(scope);
+      const record=await root.caches?.match(storageKey,{cacheName});
+      if (!record || !validPair(JSON.parse(await boundedText(record,storedLimit))))
+        throw new Error("OFFLINE_SHELL_CACHE_MISSING");
+      el("status").textContent="已準備離線開啟；只讀取本機快照，不代表活動是最新的。";
+    } catch {
+      el("status").textContent="離線啟動尚未就緒；不會刪除既有活動、收藏或偏好。";
+    } finally { button.disabled=false; }
+  });
+})(typeof window === "undefined" ? null : window,
+   typeof ServiceWorkerGlobalScope !== "undefined" && self instanceof ServiceWorkerGlobalScope ? self : null);

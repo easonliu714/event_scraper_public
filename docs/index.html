@@ -5,12 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-1">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
     <style>
         :root { --bg: #121212; --card: #1e1e1e; --text: #e0e0e0; --accent: #3b82f6; --chip-bg: #2a2a2a; }
         body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); padding-bottom: 60px; overscroll-behavior-y: contain; }
+        html:has(meta[name="eventradar-offline-state"][content="cached"])
+            :is(.filter-section,.list-header,.pagination,#event-list,#pull-to-refresh,#search,#candidate-pick,#pwa-freshness) {
+            display:none !important;
+        }
         
         #pull-to-refresh {
             position: fixed; top: -50px; left: 0; width: 100%; height: 50px;
@@ -102,11 +107,21 @@
         aria-expanded="false">開啟本機個人化（候選）</button>
 </header>
 
+<section id="v3-offline-banner" hidden aria-label="離線模式"
+    style="max-width:800px;margin:auto;padding:16px;color:#fde68a">
+    離線快照：只顯示此瀏覽器上次保存的活動，不是即時正式資料。
+    <button id="v3-offline-reload" type="button">重新連線查看</button>
+</section>
+
 <section id="v3-local-panel" hidden aria-label="本機個人化活動"
     style="max-width:800px;margin:auto;padding:16px;border-bottom:1px solid #496179">
     <h2>本機個人化活動</h2>
     <p>收藏、已讀和偏好只存於這個瀏覽器。不登入、不上傳，不會更改正式清單。</p>
     <p id="v3-local-status" role="status"></p>
+    <div id="v3-offline-controls" hidden>
+        <button id="v3-offline-enable" type="button">準備離線開啟</button>
+        <p id="v3-offline-status" role="status">先讀取本機活動快照。只保留啟動畫面，不快取正式資料或推播。</p>
+    </div>
     <fieldset id="v3-local-controls" disabled style="padding:12px">
         <legend>找活動</legend>
         <label>關鍵字 <input type="search" id="v3-local-search" maxlength="100"></label>
@@ -572,6 +587,8 @@
     }
 
     function init() {
+        if (document.querySelector?.('meta[name="eventradar-offline-state"]')?.content === 'cached')
+            return Promise.resolve(null);
         if (formalInitPending) return formalInitPending;
         formalInitPending = Promise.resolve().then(() => initFormalFeedOnce())
             .finally(() => { formalInitPending = null; });
