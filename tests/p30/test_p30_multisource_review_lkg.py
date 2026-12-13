@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts import p30_venue02bo_tainex_exhibition as tainex
 from scripts import p30_l9dc_famiticket_teca as fami
@@ -3165,6 +3166,13 @@ class MobileV3EntryReadback(unittest.TestCase):
             packet,sign=OpenDataActivationReadbackTest().create_attestations(root)
             pin=packet["trust_pins"]
             clock_key=(root/"clock-public.der").read_bytes()
+            def openssl(*args):
+                return subprocess.run(["/usr/bin/openssl",*args],cwd=root,capture_output=True,
+                                      timeout=6,check=True).stdout
+            for key in ("mobile.key","unpaired.key"):
+                openssl("genpkey","-algorithm","EC","-pkeyopt","ec_paramgen_curve:prime256v1","-out",key)
+            mobile_key=openssl("pkey","-in","mobile.key","-pubout","-outform","DER")
+            key_pin=hashlib.sha256(mobile_key).hexdigest()
             plan=P(50)
             nonce="8"*64
             prev_witness="7"*64
@@ -3179,16 +3187,32 @@ class MobileV3EntryReadback(unittest.TestCase):
                 with src.contextlib.closing(src.sqlite3.connect(old_db)) as copy:
                     ledger._db.backup(copy)
                 old_db.chmod(0o600)
-                args=dict(ledger=ledger,plan=plan,seq=0,verifier_nonce=nonce)
+                args=dict(ledger=ledger,plan=plan,seq=0,verifier_nonce=nonce,device_key_sha256=key_pin)
                 challenge=src.mobile_pending_clock_challenge_rehearsal(**args)
                 msg={**challenge,"kind":src._GOV_OD_CLOCK_KIND,"purpose":"PENDING_SOURCE_STAGE",
                      "lower_utc":BASE+80,"upper_utc":BASE+81}
-                signature,_=sign("CLOCK",msg,"clock")
+                sent=src.time.monotonic_ns()
+                signature,clock_proof=sign("CLOCK",msg,"clock")
+                received=src.time.monotonic_ns()
+                statement=src.mobile_pending_device_statement_rehearsal(challenge,clock_proof)
+                (root/"mobile-challenge").write_bytes(src._gov_od_attestation_bytes("MOBILE_DEVICE",statement))
+                def device(key):
+                    return dict(public_der=mobile_key,signature=base64.b64encode(openssl(
+                        "dgst","-sha256","-sign",key,"mobile-challenge")).decode())
+                mobile=device("mobile.key")
+                wrong_device=device("unpaired.key")
                 evidence=dict(envelope=msg,signature=signature,clock_public_der=clock_key,
-                              sent_mono_ns=0,received_mono_ns=200000000,current_mono_ns=400000000)
-                clock=dict(clock_evidence=evidence,clock_authority_sha256=pin["clock_authority_sha256"])
+                              sent_mono_ns=sent,received_mono_ns=received,current_mono_ns=src.time.monotonic_ns())
+                clock=dict(clock_evidence=evidence,clock_authority_sha256=pin["clock_authority_sha256"],
+                           device_evidence=mobile)
+                with self.assertRaisesRegex(ValueError,"OD_ATTESTATION_SIGNATURE_HOLD"):
+                    src.prepare_mobile_pending_rehearsal(**args,**{**clock,"device_evidence":wrong_device})
+
                 with self.assertRaisesRegex(ValueError,"OD_UTC_CLOCK_CHALLENGE"):
                     src.prepare_mobile_pending_rehearsal(**{**args,"plan":P(51)},**clock)
+                with patch.object(src.time,"monotonic_ns",return_value=sent+6*10**9):
+                    with self.assertRaisesRegex(ValueError,"OD_UTC_CLOCK_SPAN_HOLD"):
+                        src.prepare_mobile_pending_rehearsal(**args,**clock)
                 self.assertEqual(ledger.readback(),[])
                 pending=src.prepare_mobile_pending_rehearsal(**args,**clock)
                 self.assertNotIn("url",pending)
@@ -3206,7 +3230,8 @@ class MobileV3EntryReadback(unittest.TestCase):
                     signature=sig,verifier_public_der=packet["verifier_public_der"],
                     verifier_authority_sha256=pin["verifier_key_sha256"],expected_latest_witness_sha256=latest,
                     expected_previous_witness_sha256=prev_witness,expected_history_sha256=history,
-                    expected_ledger_id=ledger.ledger_id)
+                    expected_ledger_id=ledger.ledger_id,expected_device_key_sha256=key_pin,
+                    device_evidence={**mobile,"public_der":base64.b64encode(mobile_key).decode()})
                 child = """
 import json,base64,sys
 def no_socket(event,args):
@@ -3216,6 +3241,7 @@ sys.addaudithook(no_socket)
 from scripts.p30_multisource_review_lkg import verify_mobile_pending_readback_rehearsal
 a=json.load(sys.stdin)
 a["verifier_public_der"]=base64.b64decode(a["verifier_public_der"])
+a["device_evidence"]["public_der"]=base64.b64decode(a["device_evidence"]["public_der"])
 print(json.dumps(verify_mobile_pending_readback_rehearsal(**a)))
 """
                 def verify(**overrides):
@@ -3229,6 +3255,10 @@ print(json.dumps(verify_mobile_pending_readback_rehearsal(**a)))
                 self.assertIn("OD_MOBILE_WITNESS_NOT_LATEST_HOLD",
                               verify(expected_latest_witness_sha256="6"*64).stderr)
                 self.assertIn("OD_MOBILE_PEND_READBACK_HOLD",verify(ledger_path=str(old_db)).stderr)
+                self.assertIn("OD_MOBILE_WITNESS_AUTHORITY_HOLD",
+                              verify(expected_device_key_sha256="5"*64).stderr)
+                self.assertIn("OD_ATTESTATION_SIGNATURE_HOLD",verify(device_evidence={
+                    **readback["device_evidence"],"signature":wrong_device["signature"]}).stderr)
                 ledger_id=ledger.ledger_id
             with GovOpenDataLedger(journal,ACT,expected_id=ledger_id,expected_history_pin=history) as ledger:
                 self.assertEqual(ledger.readback()[0]["state"],"PENDING")

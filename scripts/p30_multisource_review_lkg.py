@@ -15,6 +15,7 @@ import os
 import secrets
 import sqlite3
 import stat
+import time
 import base64
 import hashlib
 import json
@@ -3917,7 +3918,7 @@ _GOV_OD_PIN_FIELDS=("activation_id","policy_sha256","validation_sha256","ledger_
 
 
 def _gov_od_attestation_bytes(role,message):
-    if role not in ("ACTIVATE","READBACK","CLOCK","MOBILE_PEND_READBACK") or not isinstance(message,dict):
+    if role not in ("ACTIVATE","READBACK","CLOCK","MOBILE_PEND_READBACK","MOBILE_DEVICE") or not isinstance(message,dict):
         raise ValueError("OD_ATTESTATION_SCHEMA_HOLD")
     prefix=b"EventRadar government Open Data pilot v1\0"+role.encode("ascii")+b"\0"
     body=prefix+json.dumps(message,sort_keys=True,ensure_ascii=True,separators=(",",":"),
@@ -3939,13 +3940,20 @@ def _gov_od_sig_bytes(signed):
 
 def _gov_od_verify_detached_ed25519(role,message,signature,public_der):
     # Fixed SPKI Ed25519 header followed by the 32-byte public key only.
-    import subprocess
-    import tempfile
     prefix=bytes.fromhex("302a300506032b6570032100")
     _gov_od_require(isinstance(public_der,bytes) and len(public_der)==44
                     and public_der.startswith(prefix),"OD_ATTESTATION_KEY_HOLD")
     encoded=_gov_od_attestation_bytes(role,message)
     sig=_gov_od_sig_bytes(signature)
+    return _gov_od_verify_openssl(encoded,sig,public_der,p256=False)
+
+
+def _gov_od_verify_openssl(encoded,sig,public_der,*,p256):
+    import subprocess
+    import tempfile
+    command = (["dgst","-sha256","-keyform","DER","-verify","public.der","-signature","signature","message"]
+               if p256 else ["pkeyutl","-verify","-rawin","-pubin","-keyform","DER",
+                             "-inkey","public.der","-in","message","-sigfile","signature"])
     with tempfile.TemporaryDirectory(prefix="od-readback-") as local:
         root=Path(local)
         for name, data in (("message",encoded),("signature",sig),("public.der",public_der)):
@@ -3953,9 +3961,7 @@ def _gov_od_verify_detached_ed25519(role,message,signature,public_der):
             with os.fdopen(fd,"wb") as stream:
                 stream.write(data)
         try:
-            result=subprocess.run(["/usr/bin/openssl","pkeyutl","-verify","-rawin",
-                "-pubin","-keyform","DER","-inkey",str(root/"public.der"),"-in",str(root/"message"),
-                "-sigfile",str(root/"signature")],cwd=root,stdin=subprocess.DEVNULL,
+            result=subprocess.run(["/usr/bin/openssl",*command],cwd=root,stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False,
                 env={"PATH":"/usr/bin:/bin","LANG":"C","OPENSSL_CONF":"/dev/null"})
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -4058,12 +4064,19 @@ def verify_government_open_data_clock_envelope(*, envelope, signature, clock_pub
                     and current_mono_ns-sent_mono_ns<=MAX_TRUSTED_CLOCK_SPAN*10**9,
                     "OD_UTC_CLOCK_SPAN_HOLD")
     proof=_gov_od_verify_detached_ed25519("CLOCK",envelope,signature,clock_public_der)
+    return _gov_od_clock_bounds(envelope,sent_mono_ns,received_mono_ns,current_mono_ns),proof
+
+
+def _gov_od_clock_bounds(envelope,sent_mono_ns,received_mono_ns,current_mono_ns):
+    lo,hi=envelope["lower_utc"],envelope["upper_utc"]
+    _gov_od_require(current_mono_ns-sent_mono_ns<=MAX_TRUSTED_CLOCK_SPAN*10**9,
+                    "OD_UTC_CLOCK_SPAN_HOLD")
     # The authority signed after the challenge and before its response
     # arrived. Round delay outward, not toward apparent precision.
     lo+=(current_mono_ns-received_mono_ns)//10**9
     hi+=(current_mono_ns-sent_mono_ns+10**9-1)//10**9
     _gov_od_require(hi-lo<=MAX_TRUSTED_CLOCK_SPAN,"OD_UTC_CLOCK_SPAN_HOLD")
-    return TrustedClockBounds(lo,hi),proof
+    return TrustedClockBounds(lo,hi)
 
 
 
@@ -4088,36 +4101,76 @@ def _mobile_rehearsal_revision(db, expected_ledger_id, expected_history_pin):
             rows[-1] if rows else None)
 
 
-def mobile_pending_clock_challenge_rehearsal(*, ledger, plan, seq, verifier_nonce, detail_id=None):
+def _mobile_device_proof(pending, evidence, expected_key_sha256):
+    """Verify possession of a pinned P-256 key, not Android key attestation."""
+    _gov_od_require(type(evidence) is dict and set(evidence)=={"public_der","signature"},
+                    "OD_MOBILE_DEVICE_PROOF_HOLD")
+    public_der, signature = evidence["public_der"], evidence["signature"]
+    prefix=bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d03010703420004")
+    _gov_od_require(_gov_od_digest(expected_key_sha256) and isinstance(public_der,bytes)
+        and len(public_der)==91 and public_der.startswith(prefix)
+        and hashlib.sha256(public_der).hexdigest()==expected_key_sha256,
+        "OD_MOBILE_DEVICE_KEY_HOLD")
+    _gov_od_require(isinstance(signature,str) and 12<=len(signature)<=96,
+                    "OD_MOBILE_DEVICE_PROOF_HOLD")
+    try:
+        sig=base64.b64decode(signature,validate=True)
+    except ValueError as exc:
+        raise ValueError("OD_MOBILE_DEVICE_PROOF_HOLD") from exc
+    _gov_od_require(base64.b64encode(sig).decode()==signature,
+                    "OD_MOBILE_DEVICE_PROOF_HOLD")
+    return _gov_od_verify_openssl(_gov_od_attestation_bytes("MOBILE_DEVICE",pending),
+                                  sig,public_der,p256=True)
+
+
+def mobile_pending_device_statement_rehearsal(challenge, clock_proof_sha256):
+    return {"kind":"EVENTRADAR_V3_MOBILE_DEVICE_POSSESSION_REHEARSAL",
+            "ledger_revision_sha256":challenge["ledger_revision_sha256"],
+            "challenge_sha256":challenge["nonce_sha256"],"clock_proof_sha256":clock_proof_sha256}
+
+
+def mobile_pending_clock_challenge_rehearsal(*, ledger, plan, seq, verifier_nonce, device_key_sha256, detail_id=None):
     """Build an offline challenge for this private writer/session/route/revision.
 
     The nonce is an independently generated fixture; this function is not a
     nonce authority, a device attestation, or a transport admission API.
     """
     _gov_od_require(type(ledger) is GovOpenDataLedger and type(plan) is FirstCapturePlan
-                    and type(seq) is int and _gov_od_digest(verifier_nonce),
+                    and type(seq) is int and _gov_od_digest(verifier_nonce)
+                    and _gov_od_digest(device_key_sha256),
                     "OD_MOBILE_CHALLENGE_HOLD")
     revision,_ = _mobile_rehearsal_revision(ledger._db,ledger.ledger_id,ledger._history_pin)
     return {"activation_id":ledger._activation.receipt_hash(),"ledger_revision_sha256":revision,
             "nonce_sha256":_gov_od_hash(["EVENTRADAR_V3_MOBILE_REHEARSAL_CHALLENGE",
-                                        verifier_nonce,ledger._session,revision,
+                                        verifier_nonce,device_key_sha256,ledger._session,revision,
                                         plan.identity_hash(),seq,detail_id])}
 
 
 def prepare_mobile_pending_rehearsal(*, ledger, plan, seq, verifier_nonce,
-        clock_evidence, clock_authority_sha256, detail_id=None):
+        clock_evidence, clock_authority_sha256, device_key_sha256, device_evidence, detail_id=None):
     """Use the existing signed-clock contract to reserve one offline PENDING.
 
     No callback, transport, raw URL, or capability is returned. A valid input
     can only create a rehearsal intent; lost or unusable proof cannot replay it.
     """
     challenge = mobile_pending_clock_challenge_rehearsal(ledger=ledger,plan=plan,seq=seq,
-                         verifier_nonce=verifier_nonce,detail_id=detail_id)
+                         verifier_nonce=verifier_nonce,device_key_sha256=device_key_sha256,detail_id=detail_id)
     _gov_od_require(type(clock_evidence) is dict and set(clock_evidence)=={
         "envelope","signature","clock_public_der","sent_mono_ns","received_mono_ns",
         "current_mono_ns"}, "OD_MOBILE_CLOCK_EVIDENCE_HOLD")
-    clock,clock_pin = verify_government_open_data_clock_envelope(**clock_evidence,**challenge,
+    _gov_od_require(type(clock_evidence["envelope"]) is dict,"OD_MOBILE_CLOCK_EVIDENCE_HOLD")
+    clock_evidence = {**clock_evidence,"envelope":dict(clock_evidence["envelope"])}
+    _,clock_pin = verify_government_open_data_clock_envelope(**clock_evidence,**challenge,
                     authority_sha256=clock_authority_sha256,purpose="PENDING_SOURCE_STAGE")
+    _gov_od_require(device_key_sha256!=clock_authority_sha256,"OD_MOBILE_DEVICE_KEY_HOLD")
+    device_proof = _mobile_device_proof(
+        mobile_pending_device_statement_rehearsal(challenge,clock_pin),device_evidence,device_key_sha256)
+    # Verification consumes monotonic time. Use projected bounds at the later
+    # instant, not the time sampled before checking device possession.
+    now = time.monotonic_ns()
+    _gov_od_require(now>=clock_evidence["current_mono_ns"],"OD_UTC_MONOTONIC_HOLD")
+    clock = _gov_od_clock_bounds(clock_evidence["envelope"],clock_evidence["sent_mono_ns"],
+                                 clock_evidence["received_mono_ns"],now)
     ledger.claim_pending(plan=plan,seq=seq,clock=clock,detail_id=detail_id,
                          expected_revision=challenge["ledger_revision_sha256"])
     revision,row = _mobile_rehearsal_revision(ledger._db,ledger.ledger_id,ledger._history_pin)
@@ -4129,12 +4182,14 @@ def prepare_mobile_pending_rehearsal(*, ledger, plan, seq, verifier_nonce,
             "previous_revision_sha256":challenge["ledger_revision_sha256"],
             "pending_revision_sha256":revision,"pending_sha256":_gov_od_hash(row),
             "challenge_sha256":challenge["nonce_sha256"],"clock_proof_sha256":clock_pin,
-            "clock_authority_sha256":clock_authority_sha256}
+            "clock_authority_sha256":clock_authority_sha256,
+            "device_key_sha256":device_key_sha256,"device_proof_sha256":device_proof}
 
 
 def verify_mobile_pending_readback_rehearsal(*, ledger_path, pending, witness,
         signature, verifier_public_der, verifier_authority_sha256, expected_latest_witness_sha256,
-        expected_previous_witness_sha256, expected_history_sha256, expected_ledger_id):
+        expected_previous_witness_sha256, expected_history_sha256, expected_ledger_id,
+        device_evidence, expected_device_key_sha256):
     """Independent process reads the committed SQLite state and checks latest pin.
 
     Pins must be independently supplied in any eventual authority. Software
@@ -4143,14 +4198,17 @@ def verify_mobile_pending_readback_rehearsal(*, ledger_path, pending, witness,
     _gov_od_require(type(pending) is dict and set(pending)=={
         "kind","ledger_id","history_sha256","serial","previous_revision_sha256",
         "pending_revision_sha256","pending_sha256","challenge_sha256","clock_proof_sha256",
-        "clock_authority_sha256"} and pending["kind"]=="EVENTRADAR_V3_MOBILE_PEND_REHEARSAL"
+        "clock_authority_sha256","device_key_sha256","device_proof_sha256"} and pending["kind"]=="EVENTRADAR_V3_MOBILE_PEND_REHEARSAL"
         and type(pending["serial"]) is int and pending["serial"]>0
         and all(_gov_od_digest(v) for k,v in pending.items() if k not in ("kind","serial"))
         and pending["history_sha256"]==expected_history_sha256
         and pending["ledger_id"]==expected_ledger_id,"OD_MOBILE_PEND_READBACK_HOLD")
     _gov_od_require(isinstance(verifier_public_der,bytes)
         and hashlib.sha256(verifier_public_der).hexdigest()==verifier_authority_sha256
-        and verifier_authority_sha256!=pending["clock_authority_sha256"]
+        and _gov_od_digest(expected_device_key_sha256)
+        and len({verifier_authority_sha256,pending["clock_authority_sha256"],
+                 expected_device_key_sha256})==3
+        and pending["device_key_sha256"]==expected_device_key_sha256
         and _gov_od_digest(expected_latest_witness_sha256)
         and _gov_od_digest(expected_previous_witness_sha256),"OD_MOBILE_WITNESS_AUTHORITY_HOLD")
     expected = {"kind":"EVENTRADAR_V3_MOBILE_WITNESS_REHEARSAL","serial":pending["serial"],
@@ -4159,6 +4217,11 @@ def verify_mobile_pending_readback_rehearsal(*, ledger_path, pending, witness,
     _gov_od_require(type(witness) is dict and witness==expected,"OD_MOBILE_WITNESS_BINDING_HOLD")
     proof = _gov_od_verify_detached_ed25519("MOBILE_PEND_READBACK",witness,signature,verifier_public_der)
     _gov_od_require(proof==expected_latest_witness_sha256,"OD_MOBILE_WITNESS_NOT_LATEST_HOLD")
+    statement = mobile_pending_device_statement_rehearsal(
+        {"ledger_revision_sha256":pending["previous_revision_sha256"],
+         "nonce_sha256":pending["challenge_sha256"]},pending["clock_proof_sha256"])
+    _gov_od_require(_mobile_device_proof(statement,device_evidence,expected_device_key_sha256)
+        ==pending["device_proof_sha256"],"OD_MOBILE_DEVICE_PROOF_HOLD")
     path=Path(ledger_path).absolute()
     _gov_od_require(path.name=="od-ledger.db" and path.resolve(strict=True)==path,
                     "OD_MOBILE_READBACK_PATH_HOLD")
