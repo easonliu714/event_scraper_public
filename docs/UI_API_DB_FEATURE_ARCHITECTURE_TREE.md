@@ -10400,3 +10400,10 @@ V3-G01 既有簽章時間挑戰綁定同一 SQLite 版本、交易工作階段�
 V3-G04 #249 `4bbc697dac6de70b106b692c2893a69cd89a8b55`：Owner Android Chrome 原生 IndexedDB 隔離實機通過。合成壞版後重開保留活動快照、偏好、收藏、已讀與本機通知；新通知去重通過。[Android Checkpoint 7671329936](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7671329936)。不認列離線冷啟、背景同步或 Web Push，不重跑。
 
 NEXT：V3-G01 真實手機身分、持久獨立見證及可信時間仍須同一筆無來源實機驗收，V3-G04 已驗項保持。無正式 GET／Claim／Publisher／main／正式資料／部署或發布變更；`NOT_ACTIVE`、`NEVER_RERUN` 和 `HARD_HOLD_NO_PUBLICATION` 不變。
+
+
+### 2026-12-13 V3-G01 proof-of-possession boundary
+
+- #247 `d00340316e249c54401d35c7555958fc91c551e9` / [natural exact-head CI](https://github.com/easonliu714/event_scraper_public/actions/runs/49113658014) PASS / [Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7672882488).
+- Offline flow: pinned P-256 key + route/session/revision challenge + signed clock proof → verify key possession and refresh time bounds → existing SQLite compare-and-reserve PENDING → independent read-only verification of the committed row, device proof and witness. A software key is not an Android hardware identity.
+- Software keys and offline receipts only; no Android hardware attestation, independently durable external high-water service, deployed trusted UTC, formal source entry, or activation. No source GET, formal Claim, publication, or main change. NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION.
