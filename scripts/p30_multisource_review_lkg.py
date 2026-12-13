@@ -4757,14 +4757,14 @@ def review_mobile_operator_readiness(lab_root, manifest_pin, challenge, *,
     try:
         lab_root = Path(lab_root).absolute()
         lab = reconcile_mobile_lab_backup(lab_root, manifest_pin, challenge)
-    except (ValueError, OSError, sqlite3.Error, TypeError, AttributeError):
+    except (ValueError, OSError, sqlite3.Error, TypeError, AttributeError, RuntimeError):
         return {**report, "evidence_rejected": True, "next_requirement": "VERIFY_EXISTING_LAB_AND_PINNED_BACKUP"}
     report.update(lab_backup_and_pending_reconciled=True, lab_directory_pin_matches=lab["directory_pin_matches"])
     if packet_path is None and packet_sha256 is None and sealed_ledger is None:
         return {**report, "next_requirement": "SEPARATE_PINNED_V3_REHEARSAL_EVIDENCE"}
     try:
         _review_mobile_readiness_signed_packet(lab_root, packet_path, packet_sha256, sealed_ledger, challenge)
-    except (ValueError, OSError, sqlite3.Error, TypeError, AttributeError) as exc:
+    except (ValueError, OSError, sqlite3.Error, TypeError, AttributeError, RuntimeError) as exc:
         next_step = ("SUPPORTED_OFFLINE_SIGNATURE_VERIFIER" if
                      str(exc)=="OD_ATTESTATION_VERIFIER_UNAVAILABLE_HOLD"
                      else "RECHECK_PINNED_V3_CLOCK_DEVICE_WITNESS_AND_LEDGER")

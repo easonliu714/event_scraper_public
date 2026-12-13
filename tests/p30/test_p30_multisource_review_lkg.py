@@ -3168,6 +3168,24 @@ class MobileV3RetiredHistory(unittest.TestCase):
 
 
 class MobileV3EntryReadback(unittest.TestCase):
+    def test_operator_parser_failures_produce_only_redacted_hold(self):
+        from scripts import p30_multisource_review_lkg as src
+        args = (Path("/not-a-real-private-path"), "a"*64, "b"*64)
+        with patch.object(src, "reconcile_mobile_lab_backup", side_effect=RecursionError("PRIVATE")):
+            denied = src.review_mobile_operator_readiness(*args)
+        self.assertEqual(denied["next_requirement"], "VERIFY_EXISTING_LAB_AND_PINNED_BACKUP")
+        self.assertTrue(denied["evidence_rejected"])
+        self.assertNotIn("PRIVATE", json.dumps(denied))
+        with (patch.object(src, "reconcile_mobile_lab_backup",
+                           return_value={"directory_pin_matches": True}),
+              patch.object(src, "_review_mobile_readiness_signed_packet",
+                           side_effect=RuntimeError("PRIVATE"))):
+            denied = src.review_mobile_operator_readiness(*args, packet_path=Path("unread"))
+        self.assertEqual(denied["next_requirement"], "RECHECK_PINNED_V3_CLOCK_DEVICE_WITNESS_AND_LEDGER")
+        self.assertTrue(denied["evidence_rejected"])
+        self.assertFalse(denied["signed_clock_device_witness_and_v3_readback_checked"])
+        self.assertNotIn("PRIVATE", json.dumps(denied))
+
     def test_signed_clock_and_independent_witness_bind_the_same_committed_pending(self):
         from scripts import p30_multisource_review_lkg as src
         with tempfile.TemporaryDirectory() as d:
