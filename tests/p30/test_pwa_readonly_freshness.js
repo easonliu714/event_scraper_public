@@ -520,7 +520,9 @@ async function testLocalDueReminders() {
   let testNow=now, elapsed=0, pending;
   const ui=browserContext(makeClock(),()=>assert.fail("reminders must not fetch"));
   const local=testFactory();
-  const opts={factory:local,crypto:webcrypto,view:{addEventListener() {}},clock:()=>testNow,
+  const listeners={};
+  const view={navigator:{onLine:true},addEventListener:(name,fn)=>{listeners[name]=fn;}};
+  const opts={factory:local,crypto:webcrypto,view,clock:()=>testNow,
     mono:()=>elapsed,arm:(fn,ms)=>{pending={fn,ms};return 1;},clear:()=>{pending=undefined;}};
   const sample=epoch=>({epoch,wall:testNow,mono:elapsed});
   const move=(wall,mono)=>{testNow+=wall;elapsed+=mono;};
@@ -563,26 +565,56 @@ async function testLocalDueReminders() {
   assert.match(ui.nodes.get("v3-local-inbox").children[0].textContent,/售票開始提醒/);
   assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1);
 
-  // A new read cancels an otherwise due timer; hidden does not advance
-  // reminder state, and the same session fails closed after drifting.
+  // Warm-to-offline must cancel an armed timer, including a callback that
+  // was already dequeued. Signal-only reconnection can't restore the proof.
+  const laterSale = at => ({...nearItem,scraped_at:wallISO(),
+    detail_evidence:[{...saleReceipt,value:new Date(at).toISOString(),observed_at:wallISO()}]});
+  const lossTarget=testNow+20000, lossPoint={kind:"sale",at:lossTarget};
+  await reopened.observe([laterSale(lossTarget)],price,source,sample(4));
+  await savePersonal(uiDB,mark(lossPoint),testNow);
+  await reopened.foreground();
+  const queued=pending.fn;
+  view.navigator.onLine=false;
+  listeners.offline();
+  assert.equal(pending,undefined);
+  move(20000,20000);
+  queued();
+  await reopened.foreground();
+  view.navigator.onLine=true;
+  await reopened.foreground();
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1);
+  assert.ok((await getLocal(uiDB)).persona.reminders[key(lossPoint)],"loss is not a spent attempt");
+  await reopened.observe([laterSale(lossTarget)],price,source,sample(4));
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1,"offline fenced even a late old read");
+  await reopened.observe([laterSale(lossTarget)],price,source,sample(5));
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,2,
+    "new fresh read can catch up exactly once");
+
+  // A new read cancels an otherwise due timer. Subthreshold wall-clock
+  // jitter is tolerated but cannot make the monotonic threshold arrive early.
+  move(1,1);
   const shifted=testNow+20000;
-  const shiftedItem={...nearItem,scraped_at:wallISO(),
-    detail_evidence:[{...saleReceipt,value:new Date(shifted).toISOString(),observed_at:wallISO()}]};
-  await reopened.observe([shiftedItem],price,source,sample(4));
+  await reopened.observe([laterSale(shifted)],price,source,sample(6));
   await savePersonal(uiDB,mark({kind:"sale",at:shifted}),testNow);
   await reopened.foreground();
   assert.equal(pending.ms,20000);
-  reopened.beginObservation(5);
+  reopened.beginObservation(7);
   assert.equal(pending,undefined,"pending read fenced the previous timer synchronously");
   move(1000,1000);
-  await reopened.observe([{...shiftedItem,scraped_at:wallISO()}],price,source,sample(5));
+  await reopened.observe([laterSale(shifted)],price,source,sample(7));
   assert.equal(pending.ms,19000);
+  move(17000,17000);
+  move(4900,0);
+  await reopened.foreground();
+  assert.equal(pending.ms,2000,"small forward clock step must arm the remaining conservative delay");
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,2);
+  move(-4900,0);
   move(20000,0);
   const drift=pending.fn;
   pending=undefined;
   drift();
   await reopened.foreground();
-  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1,
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,2,
     "device forward jump must not consume future local reminder");
   assert.ok((await getLocal(uiDB)).persona.reminders[key({kind:"sale",at:shifted})]);
   move(-20000,0);

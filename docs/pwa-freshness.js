@@ -446,7 +446,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     mono=()=>view?.performance?.now(), arm=(fn,ms)=>view?.setTimeout(fn,ms), clear=id=>view?.clearTimeout(id)}) {
   const node = id => document.getElementById('v3-local-'+id);
   let db, work = Promise.resolve(), opened = false, snapshot, dirty = false, bound=false;
-  let observation=0, proof, timer, clockBlocked=false;
+  let observation=0, fencedThrough=0, proof, timer, clockBlocked=false;
   const bootWall=clock(),bootMono=mono();
   const status = message => { node('status').textContent = message; };
   // Serialize callback ordering within this tab, not at the cost of blocking
@@ -483,19 +483,32 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     const wall=clock(),m=mono();
     if (!Number.isSafeInteger(wall) || !Number.isFinite(m) || !Number.isFinite(bootMono) ||
         m<bootMono || Math.abs((wall-bootWall)-(m-bootMono))>CLOCK_DRIFT_MS) clockBlocked=true;
-    return clockBlocked ? null : {wall,m};
+    return clockBlocked ? null : {wall:Math.min(wall,bootWall+Math.floor(m-bootMono)),m};
   }
   function clearDue() {
     if (timer!==undefined) clear(timer);
     timer=undefined;
   }
-  function beginObservation(epoch) {
-    if (!Number.isSafeInteger(epoch) || epoch<=observation) return;
-    observation=epoch;
+  function invalidateProof() {
     proof=undefined;
     clearDue();
   }
+  function fenceObservation() {
+    fencedThrough=observation;
+    invalidateProof();
+  }
+  function beginObservation(epoch) {
+    if (!Number.isSafeInteger(epoch) || epoch<=observation) return;
+    observation=epoch;
+    invalidateProof();
+  }
+  function knownOffline() {
+    if (view?.navigator?.onLine!==false) return false;
+    fenceObservation();
+    return true;
+  }
   function stillFresh(check) {
+    if (knownOffline()) return null;
     const time=localClock();
     return check && proof===check && check.epoch===observation && visible() &&
       time && time.m>=check.started && time.m-check.started<FRESH_OBSERVATION_MS ? time : null;
@@ -595,17 +608,17 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   async function accept(raw,priceSummary,isOfficialUrl,receipt) {
     snapshot=await getLocal(db);
     const epoch=receipt?.epoch;
-    if (!raw || !Number.isSafeInteger(epoch) || epoch!==observation ||
+    if (!raw || !Number.isSafeInteger(epoch) || epoch!==observation || epoch<=fencedThrough ||
         !Number.isFinite(receipt.mono) || !Number.isSafeInteger(receipt.wall)) return;
     const expected=snapshot.catalog?.version??null;
     const candidate=projectFormalRows(raw,priceSummary,isOfficialUrl,receipt.wall);
     const version=await catalogVersion(candidate.rows,crypto);
-    if (epoch!==observation) return;
+    if (epoch!==observation || epoch<=fencedThrough || knownOffline()) return;
     const result=await commitVersion(db,{...candidate,version},expected,clock());
     snapshot=await getLocal(db);
     const t=localClock(), catalogue=snapshot.catalog;
     // A newly read but older/refused feed does not authorize a timed event.
-    if (epoch===observation && t && visible() && t.m>=receipt.mono &&
+    if (epoch===observation && epoch>fencedThrough && t && visible() && !knownOffline() && t.m>=receipt.mono &&
         t.m-receipt.mono<FRESH_OBSERVATION_MS &&
         Math.abs((t.wall-receipt.wall)-(t.m-receipt.mono))<=CLOCK_DRIFT_MS &&
         Number.isSafeInteger(candidate.feedStamp) && candidate.feedStamp<=receipt.wall+CLOCK_DRIFT_MS &&
@@ -675,14 +688,13 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   function foreground(event) {
     // The formal page will announce the next fresh read. Re-entry/restore
     // invalidates context immediately, before queued scans and timer callbacks.
-    if (!visible() || event?.type==='visibilitychange' || event?.persisted===true) {
-      proof=undefined;
-      clearDue();
-    }
+    if (!visible() || event?.type==='visibilitychange' || event?.persisted===true)
+      fenceObservation();
     if (visible()) return queue(refreshDue);
   }
   // No periodic background task, permission request, push or OS alarms.
   view?.addEventListener('pageshow',foreground);
+  view?.addEventListener('offline',fenceObservation);
   if (view) document.addEventListener('visibilitychange',foreground);
   return {activate,observe,suspend,foreground,beginObservation,hasSnapshot:()=>Boolean(snapshot?.catalog)};
 }
@@ -700,9 +712,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-5";
-  const htmlSha = "ca4ec16cfd0cc2a48ae20877afa10c77cb012a2980bbc249518317fe25c9f98d";
-  const jsSha = "90f6442f451682d4447abb33cd107b60ef24e4967d9e585b17bc5c5cebf52516";
+  const version = "ER-V3-G04-6";
+  const htmlSha = "0667ec864bdc0444d7a8e04d4a50065aa3736137a2e17e3caf10f5d15dd5df06";
+  const jsSha = "5535ee940d914ed7f008ec230a9e207fd31683745bbcc3deac55a31de6071dd1";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -715,7 +727,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const workerName = 'pwa-freshness.js?v3_offline_worker=' + version;
   // The only older registration actually built by the prior Drafts.
   const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
