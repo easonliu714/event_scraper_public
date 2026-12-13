@@ -3363,3 +3363,56 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(cli(digest(manifest)).returncode,2)
             self.assertEqual(digest(output),pin)
             self.assertEqual({p.name:digest(p) for p in backup.iterdir()},original)
+
+            # Exercise verified selection in fresh CLI processes against the
+            # exact export above. No prior G01 environment is reinitialized.
+            lkg=output.parent/"eventradar-v3-g03-lkg.json"
+            def select(action,expected,bundle=output,bundle_pin=pin,dest=lkg):
+                return subprocess.run([sys.executable,"-B","-c",child,"--open-data-mobile-lkg",
+                    "--input",str(bundle),"--mobile-bundle-sha256",bundle_pin,
+                    "--mobile-lkg-action",action,"--mobile-lkg-sha256",expected,"--output",str(dest)],
+                    cwd=work,env={**src.os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=8)
+            self.assertEqual(select("current","EMPTY",bundle_pin="0"*64).returncode,2)
+            self.assertEqual(select("current","EMPTY",dest=work/"data.json").returncode,2)
+            self.assertFalse(lkg.exists())
+
+            accepted=select("current","EMPTY")
+            self.assertEqual(accepted.returncode,0,accepted.stderr)
+            current=json.loads(accepted.stdout)
+            current_state=digest(lkg)
+            self.assertEqual(current["state_sha256"],current_state)
+            self.assertEqual(json.loads(lkg.read_bytes())["candidate_feed"],[new])
+            self.assertIn("MOBILE_LKG_ALREADY_EXISTS_HOLD",select("current","EMPTY").stderr)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",select("prior","0"*64).stderr)
+
+            # A hostile bundle rebuilt with a new outer pin still fails the
+            # member receipt: no unverified rollback and no LKG rewrite.
+            broken=work/"eventradar-v3-g03-synthetic.zip"
+            # Rebuild a valid ZIP with one changed member but the old receipt.
+            with zipfile.ZipFile(output) as before_zip, zipfile.ZipFile(broken,"w") as alternate:
+                for info in before_zip.infolist():
+                    body=before_zip.read(info)
+                    if info.filename=="candidate-diff.json":
+                        body=body.replace(b"title",b"venue")
+                    alternate.writestr(info,body)
+            broken.chmod(0o600)
+            self.assertIn("MOBILE_LKG_RECEIPT_HOLD",
+                          select("prior",current_state,broken,digest(broken)).stderr)
+            self.assertEqual(digest(lkg),current_state)
+
+            switched=select("prior",current_state)
+            self.assertEqual(switched.returncode,0,switched.stderr)
+            restored=json.loads(lkg.read_bytes())
+            rollback_state=digest(lkg)
+            self.assertEqual(json.loads(switched.stdout)["state_sha256"],rollback_state)
+            self.assertNotEqual(rollback_state,current_state)
+            self.assertEqual(restored["candidate_feed"],[old])
+            self.assertEqual(restored["release_state"],src.HOLD)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",select("prior",current_state).stderr)
+            self.assertIn("MOBILE_LKG_CURRENT_REQUIRED_HOLD",select("prior",rollback_state).stderr)
+            receipt=select("readback",rollback_state)
+            self.assertEqual(receipt.returncode,0,receipt.stderr)
+            self.assertEqual(json.loads(receipt.stdout)["selected"],"prior")
+            self.assertEqual(digest(lkg),rollback_state)
+            self.assertEqual(digest(output),pin)
+            self.assertEqual({p.name:digest(p) for p in backup.iterdir()},original)

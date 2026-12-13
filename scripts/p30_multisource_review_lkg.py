@@ -1858,6 +1858,12 @@ def main():
                            help="Verify a synthetic Termux PENDING against an independently pinned backup")
     open_data.add_argument("--open-data-mobile-export", action="store_true",
                            help="Export the pinned synthetic Termux backup into an isolated candidate ZIP")
+    open_data.add_argument("--open-data-mobile-lkg", action="store_true",
+                           help="Read back or roll back a synthetic candidate LKG; no formal data")
+    ap.add_argument("--mobile-bundle-sha256", default=None)
+    ap.add_argument("--mobile-lkg-sha256", default=None,
+                    help="Exact current candidate state SHA256, or EMPTY for first selection")
+    ap.add_argument("--mobile-lkg-action", choices=("current","prior","readback"))
     ap.add_argument("--mobile-manifest-sha256", default=None)
     ap.add_argument("--mobile-readback-challenge", default=None)
     ap.add_argument("--registry-sha256", default=None, help="Independently supplied exact registry SHA256")
@@ -1876,6 +1882,23 @@ def main():
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
         ap.error("--registry-sha256 requires the registry rehearsal")
+    if args.open_data_mobile_lkg:
+        import sys
+        if any(v is not None for v in (args.previous_plan,args.previous_sha256,
+                args.tainex_native_audits_dir,args.mobile_manifest_sha256,args.mobile_readback_challenge)):
+            ap.error("mobile LKG does not accept other input flags")
+        try:
+            result=select_mobile_lab_lkg(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
+                                         args.mobile_lkg_action,args.mobile_lkg_sha256)
+        except (ValueError,OSError) as exc:
+            reason=str(exc)
+            print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
+                  else "MOBILE_LKG_INPUT_OR_OUTPUT_HOLD",file=sys.stderr)
+            return 2
+        print(json.dumps(result,sort_keys=True))
+        return 0
+    if any(v is not None for v in (args.mobile_bundle_sha256,args.mobile_lkg_sha256,args.mobile_lkg_action)):
+        ap.error("mobile LKG options require --open-data-mobile-lkg")
     if args.open_data_mobile_reconcile:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
             ap.error("mobile reconciliation does not accept other input flags")
@@ -4488,11 +4511,7 @@ def _mobile_candidate_snapshot_pair(parent, expected):
                       event["title"] in {"合成活動第一版","合成活動第二版"},"SNAPSHOT_EVENT_BINDING_HOLD")
                 # Only the shape is legacy-compatible. Never use formal file paths or
                 # date strings as verified performance times; no URL from the fixture.
-                snapshots[digest]=(parent_pin,{"title":event["title"],"date":start,"location":venue,
-                     "platform":"合成驗收｜EventRadar V3","source_event_id":"SYNTHETIC-"+source_id,
-                     "type":"合成候選","price":"未確認","period_end_date":end,"url":"",
-                     "published":False,"formal_field_pass":False,"golden_accepted":False,
-                     "_candidate":{"scope":_MOBILE_EXPORT_SCOPE,"detail":"HOLD","price":"UNKNOWN","showtimes":"UNKNOWN"}})
+                snapshots[digest]=(parent_pin,_mobile_fixture_feed(event["title"]))
             _gov_od_require(prior in snapshots and current in snapshots and prior!=current and
                   snapshots[prior][0] is None and snapshots[current][0]==prior,"SNAPSHOT_PARENT_HOLD")
             before,after=snapshots[prior][1],snapshots[current][1]
@@ -4564,6 +4583,145 @@ def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
     return {"result":"SYNTHETIC_EXPORT_PASS","zip_sha256":_mobile_export_sha(candidate),
             "pilot":"NOT_ACTIVE","publish_permitted":False,"source_gets":0,"real_activities":0,
             "release_state":HOLD}
+
+def _mobile_fixture_feed(title):
+    # Fixed synthetic fixture, deliberately not an importer for arbitrary activity data.
+    return {"title":title,"date":"2030-01-01","location":"隔離場地",
+            "platform":"合成驗收｜EventRadar V3","source_event_id":"SYNTHETIC-1",
+            "type":"合成候選","price":"未確認","period_end_date":"2030-01-02","url":"",
+            "published":False,"formal_field_pass":False,"golden_accepted":False,
+            "_candidate":{"scope":_MOBILE_EXPORT_SCOPE,"detail":"HOLD","price":"UNKNOWN","showtimes":"UNKNOWN"}}
+
+
+def _mobile_bundle_states(bundle, pin):
+    import io
+    import zipfile
+    _gov_od_require(bundle.name=="eventradar-v3-g03-synthetic.zip" and _gov_od_digest(pin),
+                    "MOBILE_LKG_BUNDLE_PIN_HOLD")
+    raw=_mobile_export_bytes(bundle,64*1024)
+    _gov_od_require(_mobile_export_sha(raw)==pin,"MOBILE_LKG_BUNDLE_PIN_HOLD")
+    revisions={"prior":"prior-candidate-feed.json","current":"candidate-feed.json"}
+    files={*revisions.values(),"candidate-diff.json"}
+    receipt_name="candidate-receipt.json"
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            infos=z.infolist()
+            _gov_od_require(len(infos)==4 and {i.filename for i in infos}==files|{receipt_name}
+                and all(i.compress_type==zipfile.ZIP_STORED and 0<i.file_size<=8192
+                        and i.compress_size==i.file_size and i.flag_bits==0
+                        and stat.S_IFMT(i.external_attr>>16)==stat.S_IFREG for i in infos),
+                "MOBILE_LKG_MEMBER_SET_HOLD")
+            contents={i.filename:z.read(i) for i in infos}
+    except (zipfile.BadZipFile,NotImplementedError,RuntimeError,EOFError) as exc:
+        raise ValueError("MOBILE_LKG_ZIP_HOLD") from exc
+    receipt=_ce_json(contents[receipt_name])
+    role={"scope":_MOBILE_EXPORT_SCOPE,"pilot":"NOT_ACTIVE","publisher":"DISABLED",
+          "promote":"HOLD_NO_AUTHORITY","source_gets":0,"real_activities":0}
+    _gov_od_require(type(receipt) is dict and set(receipt)==set(role)|{"source_manifest_sha256","files"}
+        and all(type(receipt[k]) is type(v) and receipt[k]==v for k,v in role.items())
+        and _gov_od_digest(receipt["source_manifest_sha256"])
+        and receipt["files"]=={name:_mobile_export_sha(contents[name]) for name in files},
+        "MOBILE_LKG_RECEIPT_HOLD")
+    diff=_ce_json(contents["candidate-diff.json"])
+    _gov_od_require(type(diff) is dict and set(diff)=={"scope","previous_snapshot","current_snapshot","changed"}
+        and diff["scope"]==_MOBILE_EXPORT_SCOPE and _gov_od_digest(diff["previous_snapshot"])
+        and _gov_od_digest(diff["current_snapshot"]) and diff["previous_snapshot"]!=diff["current_snapshot"]
+        and diff["changed"]==[{"id":"SYNTHETIC-1","fields":["title"]}],"MOBILE_LKG_DIFF_HOLD")
+    states={}
+    for selection,title,snapshot in (("current","合成活動第二版",diff["current_snapshot"]),
+                                     ("prior","合成活動第一版",diff["previous_snapshot"])):
+        name=revisions[selection]
+        feed=_ce_json(contents[name])
+        _gov_od_require(contents[name]==_mobile_export_json([_mobile_fixture_feed(title)]),
+                        "MOBILE_LKG_FEED_HOLD")
+        states[selection]=_mobile_export_json({"kind":"EVENTRADAR_V3_MOBILE_CANDIDATE_LKG_V1",
+            **role,"release_state":HOLD,"bundle_sha256":pin,"selected":selection,
+            "snapshot_sha256":snapshot,"feed_sha256":receipt["files"][name],"candidate_feed":feed,
+            "previous_snapshot":diff["previous_snapshot"],"current_snapshot":diff["current_snapshot"]})
+    return states
+
+
+def _mobile_lkg_read(directory_fd,name):
+    try:
+        fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd,"rb") as stream:
+        st=os.fstat(stream.fileno())
+        _gov_od_require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid()
+                        and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600 and 0<st.st_size<=16384,
+                        "MOBILE_LKG_PRIVATE_STATE_HOLD")
+        raw=stream.read(16385)
+    _gov_od_require(0<len(raw)<=16384,"MOBILE_LKG_PRIVATE_STATE_HOLD")
+    return raw
+
+
+def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected):
+    """One local lab state: verify current, deliberately roll back, or verify readback."""
+    import fcntl
+    _gov_od_require((action=="current" and expected=="EMPTY") or
+                    (action in ("prior","readback") and _gov_od_digest(expected)),
+                    "MOBILE_LKG_EXPECTED_STATE_HOLD")
+    target=_isolated_snapshot_path(output,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    allowed=Path(repo_root).resolve()/"_isolated_review"
+    _gov_od_require(target.parent==allowed and target.name=="eventradar-v3-g03-lkg.json"
+        and Path(output).absolute()==target,"MOBILE_LKG_OUTPUT_HOLD")
+    states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin)
+    pending=None
+    mutated=False
+    if action=="current":
+        allowed.mkdir(mode=0o700,exist_ok=True)
+    folder=os.open(allowed,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(folder)
+        _gov_od_require(st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700,
+                        "MOBILE_LKG_PRIVATE_DIRECTORY_HOLD")
+        # This is an advisory lock on a single isolated directory, not a formal
+        # authority, a cross-host compare-and-swap, or a replacement for SQLite.
+        fcntl.flock(folder,(fcntl.LOCK_SH if action=="readback" else fcntl.LOCK_EX)|fcntl.LOCK_NB)
+        live=_mobile_lkg_read(folder,target.name)
+        if action=="current":
+            _gov_od_require(live is None,"MOBILE_LKG_ALREADY_EXISTS_HOLD")
+        else:
+            _gov_od_require(live is not None and _mobile_export_sha(live)==expected,
+                            "MOBILE_LKG_PREDECESSOR_HOLD")
+        selected=action
+        if action=="readback":
+            selected=next((key for key,body in states.items() if body==live),None)
+            _gov_od_require(selected is not None,"MOBILE_LKG_READBACK_HOLD")
+        else:
+            _gov_od_require(action=="current" or live==states["current"],"MOBILE_LKG_CURRENT_REQUIRED_HOLD")
+            name=".candidate-lkg-"+secrets.token_hex(16)
+            part=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+            pending=name
+            with os.fdopen(part,"wb") as f:
+                f.write(states[selected])
+                f.flush()
+                os.fsync(f.fileno())
+            if action=="current":
+                os.link(pending,target.name,src_dir_fd=folder,dst_dir_fd=folder,follow_symlinks=False)
+                mutated=True
+                os.unlink(pending,dir_fd=folder)
+            else:
+                os.replace(pending,target.name,src_dir_fd=folder,dst_dir_fd=folder)
+                mutated=True
+            pending=None
+            os.fsync(folder)
+            _gov_od_require(_mobile_lkg_read(folder,target.name)==states[selected],"MOBILE_LKG_READBACK_HOLD")
+    except (OSError,ValueError) as exc:
+        if mutated:
+            raise ValueError("MOBILE_LKG_COMMIT_UNCERTAIN_READBACK_REQUIRED") from exc
+        raise
+    finally:
+        try:
+            if pending is not None:
+                os.unlink(pending,dir_fd=folder)
+        finally:
+            os.close(folder)
+    return {"result":"SYNTHETIC_LKG_READBACK_PASS" if action=="readback" else "SYNTHETIC_LKG_SELECTION_PASS",
+            "selected":selected,"state_sha256":_mobile_export_sha(states[selected]),"bundle_sha256":bundle_pin,
+            "source_gets":0,"real_activities":0,"publish_permitted":False,"release_state":HOLD}
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
