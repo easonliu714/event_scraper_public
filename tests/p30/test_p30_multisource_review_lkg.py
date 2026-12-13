@@ -3265,3 +3265,101 @@ print(json.dumps(verify_mobile_pending_readback_rehearsal(**a)))
                 # A fresh clock alone does not authorize replay after process loss.
                 with self.assertRaisesRegex(ValueError,"OD_UNCERTAIN_NO_REPLAY_HOLD"):
                     ledger.claim_pending(plan=P(51),seq=0,clock=C(180))
+
+
+class MobileLabCandidateExport(unittest.TestCase):
+    def test_cli_sealed_backup_export_is_readonly_and_no_clobber(self):
+        from scripts import p30_multisource_review_lkg as src
+        import zipfile
+        repo=Path(src.__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as d:
+            work=Path(d)
+            lab=work/".eventradar-v3-lab"
+            lab.mkdir(mode=0o700)
+            backup=lab/"backup"
+            backup.mkdir(mode=0o700)
+            dbfile=backup/"catalog.db"
+            ledger=backup/"ledger.db"
+            ledger.write_bytes(b"synthetic sibling backup digest only")
+            with src.contextlib.closing(src.sqlite3.connect(dbfile)) as db, db:
+                db.executescript("""
+                  PRAGMA user_version=1;
+                  CREATE TABLE control(scope,pilot,provider,publisher);
+                  INSERT INTO control VALUES('V3_G01_SYNTHETIC_LAB','NOT_ACTIVE','UNCONFIGURED','DISABLED');
+                  CREATE TABLE historical_reference(dataset,state);
+                  INSERT INTO historical_reference VALUES('#123038','NEVER_RERUN'),('#7778','NEVER_RERUN'),
+                    ('TAINEX','HOLD_NEVER_RERUN');
+                  CREATE TABLE publish_history(export_sha256,state);
+                  CREATE TABLE snapshot_diff(to_sha256,from_sha256,change_kind,change_record);
+                  CREATE TABLE source(source_key,policy_state);
+                  INSERT INTO source VALUES('lab','SYNTHETIC_NOT_AUTHORITY');
+                  CREATE TABLE event(event_key,source_key,source_event_id,title,venue,start_date,end_date,detail_state);
+                  INSERT INTO event VALUES('LAB-001','lab','1','合成活動第二版','隔離場地','2030-01-01','2030-01-02','HOLD');
+                  CREATE TABLE performance(start_at);
+                  CREATE TABLE ticket(price_minor,status);
+                  INSERT INTO ticket VALUES(NULL,'UNKNOWN');
+                  CREATE TABLE snapshot(snapshot_sha256,prior_sha256,payload,status);
+                """)
+                previous=None
+                hashes=[]
+                for title in ("合成活動第一版","合成活動第二版"):
+                    raw=src._mobile_export_json(dict(scope="V3_G01_SYNTHETIC_LAB",authority="HOLD",
+                        pilot="NOT_ACTIVE",publisher="DISABLED",source_gets=0,production_published=0,
+                        data=[dict(activity_id="LAB-001",title=title,location="隔離場地",
+                                   start_date="2030-01-01",end_date="2030-01-02",price=None,
+                                   showtimes=None,detail="HOLD")]))
+                    latest=hashlib.sha256(raw).hexdigest()
+                    db.execute("INSERT INTO snapshot VALUES(?,?,?,?)",
+                               (latest,previous,raw.decode(),"SYNTHETIC_CANDIDATE_ONLY"))
+                    hashes.append(latest)
+                    previous=latest
+                db.execute("INSERT INTO publish_history VALUES(?,?)",(latest,"LOCAL_CANDIDATE_NOT_PUBLISHED"))
+                db.execute("INSERT INTO snapshot_diff VALUES(?,?,?,?)",
+                           (latest,hashes[0],"SYNTHETIC_FIELD_CHANGE",
+                            '{"activity_id":"LAB-001","field":"title"}'))
+            manifest=backup/"manifest.json"
+            def digest(p):
+                return hashlib.sha256(p.read_bytes()).hexdigest()
+            manifest.write_text(json.dumps(dict(scope="V3_G01_SYNTHETIC_LAB",
+                                                catalog_sha256=digest(dbfile),ledger_sha256=digest(ledger))))
+            for p in (dbfile,ledger,manifest):
+                p.chmod(0o600)
+            original={p.name:digest(p) for p in backup.iterdir()}
+            output=work/"_isolated_review"/"eventradar-v3-g03-synthetic.zip"
+            child="""import runpy,sys
+def fence(event,args):
+    if event.startswith('socket.'):
+        raise PermissionError('NO_NETWORK')
+sys.addaudithook(fence)
+runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
+"""
+            def cli(pin, dest=output):
+                return subprocess.run([sys.executable,"-B","-c",child,"--open-data-mobile-export",
+                    "--input",str(backup),"--mobile-manifest-sha256",pin,"--output",str(dest)],
+                    cwd=work,env={**src.os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=8)
+            self.assertIn("EXTERNAL_MANIFEST_PIN_HOLD",cli("f"*64).stderr)
+            self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",cli(digest(manifest),work/"data.json").stderr)
+            wal=backup/"catalog.db-wal"
+            wal.write_bytes(b"not sealed")
+            wal.chmod(0o600)
+            self.assertIn("UNSEALED_BACKUP_HOLD",cli(digest(manifest)).stderr)
+            wal.unlink()
+            self.assertFalse(output.exists())
+            result=cli(digest(manifest))
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertFalse(json.loads(result.stdout)["publish_permitted"])
+            with zipfile.ZipFile(output) as z:
+                receipt=json.loads(z.read("candidate-receipt.json"))
+                self.assertEqual(receipt["real_activities"],0)
+                self.assertEqual({k:hashlib.sha256(z.read(k)).hexdigest() for k in receipt["files"]},
+                                 receipt["files"])
+                old,new=(json.loads(z.read(n))[0] for n in ("prior-candidate-feed.json","candidate-feed.json"))
+                self.assertEqual([k for k in old if old[k]!=new[k]],["title"])
+                self.assertEqual(new["_candidate"],dict(scope="V3_G01_SYNTHETIC_LAB",detail="HOLD",
+                                                        price="UNKNOWN",showtimes="UNKNOWN"))
+                self.assertEqual(json.loads(z.read("candidate-diff.json"))["changed"],
+                                 [{"id":"SYNTHETIC-1","fields":["title"]}])
+            pin=digest(output)
+            self.assertEqual(cli(digest(manifest)).returncode,2)
+            self.assertEqual(digest(output),pin)
+            self.assertEqual({p.name:digest(p) for p in backup.iterdir()},original)

@@ -1856,6 +1856,8 @@ def main():
                            help="Commit a simulated receipt in a private local Git test ledger only")
     open_data.add_argument("--open-data-mobile-reconcile", action="store_true",
                            help="Verify a synthetic Termux PENDING against an independently pinned backup")
+    open_data.add_argument("--open-data-mobile-export", action="store_true",
+                           help="Export the pinned synthetic Termux backup into an isolated candidate ZIP")
     ap.add_argument("--mobile-manifest-sha256", default=None)
     ap.add_argument("--mobile-readback-challenge", default=None)
     ap.add_argument("--registry-sha256", default=None, help="Independently supplied exact registry SHA256")
@@ -1882,8 +1884,22 @@ def main():
         write_isolated(result,target,Path.cwd())
         print(json.dumps(result,sort_keys=True))
         return 0
+    if args.open_data_mobile_export:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir,
+                args.mobile_readback_challenge)):
+            ap.error("mobile export does not accept other input flags")
+        import sys
+        try:
+            result=export_mobile_lab_review(args.input,args.mobile_manifest_sha256,args.output,Path.cwd())
+        except (ValueError,OSError,sqlite3.Error,TypeError,AttributeError) as exc:
+            reason=str(exc)
+            print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
+                  else "MOBILE_EXPORT_INPUT_OR_OUTPUT_HOLD",file=sys.stderr)
+            return 2
+        print(json.dumps(result,sort_keys=True))
+        return 0
     if args.mobile_manifest_sha256 is not None or args.mobile_readback_challenge is not None:
-        ap.error("mobile options require --open-data-mobile-reconcile")
+        ap.error("mobile options require a mobile rehearsal mode")
     if args.open_data_cas_rehearsal:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
             raise ValueError("OD_CAS_PRIOR_FLAGS_HOLD")
@@ -4377,6 +4393,177 @@ def reconcile_mobile_lab_backup(root, prior_manifest_sha256, challenge):
             "device_identity_proven":False,"capture_authority":False,"pilot_active":False,"native_get":0,
             "published_delta":0,"release_state":HOLD}
 
+
+_MOBILE_EXPORT_SCOPE="V3_G01_SYNTHETIC_LAB"
+
+
+def _mobile_export_sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _mobile_export_json(value):
+    return (json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",",":"),
+                       allow_nan=False)+"\n").encode()
+
+
+def _mobile_export_bytes(path, limit=8*1024*1024):
+    st=path.lstat()
+    _gov_od_require(path.resolve(strict=True)==path and stat.S_ISREG(st.st_mode),
+                    "PRIVATE_BACKUP_REQUIRED")
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+        opened=os.fstat(stream.fileno())
+        _gov_od_require((opened.st_dev,opened.st_ino)==(st.st_dev,st.st_ino)
+            and opened.st_uid==os.getuid() and opened.st_nlink==1
+            and stat.S_IMODE(opened.st_mode)==0o600 and 0<opened.st_size<=limit,
+            "PRIVATE_BACKUP_REQUIRED")
+        raw=stream.read(limit+1)
+    _gov_od_require(0<len(raw)<=limit,"PRIVATE_BACKUP_REQUIRED")
+    return raw
+
+
+def _mobile_candidate_snapshot_pair(parent, expected):
+    import tempfile
+    from contextlib import closing
+    path=parent/"catalog.db"
+    raw=_mobile_export_bytes(path)
+    _gov_od_require(_gov_od_digest(expected) and _mobile_export_sha(raw)==expected,"CATALOG_PIN_HOLD")
+    def check_sidecars():
+        for suffix in ("-wal","-journal"):
+            f=Path(str(path)+suffix)
+            if f.exists() or f.is_symlink():
+                st=f.lstat()
+                _gov_od_require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and
+                      stat.S_IMODE(st.st_mode)==0o600 and st.st_size==0,"UNSEALED_BACKUP_HOLD")
+    check_sidecars()
+    with tempfile.TemporaryDirectory(prefix="eventradar-synth-copy-") as t:
+        # A 0-byte WAL (created by the G01 readback) has no frames. Read a
+        # pinned copy and never ask SQLite to open the input backup.
+        clone=Path(t)/"catalog-copy.db"; clone.write_bytes(raw); clone.chmod(0o600)
+        with closing(sqlite3.connect(clone.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+            db.execute("PRAGMA query_only=1")
+            db.execute("PRAGMA trusted_schema=OFF")
+            _gov_od_require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)] and
+                  db.execute("PRAGMA foreign_key_check").fetchone() is None and
+                  db.execute("PRAGMA user_version").fetchone()==(1,),"DB_INTEGRITY_HOLD")
+            _gov_od_require(db.execute("select scope,pilot,provider,publisher from control").fetchall()==
+                  [(_MOBILE_EXPORT_SCOPE,"NOT_ACTIVE","UNCONFIGURED","DISABLED")],"CONTROL_SCOPE_HOLD")
+            _gov_od_require(db.execute("select dataset,state from historical_reference order by dataset").fetchall()==
+                 [("#123038","NEVER_RERUN"),("#7778","NEVER_RERUN"),("TAINEX","HOLD_NEVER_RERUN")],
+                 "HISTORICAL_REFERENCE_HOLD")
+            release=db.execute("select export_sha256,state from publish_history").fetchall()
+            _gov_od_require(len(release)==1 and release[0][1]=="LOCAL_CANDIDATE_NOT_PUBLISHED","PUBLISH_STATE_HOLD")
+            current=release[0][0]
+            diff=db.execute("select from_sha256,change_kind,change_record from snapshot_diff where to_sha256=?",
+                            (current,)).fetchall()
+            _gov_od_require(len(diff)==1 and diff[0][1]=="SYNTHETIC_FIELD_CHANGE","DIFF_CHAIN_HOLD")
+            prior=diff[0][0]
+            one=db.execute("select event_key,source_event_id,title,venue,start_date,end_date,detail_state,policy_state "
+                           "from event join source on event.source_key=source.source_key").fetchall()
+            _gov_od_require(len(one)==1 and one[0][-2:]==("HOLD","SYNTHETIC_NOT_AUTHORITY"),"EVENT_SCOPE_HOLD")
+            event_key,source_id,title,venue,start,end,*_=one[0]
+            _gov_od_require((event_key,source_id,venue,start,end)==
+                            ("LAB-001","1","隔離場地","2030-01-01","2030-01-02"), "FIXTURE_IDENTITY_HOLD")
+            _gov_od_require(db.execute("select count(*) from performance").fetchone()==(0,) and
+                  db.execute("select price_minor,status from ticket").fetchall()==[(None,"UNKNOWN")],
+                  "OPTIONAL_FIELD_EVIDENCE_HOLD")
+            rows=db.execute("select snapshot_sha256,prior_sha256,payload,status from snapshot").fetchall()
+            _gov_od_require(len(rows)==2,"SNAPSHOT_COUNT_HOLD")
+            snapshots={}
+            for digest,parent_pin,body,status in rows:
+                _gov_od_require(bool(_gov_od_digest(digest)) and _mobile_export_sha(body.encode())==digest and
+                      status=="SYNTHETIC_CANDIDATE_ONLY","ROW_PIN_HOLD")
+                envelope=_ce_json(body.encode())
+                _gov_od_require(isinstance(envelope,dict) and envelope.get("scope")==_MOBILE_EXPORT_SCOPE and envelope.get("authority")=="HOLD" and
+                      envelope.get("pilot")=="NOT_ACTIVE" and envelope.get("publisher")=="DISABLED" and
+                      type(envelope.get("source_gets")) is int and envelope["source_gets"]==0 and
+                      type(envelope.get("production_published")) is int and envelope["production_published"]==0,
+                      "SNAPSHOT_SCOPE_HOLD")
+                entries=envelope.get("data")
+                _gov_od_require(isinstance(entries,list) and len(entries)==1,"SNAPSHOT_ITEMS_HOLD")
+                event=entries[0]
+                _gov_od_require(isinstance(event,dict) and event.get("activity_id")==event_key and
+                      (event.get("location"),event.get("start_date"),event.get("end_date"),event.get("detail"))
+                      ==(venue,start,end,"HOLD") and event.get("showtimes","MISSING") is None and
+                      event.get("price","MISSING") is None and isinstance(event.get("title"),str) and
+                      event["title"] in {"合成活動第一版","合成活動第二版"},"SNAPSHOT_EVENT_BINDING_HOLD")
+                # Only the shape is legacy-compatible. Never use formal file paths or
+                # date strings as verified performance times; no URL from the fixture.
+                snapshots[digest]=(parent_pin,{"title":event["title"],"date":start,"location":venue,
+                     "platform":"合成驗收｜EventRadar V3","source_event_id":"SYNTHETIC-"+source_id,
+                     "type":"合成候選","price":"未確認","period_end_date":end,"url":"",
+                     "published":False,"formal_field_pass":False,"golden_accepted":False,
+                     "_candidate":{"scope":_MOBILE_EXPORT_SCOPE,"detail":"HOLD","price":"UNKNOWN","showtimes":"UNKNOWN"}})
+            _gov_od_require(prior in snapshots and current in snapshots and prior!=current and
+                  snapshots[prior][0] is None and snapshots[current][0]==prior,"SNAPSHOT_PARENT_HOLD")
+            before,after=snapshots[prior][1],snapshots[current][1]
+            _gov_od_require((before["title"],after["title"],title)==("合成活動第一版","合成活動第二版","合成活動第二版") and _ce_json(diff[0][2].encode())=={"activity_id":event_key,"field":"title"} and
+                  [k for k in before if before[k]!=after[k]]==["title"],"DERIVED_DIFF_MISMATCH_HOLD")
+            _gov_od_require(all(_ce_day(x).isoformat()==x for x in (start,end)) and end>=start,
+                  "INVALID_CALENDAR_PERIOD")
+    check_sidecars()
+    _gov_od_require(_mobile_export_sha(_mobile_export_bytes(path))==expected,"BACKUP_CHANGED_HOLD")
+    return prior,current,before,after
+
+def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
+    """Project the existing synthetic Toolkit backup, never the live DB."""
+    import io
+    import zipfile
+    import tempfile
+    backup=Path(backup).absolute()
+    _gov_od_require(backup.name=="backup" and backup.parent.name==".eventradar-v3-lab"
+          and backup.resolve(strict=True)==backup, "PRIVATE_BACKUP_REQUIRED")
+    for d in (backup,backup.parent):
+        st=d.lstat()
+        _gov_od_require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid()
+              and stat.S_IMODE(st.st_mode)==0o700,"PRIVATE_BACKUP_REQUIRED")
+    target=_isolated_snapshot_path(out,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    allowed=Path(repo_root).resolve()/"_isolated_review"
+    _gov_od_require(target.parent==allowed and Path(out).absolute()==target
+          and target.name=="eventradar-v3-g03-synthetic.zip","OUTPUT_BOUNDARY_HOLD")
+    _gov_od_require(not allowed.exists() or (allowed.stat().st_uid==os.getuid()
+          and stat.S_IMODE(allowed.stat().st_mode)==0o700),"OUTPUT_BOUNDARY_HOLD")
+    raw=_mobile_export_bytes(backup/"manifest.json",8192)
+    _gov_od_require(_gov_od_digest(manifest_hash) and _mobile_export_sha(raw)==manifest_hash,"EXTERNAL_MANIFEST_PIN_HOLD")
+    manifest=_ce_json(raw)
+    _gov_od_require(type(manifest) is dict and set(manifest)=={"scope","catalog_sha256","ledger_sha256"} and
+          manifest["scope"]==_MOBILE_EXPORT_SCOPE and _mobile_export_sha(_mobile_export_bytes(backup/"ledger.db"))==manifest["ledger_sha256"],
+          "BACKUP_BINDING_HOLD")
+    a,b,before,after=_mobile_candidate_snapshot_pair(backup,manifest["catalog_sha256"])
+    files={"prior-candidate-feed.json":_mobile_export_json([before]),"candidate-feed.json":_mobile_export_json([after]),
+           "candidate-diff.json":_mobile_export_json({"scope":_MOBILE_EXPORT_SCOPE,"previous_snapshot":a,"current_snapshot":b,
+                                         "changed":[{"id":after["source_event_id"],"fields":["title"]}]})}
+    header={"scope":_MOBILE_EXPORT_SCOPE,"pilot":"NOT_ACTIVE","publisher":"DISABLED","promote":"HOLD_NO_AUTHORITY",
+            "source_gets":0,"real_activities":0,"source_manifest_sha256":manifest_hash,
+            "files":{name:_mobile_export_sha(data) for name,data in files.items()}}
+    stream=io.BytesIO()
+    with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_STORED) as z:
+        for name,data in {**files,"candidate-receipt.json":_mobile_export_json(header)}.items():
+            info=zipfile.ZipInfo(name,(1980,1,1,0,0,0)); info.external_attr=0o100600<<16
+            z.writestr(info,data)
+    candidate=stream.getvalue()
+    allowed.mkdir(mode=0o700,exist_ok=True)
+    out=target
+    fd,name=tempfile.mkstemp(prefix=".candidate-tmp-",dir=out.parent)
+    temp=Path(name)
+    try:
+        with os.fdopen(fd,"wb") as f:
+            f.write(candidate)
+            f.flush();os.fsync(f.fileno())
+        os.link(temp,out,follow_symlinks=False)
+    finally:
+        temp.unlink()
+        fd=os.open(out.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try: os.fsync(fd)
+        finally: os.close(fd)
+    readback=_mobile_export_bytes(out)
+    _gov_od_require(_mobile_export_sha(readback)==_mobile_export_sha(candidate),"OUTPUT_READBACK_HOLD")
+    with zipfile.ZipFile(io.BytesIO(readback)) as z:
+        _gov_od_require(z.testzip() is None and len(z.namelist())==4 and
+              _ce_json(z.read("candidate-receipt.json"))==header and
+              all(_mobile_export_sha(z.read(k))==v for k,v in header["files"].items()),"INDEPENDENT_MEMBER_READBACK_HOLD")
+    return {"result":"SYNTHETIC_EXPORT_PASS","zip_sha256":_mobile_export_sha(candidate),
+            "pilot":"NOT_ACTIVE","publish_permitted":False,"source_gets":0,"real_activities":0,
+            "release_state":HOLD}
 
 if __name__ == "__main__":
     raise SystemExit(main())
