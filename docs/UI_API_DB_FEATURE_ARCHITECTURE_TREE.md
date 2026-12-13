@@ -10384,3 +10384,10 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 V3-G01 隔離 Ledger 在既有 SQLite 寫入 PENDING 的同一交易中比對釘選的歷史識別、別名、時間上界與滑動扣額；缺失或無法核實即 HOLD，舊消耗不會重新授權。這不是手機權威或 UTC 驗收。[#247 Checkpoint 7670309906](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7670309906)。
 
 NEXT：手機身分、獨立最新帳本防倒退、可信 UTC、歷史耗用及實際唯一入口採同一筆無來源交易驗收，保留舊有 PASS 與 HOLD。V3-G04 繼續獨立施工。正式手機 HOLD、試行 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION` 均不變。
+
+
+### 2026-12-13 · V3-G04 Draft 同步及手機隔離驗收準備
+
+V3-G04 在 #249 的選用面板僅接收既有成功的正式靜態讀取，不發出新的來源請求，不將匯入 REVIEW 候選當正式快照。專屬 IndexedDB 存放活動快照、縣市及類別偏好、收藏、已讀、本機通知；交易失敗或版本不明保留前版。不登入、不上傳，通知不代表推播。Owner 一次性 Draft 同步後，`4bbc697dac6de70b106b692c2893a69cd89a8b55` 內容與前一候選一致，自然 [CI 49102216655](https://github.com/easonliu714/event_scraper_public/actions/runs/49102216655) 通過，[Checkpoint 7671135310](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7671135310)。
+
+NEXT_ACTION：以同候選的逐檔雜湊、合成資料及 Android 本機測試核對資料庫重開保留；未認列手機實測、背景或推播。V3-G01 仍並行；不更改正式 main／資料／工作流或部署。維持 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION`。

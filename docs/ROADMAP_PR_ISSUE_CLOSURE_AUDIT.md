@@ -5601,3 +5601,10 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 V3-G01 歷史耗用已接入隔離交易：#247 `c6df1e0ed7e2113f77d2935e364fe70e89ec4086` 僅改既有 Source/Test，獨立讀回一致，自然 exact-head CI [49096590859](https://github.com/easonliu714/event_scraper_public/actions/runs/49096590859) 通過，[Checkpoint 7670309906](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7670309906)。本項為本次排程施工；不回補舊停滯或改列先前人工催促的交付。
 
 NEXT：手機身分、獨立最新帳本防倒退、可信 UTC、歷史耗用及實際唯一入口採同一筆無來源交易驗收，保留舊有 PASS 與 HOLD。V3-G04 繼續獨立施工。正式手機 HOLD、試行 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION` 均不變。
+
+
+### 2026-12-13 · V3-G04 Draft 同步及手機隔離驗收準備
+
+#249 的本機個人化候選已接入既有 Draft，保留正式讀取及發布 HOLD。Owner 後續僅核准一次同步分支歷史：`4bbc697dac6de70b106b692c2893a69cd89a8b55` 的有序父提交為 `dd1d07a9a7127e0e52a2ba97ccb28142b68884e1`、`37f0ad0f18fd0cc87221c40afa69523ea437304c`，候選 Tree `07265848cc84e04a5a863ccdaf65044e12c57177` 與第一父提交完全相同，既有五檔範圍未擴大。自然 exact-head [CI 49102216655](https://github.com/easonliu714/event_scraper_public/actions/runs/49102216655) SUCCESS，[Checkpoint 7671135310](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7671135310) 已獨立讀回。此前無法啟動 CI 的紀錄保留，不補算舊結果。
+
+NEXT_ACTION：以同候選的逐檔雜湊、合成資料及 Android 本機測試核對資料庫重開保留；未認列手機實測、背景或推播。V3-G01 仍並行；不更改正式 main／資料／工作流或部署。維持 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION`。
