@@ -2031,6 +2031,11 @@ def main():
                            help="Commit a simulated receipt in a private local Git test ledger only")
     open_data.add_argument("--open-data-mobile-reconcile", action="store_true",
                            help="Verify a synthetic Termux PENDING against an independently pinned backup")
+    open_data.add_argument("--open-data-mobile-readiness", action="store_true",
+                           help="Read-only existing Phone Lab and optional pinned V3 signed rehearsal evidence")
+    ap.add_argument("--mobile-readiness-packet", type=Path)
+    ap.add_argument("--mobile-readiness-packet-sha256")
+    ap.add_argument("--mobile-readiness-ledger", type=Path)
     open_data.add_argument("--open-data-mobile-batch-fixture", action="store_true",
                            help="Build a fresh isolated SQLite lab from pinned synthetic prior/current JSON")
     open_data.add_argument("--open-data-mobile-export", action="store_true",
@@ -2053,7 +2058,7 @@ def main():
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
     ap.add_argument("--input", type=Path, required=True)
-    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--output", type=Path)
     ap.add_argument("--tainex-native-audits-dir", type=Path, default=None,
                     help="Local archived SHA-pinned audit.json copies only; no GET")
     ap.add_argument("--previous-plan", type=Path, default=None,
@@ -2061,6 +2066,25 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
+    readiness = (args.mobile_readiness_packet, args.mobile_readiness_packet_sha256,
+                 args.mobile_readiness_ledger)
+    if args.open_data_mobile_readiness:
+        if any(v is not None for v in (args.output, args.previous_plan, args.previous_sha256,
+                args.archive_sha256, args.registry_sha256, args.tainex_native_audits_dir,
+                args.mobile_bundle_sha256, args.mobile_lkg_sha256, args.mobile_lkg_action,
+                args.mobile_backup, args.mobile_batch_input_sha256)) or args.open_data_list_only:
+            ap.error("mobile readiness is a read-only stdout-only mode")
+        if any(v is not None for v in readiness) and not all(v is not None for v in readiness):
+            ap.error("mobile readiness needs all three optional evidence arguments together")
+        result = review_mobile_operator_readiness(args.input, args.mobile_manifest_sha256,
+                    args.mobile_readback_challenge, packet_path=readiness[0],
+                    packet_sha256=readiness[1], sealed_ledger=readiness[2])
+        print(json.dumps(result, sort_keys=True))
+        return 2 if result["evidence_rejected"] else 0
+    if any(v is not None for v in readiness):
+        ap.error("mobile readiness evidence requires --open-data-mobile-readiness")
+    if args.output is None:
+        ap.error("the following arguments are required: --output")
     if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940 or args.taipei_121340):
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
@@ -4223,7 +4247,12 @@ def _gov_od_verify_detached_ed25519(role,message,signature,public_der):
 
 def _gov_od_verify_openssl(encoded,sig,public_der,*,p256):
     import subprocess
+    import sys
     import tempfile
+    # Do not trust an environment PATH or a packet-provided executable.
+    termux = Path("/data/data/com.termux/files/usr/bin")
+    exe = (termux/"openssl" if Path(sys.executable).resolve().parent==termux
+           else Path("/usr/bin/openssl"))
     command = (["dgst","-sha256","-keyform","DER","-verify","public.der","-signature","signature","message"]
                if p256 else ["pkeyutl","-verify","-rawin","-pubin","-keyform","DER",
                              "-inkey","public.der","-in","message","-sigfile","signature"])
@@ -4234,7 +4263,7 @@ def _gov_od_verify_openssl(encoded,sig,public_der,*,p256):
             with os.fdopen(fd,"wb") as stream:
                 stream.write(data)
         try:
-            result=subprocess.run(["/usr/bin/openssl",*command],cwd=root,stdin=subprocess.DEVNULL,
+            result=subprocess.run([str(exe),*command],cwd=root,stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False,
                 env={"PATH":"/usr/bin:/bin","LANG":"C","OPENSSL_CONF":"/dev/null"})
         except (OSError, subprocess.TimeoutExpired) as exc:
@@ -4649,6 +4678,99 @@ def reconcile_mobile_lab_backup(root, prior_manifest_sha256, challenge):
             "directory_pin_matches":meta[3]==_gov_od_hash([footprint.st_dev,footprint.st_ino,footprint.st_uid]),
             "device_identity_proven":False,"capture_authority":False,"pilot_active":False,"native_get":0,
             "published_delta":0,"release_state":HOLD}
+
+
+def _review_mobile_readiness_signed_packet(lab_root, packet_path, packet_sha256, ledger_path, challenge):
+    """Verify a distinct, closed V3 proof copy. Never open its original SQLite file."""
+    import tempfile
+
+    require = _gov_od_require
+    require(_gov_od_digest(packet_sha256), "MOBILE_READINESS_PACKET_PIN_HOLD")
+    packet_path, ledger_path = Path(packet_path).absolute(), Path(ledger_path).absolute()
+    require(all(not (p == lab_root or lab_root in p.parents) for p in (packet_path, ledger_path)),
+            "MOBILE_READINESS_SEPARATE_EVIDENCE_HOLD")
+    raw = _mobile_export_bytes(packet_path, 64 * 1024)
+    require(_mobile_export_sha(raw)==packet_sha256, "MOBILE_READINESS_PACKET_PIN_HOLD")
+    packet = _ce_json(raw)
+    require(type(packet) is dict and set(packet)=={
+        "kind", "report_challenge", "ledger_blob_sha256", "clock", "readback"
+    } and packet["kind"]=="EVENTRADAR_V3_MOBILE_OPERATOR_EVIDENCE_V1"
+        and packet["report_challenge"]==challenge and _gov_od_digest(packet["ledger_blob_sha256"]),
+        "MOBILE_READINESS_PACKET_BINDING_HOLD")
+    require(all(not os.path.lexists(ledger_path.with_name(ledger_path.name+suffix))
+                for suffix in ("-wal", "-shm", "-journal")), "MOBILE_READINESS_CLOSED_COPY_REQUIRED")
+    ledger_bytes = _mobile_export_bytes(ledger_path)
+    require(_mobile_export_sha(ledger_bytes)==packet["ledger_blob_sha256"],
+            "MOBILE_READINESS_LEDGER_PIN_HOLD")
+    readback, clock = packet["readback"], packet["clock"]
+    require(type(readback) is dict and set(readback)=={
+        "pending", "witness", "signature", "verifier_public_der", "verifier_authority_sha256",
+        "expected_latest_witness_sha256", "expected_previous_witness_sha256", "expected_history_sha256",
+        "expected_ledger_id", "device_evidence", "expected_device_key_sha256"
+    } and type(clock) is dict and set(clock)=={
+        "envelope", "signature", "clock_public_der", "sent_mono_ns", "received_mono_ns", "current_mono_ns"
+    }, "MOBILE_READINESS_PACKET_BINDING_HOLD")
+    pending, device = readback["pending"], readback["device_evidence"]
+    require(type(pending) is dict and {"clock_authority_sha256", "clock_proof_sha256",
+            "previous_revision_sha256", "challenge_sha256"} <= set(pending)
+            and type(device) is dict and set(device)=={"public_der", "signature"}
+            and type(device["public_der"]) is str and len(device["public_der"])==124,
+            "MOBILE_READINESS_PACKET_BINDING_HOLD")
+    device_der = base64.b64decode(device["public_der"], validate=True)
+    require(base64.b64encode(device_der).decode("ascii")==device["public_der"],
+            "MOBILE_READINESS_PACKET_BINDING_HOLD")
+    readback = {**readback, "verifier_public_der": _gov_od_decode_public_der(readback["verifier_public_der"]),
+                "device_evidence": {**device, "public_der": device_der}}
+    clock = {**clock, "clock_public_der": _gov_od_decode_public_der(clock["clock_public_der"])}
+    with tempfile.TemporaryDirectory(prefix="er-mobile-operator-read-") as tmp:
+        staged = Path(tmp).resolve()/"od-ledger.db"
+        with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+            stream.write(ledger_bytes)
+        with contextlib.closing(sqlite3.connect(staged.as_uri()+"?mode=ro", uri=True, timeout=0)) as db:
+            db.execute("PRAGMA query_only=ON")
+            meta = db.execute("SELECT activation_pin FROM meta WHERE singleton=1").fetchone()
+        require(meta is not None, "MOBILE_READINESS_LEDGER_PIN_HOLD")
+        _, clock_proof = verify_government_open_data_clock_envelope(**clock,
+            authority_sha256=pending["clock_authority_sha256"], activation_id=meta[0],
+            ledger_revision_sha256=pending["previous_revision_sha256"],
+            purpose="PENDING_SOURCE_STAGE", nonce_sha256=pending["challenge_sha256"])
+        require(clock_proof==pending["clock_proof_sha256"], "MOBILE_READINESS_CLOCK_BINDING_HOLD")
+        verify_mobile_pending_readback_rehearsal(ledger_path=staged, **readback)
+
+
+def review_mobile_operator_readiness(lab_root, manifest_pin, challenge, *,
+                                     packet_path=None, packet_sha256=None, sealed_ledger=None):
+    """Redacted operator report. A complement to the lab, not an authority or a migration."""
+    report = {
+        "kind": "EVENTRADAR_V3_MOBILE_OPERATOR_READINESS_V1",
+        "lab_backup_and_pending_reconciled": False, "lab_directory_pin_matches": None,
+        "signed_clock_device_witness_and_v3_readback_checked": False,
+        "verified_scope": "OFFLINE_REHEARSAL_ONLY", "next_requirement": None,
+        "evidence_rejected": False, "production_authority": False, "pilot_active": False,
+        "device_identity_proven": False, "production_history_migrated": False,
+        "production_latest_witness_verified": False, "production_utc_verified": False,
+        "native_get": 0, "source_claims": 0, "published_delta": 0, "release_state": HOLD,
+    }
+    if not _gov_od_digest(manifest_pin) or not _gov_od_digest(challenge):
+        return {**report, "evidence_rejected": True,
+                "next_requirement": "INDEPENDENT_LAB_BACKUP_PIN_AND_CHALLENGE"}
+    try:
+        lab_root = Path(lab_root).absolute()
+        lab = reconcile_mobile_lab_backup(lab_root, manifest_pin, challenge)
+    except (ValueError, OSError, sqlite3.Error, TypeError, AttributeError):
+        return {**report, "evidence_rejected": True, "next_requirement": "VERIFY_EXISTING_LAB_AND_PINNED_BACKUP"}
+    report.update(lab_backup_and_pending_reconciled=True, lab_directory_pin_matches=lab["directory_pin_matches"])
+    if packet_path is None and packet_sha256 is None and sealed_ledger is None:
+        return {**report, "next_requirement": "SEPARATE_PINNED_V3_REHEARSAL_EVIDENCE"}
+    try:
+        _review_mobile_readiness_signed_packet(lab_root, packet_path, packet_sha256, sealed_ledger, challenge)
+    except (ValueError, OSError, sqlite3.Error, TypeError, AttributeError) as exc:
+        next_step = ("SUPPORTED_OFFLINE_SIGNATURE_VERIFIER" if
+                     str(exc)=="OD_ATTESTATION_VERIFIER_UNAVAILABLE_HOLD"
+                     else "RECHECK_PINNED_V3_CLOCK_DEVICE_WITNESS_AND_LEDGER")
+        return {**report, "evidence_rejected": True, "next_requirement": next_step}
+    return {**report, "signed_clock_device_witness_and_v3_readback_checked": True,
+            "next_requirement": "INDEPENDENT_PHONE_IDENTITY_ATTESTATION"}
 
 
 _MOBILE_EXPORT_SCOPE="V3_G01_SYNTHETIC_LAB"

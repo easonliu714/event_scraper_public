@@ -3018,9 +3018,46 @@ class GovOpenDataLocalCASTest(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+def _private_mobile_lab_for_operator(top):
+    import os
+    from contextlib import closing
+    from scripts import p30_multisource_review_lkg as c
+    import sqlite3
+
+    root=top/".eventradar-v3-lab"; root.mkdir(mode=0o700)
+    ledger=root/"ledger"; ledger.mkdir(mode=0o700)
+    backup=root/"backup"; backup.mkdir(mode=0o700)
+    def private(p,b):
+        with os.fdopen(os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"wb") as f:
+            f.write(b)
+    private(root/".lab.lock",b"")
+    private(root/"scope.json",b'{"scope":"V3_G01_SYNTHETIC_LAB","authority":"HOLD","pilot":"NOT_ACTIVE","source_gets":0}')
+    act=c.PilotActivation(1800000000,1800000000+90*86400,"a"*64,"b"*64,"c"*64)
+    plan=c.FirstCapturePlan("lab:1","e"*64,"https://fixture.example.gov.tw/list")
+    version=c.TrustedClockBounds(1800000000,1800000000)
+    umask=os.umask(0o077)
+    try:
+        with c.GovOpenDataLedger(ledger,act,bootstrap_offline=True) as journal:
+            lid=journal.ledger_id
+            private(root/"ledger_id",(lid+"\n").encode())
+            journal.claim_pending(plan=plan,seq=0,clock=version)
+            with closing(sqlite3.connect(backup/"ledger.db")) as snap:
+                journal._db.backup(snap)
+        with closing(sqlite3.connect(backup/"catalog.db")) as catalog:
+            catalog.execute("CREATE TABLE fixture (value)")
+            catalog.commit()
+        manifest=json.dumps({"scope":"V3_G01_SYNTHETIC_LAB",
+            **{f"{part}_sha256":hashlib.sha256((backup/f"{part}.db").read_bytes()).hexdigest()
+               for part in ("catalog","ledger")}},sort_keys=True).encode()
+        private(backup/"manifest.json",manifest)
+        pin=hashlib.sha256(manifest).hexdigest()
+    finally:
+        os.umask(umask)
+    return root, act, lid, pin
+
+
 class MobileV3PinnedRecovery(unittest.TestCase):
     def test_real_durable_pending_matches_independent_snapshot_without_bypassing_host_guard(self):
-        import os
         import shutil
         import sqlite3
         from contextlib import closing
@@ -3028,58 +3065,30 @@ class MobileV3PinnedRecovery(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as work:
             top=Path(work).resolve()
-            root=top/".eventradar-v3-lab"; root.mkdir(mode=0o700)
-            ledger=root/"ledger"; ledger.mkdir(mode=0o700)
-            backup=root/"backup"; backup.mkdir(mode=0o700)
-            def private(p,b):
-                with os.fdopen(os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"wb") as f:
-                    f.write(b)
-            private(root/".lab.lock",b"")
-            private(root/"scope.json",b'{"scope":"V3_G01_SYNTHETIC_LAB","authority":"HOLD","pilot":"NOT_ACTIVE","source_gets":0}')
-            act=c.PilotActivation(1800000000,1800000000+90*86400,"a"*64,"b"*64,"c"*64)
-            plan=c.FirstCapturePlan("lab:1","e"*64,"https://fixture.example.gov.tw/list")
-            version=c.TrustedClockBounds(1800000000,1800000000)
-            umask=os.umask(0o077)
-            try:
-                with c.GovOpenDataLedger(ledger,act,bootstrap_offline=True) as journal:
-                    lid=journal.ledger_id
-                    private(root/"ledger_id",(lid+"\n").encode())
-                    journal.claim_pending(plan=plan,seq=0,clock=version)
-                    with closing(sqlite3.connect(backup/"ledger.db")) as snap:
-                        journal._db.backup(snap)
-                with closing(sqlite3.connect(backup/"catalog.db")) as catalog:
-                    catalog.execute("CREATE TABLE fixture (value)")
-                    catalog.commit()
-                manifest=json.dumps({"scope":"V3_G01_SYNTHETIC_LAB",
-                    **{f"{part}_sha256":hashlib.sha256((backup/f"{part}.db").read_bytes()).hexdigest()
-                       for part in ("catalog","ledger")}},sort_keys=True).encode()
-                private(backup/"manifest.json",manifest)
-                pin=hashlib.sha256(manifest).hexdigest()
-                receipt=c.reconcile_mobile_lab_backup(root,pin,"f"*64)
-                self.assertTrue(receipt["directory_pin_matches"])
-                self.assertEqual(receipt["pending_rows"],1)
-                self.assertEqual(receipt["decision"],"EVIDENCE_RECONCILED_ONLY")
-                self.assertFalse(receipt["capture_authority"] or receipt["device_identity_proven"] or receipt["pilot_active"])
-                self.assertEqual(receipt["native_get"],0)
-                dest=top/"copy"; dest.mkdir()
-                copied=dest/root.name; shutil.copytree(root,copied)
-                original= {p.relative_to(copied):p.read_bytes() for p in copied.rglob("*") if p.is_file()}
-                self.assertFalse(c.reconcile_mobile_lab_backup(copied,pin,"f"*64)["directory_pin_matches"])
-                self.assertEqual(original,{p.relative_to(copied):p.read_bytes() for p in copied.rglob("*") if p.is_file()})
-                with self.assertRaisesRegex(ValueError,"OD_LEDGER_IDENTITY_OR_INTEGRITY_HOLD"):
-                    c.GovOpenDataLedger(copied/"ledger",act,expected_id=lid)
-                with self.assertRaisesRegex(ValueError,"PRIOR_EXTERNAL_PIN_MISMATCH"):
-                    c.reconcile_mobile_lab_backup(root,"0"*64,"f"*64)
-                with closing(sqlite3.connect(copied/"ledger"/"od-ledger.db")) as db:
-                    db.execute("UPDATE intents SET session=?",("1"*64,)); db.commit()
-                with self.assertRaisesRegex(ValueError,"LIVE_DIFFERS_FROM_PINNED_BACKUP"):
-                    c.reconcile_mobile_lab_backup(copied,pin,"f"*64)
-                with closing(sqlite3.connect(copied/"ledger"/"od-ledger.db")) as db:
-                    db.execute("DELETE FROM intents"); db.commit()
-                with self.assertRaisesRegex(ValueError,"EXACT_ONE_PENDING"):
-                    c.reconcile_mobile_lab_backup(copied,pin,"f"*64)
-            finally:
-                os.umask(umask)
+            root,act,lid,pin=_private_mobile_lab_for_operator(top)
+            receipt=c.reconcile_mobile_lab_backup(root,pin,"f"*64)
+            self.assertTrue(receipt["directory_pin_matches"])
+            self.assertEqual(receipt["pending_rows"],1)
+            self.assertEqual(receipt["decision"],"EVIDENCE_RECONCILED_ONLY")
+            self.assertFalse(receipt["capture_authority"] or receipt["device_identity_proven"] or receipt["pilot_active"])
+            self.assertEqual(receipt["native_get"],0)
+            dest=top/"copy"; dest.mkdir()
+            copied=dest/root.name; shutil.copytree(root,copied)
+            original= {p.relative_to(copied):p.read_bytes() for p in copied.rglob("*") if p.is_file()}
+            self.assertFalse(c.reconcile_mobile_lab_backup(copied,pin,"f"*64)["directory_pin_matches"])
+            self.assertEqual(original,{p.relative_to(copied):p.read_bytes() for p in copied.rglob("*") if p.is_file()})
+            with self.assertRaisesRegex(ValueError,"OD_LEDGER_IDENTITY_OR_INTEGRITY_HOLD"):
+                c.GovOpenDataLedger(copied/"ledger",act,expected_id=lid)
+            with self.assertRaisesRegex(ValueError,"PRIOR_EXTERNAL_PIN_MISMATCH"):
+                c.reconcile_mobile_lab_backup(root,"0"*64,"f"*64)
+            with closing(sqlite3.connect(copied/"ledger"/"od-ledger.db")) as db:
+                db.execute("UPDATE intents SET session=?",("1"*64,)); db.commit()
+            with self.assertRaisesRegex(ValueError,"LIVE_DIFFERS_FROM_PINNED_BACKUP"):
+                c.reconcile_mobile_lab_backup(copied,pin,"f"*64)
+            with closing(sqlite3.connect(copied/"ledger"/"od-ledger.db")) as db:
+                db.execute("DELETE FROM intents"); db.commit()
+            with self.assertRaisesRegex(ValueError,"EXACT_ONE_PENDING"):
+                c.reconcile_mobile_lab_backup(copied,pin,"f"*64)
 
 
 class MobileV3RetiredHistory(unittest.TestCase):
@@ -3260,6 +3269,76 @@ print(json.dumps(verify_mobile_pending_readback_rehearsal(**a)))
                 self.assertIn("OD_ATTESTATION_SIGNATURE_HOLD",verify(device_evidence={
                     **readback["device_evidence"],"signature":wrong_device["signature"]}).stderr)
                 ledger_id=ledger.ledger_id
+                sealed=root/"isolated-copy.db"
+                with src.contextlib.closing(src.sqlite3.connect(sealed)) as copy:
+                    ledger._db.backup(copy)
+            import os
+            sealed.chmod(0o600)
+            phone_lab,_,_,prior_pin=_private_mobile_lab_for_operator(root)
+            expected_challenge="f"*64
+            readback.pop("ledger_path")
+            fixture={ "kind":"EVENTRADAR_V3_MOBILE_OPERATOR_EVIDENCE_V1",
+                      "report_challenge":expected_challenge,
+                      "ledger_blob_sha256":hashlib.sha256(sealed.read_bytes()).hexdigest(),
+                      "clock": {**evidence,"clock_public_der":base64.b64encode(clock_key).decode()},
+                      "readback":readback}
+            packet_file=root/"receipt.json"
+            packet_file.touch(mode=0o600)
+            entry=r"""
+import sys
+def offline(event, args):
+    if event.startswith("socket."):
+        raise PermissionError("NO_NETWORK")
+sys.addaudithook(offline)
+from scripts.p30_multisource_review_lkg import main
+sys.argv[0]="eventradar"
+raise SystemExit(main())
+"""
+            def operator(*extra,pin=prior_pin):
+                opts=["--open-data-mobile-readiness","--input",str(phone_lab),
+                      "--mobile-manifest-sha256",pin,"--mobile-readback-challenge",expected_challenge]
+                return subprocess.run([sys.executable,"-B","-c",entry,*opts,*extra],cwd=Path(__file__).resolve().parents[2],
+                                      capture_output=True,text=True,timeout=15)
+            def run_packet(data, anchor=None, copy=sealed):
+                body=src._mobile_export_json(data)
+                packet_file.write_bytes(body)
+                pin=hashlib.sha256(body).hexdigest() if anchor is None else anchor
+                return operator("--mobile-readiness-packet",str(packet_file),
+                                "--mobile-readiness-ledger",str(copy),
+                                "--mobile-readiness-packet-sha256",pin)
+            def files():
+                return {p.relative_to(phone_lab):p.read_bytes() for p in phone_lab.rglob("*") if p.is_file()}
+            old_phone, old_copy, old_files=files(),sealed.read_bytes(),set(root.iterdir())
+            missing=operator()
+            self.assertEqual(missing.returncode,0,missing.stderr)
+            local=json.loads(missing.stdout)
+            self.assertTrue(local["lab_backup_and_pending_reconciled"])
+            self.assertEqual(local["next_requirement"],"SEPARATE_PINNED_V3_REHEARSAL_EVIDENCE")
+            complete=run_packet(fixture)
+            self.assertEqual(complete.returncode,0,complete.stdout+complete.stderr)
+            good=json.loads(complete.stdout)
+            self.assertTrue(good["signed_clock_device_witness_and_v3_readback_checked"])
+            self.assertEqual(good["next_requirement"],"INDEPENDENT_PHONE_IDENTITY_ATTESTATION")
+            for key in ("device_identity_proven","production_history_migrated","production_latest_witness_verified",
+                        "production_utc_verified","pilot_active","production_authority"):
+                self.assertIs(good[key],False)
+            for key in ("native_get","source_claims","published_delta"):
+                self.assertEqual(good[key],0)
+            for private in (str(root),expected_challenge,prior_pin,witness["pending_projection_sha256"],
+                            str(ledger_id),fixture["clock"]["clock_public_der"],str(phone_lab)):
+                self.assertNotIn(private,complete.stdout+complete.stderr)
+            invalid=[
+                operator(pin="0"*64), run_packet(fixture,anchor="0"*64),
+                run_packet({**fixture,"report_challenge":"0"*64}),
+                run_packet({**fixture,"clock":{**fixture["clock"],"signature":sig}}),
+                run_packet({**fixture,"readback":{**readback,"expected_latest_witness_sha256":"6"*64}}),
+                run_packet(fixture,copy=old_db),
+            ]
+            for case in invalid:
+                self.assertEqual(case.returncode,2,case.stdout+case.stderr)
+                self.assertTrue(json.loads(case.stdout)["evidence_rejected"])
+                self.assertFalse(json.loads(case.stdout)["signed_clock_device_witness_and_v3_readback_checked"])
+            self.assertEqual((old_phone,old_copy,old_files),(files(),sealed.read_bytes(),set(root.iterdir())))
             with GovOpenDataLedger(journal,ACT,expected_id=ledger_id,expected_history_pin=history) as ledger:
                 self.assertEqual(ledger.readback()[0]["state"],"PENDING")
                 # A fresh clock alone does not authorize replay after process loss.
