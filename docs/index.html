@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-4">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-5">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -592,16 +592,19 @@
         throw new Error('FORMAL_FEED_DEADLINE');
     }
 
+    let formalObservation=0, plannedObservation=null;
     function init() {
         if (document.querySelector?.('meta[name="eventradar-offline-state"]')?.content === 'cached')
             return Promise.resolve(null);
         if (formalInitPending) return formalInitPending;
-        formalInitPending = Promise.resolve().then(() => initFormalFeedOnce())
+        const epoch=++formalObservation;
+        window.EventRadarV3Local?.beginObservation?.(epoch);
+        formalInitPending = Promise.resolve().then(() => initFormalFeedOnce(epoch))
             .finally(() => { formalInitPending = null; });
         return formalInitPending;
     }
 
-    async function initFormalFeedOnce() {
+    async function initFormalFeedOnce(epoch) {
         const controller = new AbortController();
         let timer;
         const deadline = new Promise((_, reject) => {
@@ -631,7 +634,8 @@
             hasLoadedFormalFeed = true;
             // Personalization is an optional observer of the existing successful
             // static read, not another fetch or a replacement of formal cards.
-            window.EventRadarV3Local?.observe(allEvents, formalCardPriceSummary, isCandidateOfficialUrl);
+            plannedObservation={epoch,wall:Date.now(),mono:window.performance?.now()};
+            window.EventRadarV3Local?.observe(allEvents, formalCardPriceSummary, isCandidateOfficialUrl, plannedObservation);
         } catch (error) {
             console.error('Formal event refresh failed:', error);
             if (hasLoadedFormalFeed) {
@@ -1103,7 +1107,8 @@
 
     document.getElementById('v3-local-open').addEventListener('click', () => {
         if (candidateReviewActive) return;
-        window.EventRadarV3Local?.activate(hasLoadedFormalFeed ? allEvents : null, formalCardPriceSummary, isCandidateOfficialUrl);
+        window.EventRadarV3Local?.activate(hasLoadedFormalFeed ? allEvents : null, formalCardPriceSummary, isCandidateOfficialUrl,
+            plannedObservation?.epoch===formalObservation ? plannedObservation : undefined);
     });
 
     init();

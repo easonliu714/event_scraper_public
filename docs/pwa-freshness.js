@@ -217,25 +217,33 @@ function exactReminderTime(value) {
 const KIND_LABEL={show:'活動開始',sale:'售票開始'};
 const REMINDER_LIMIT=100;
 const CATCHUP_MS=24*60*60*1000;
+const FRESH_OBSERVATION_MS=5*60*1000;
+const CLOCK_DRIFT_MS=5000;
 const reminderKey = (row,point) => JSON.stringify(['reminder',row.id,point.kind,point.at]);
-function qualifiedReminderTimes(row, isOfficialUrl) {
+function qualifiedReminderTimes(row, isOfficialUrl,readWall) {
   if (row.published!==true || row.formal_field_pass!==true || typeof isOfficialUrl!=='function' ||
       !safeLink(row.url) || !isOfficialUrl(row.url)) return [];
   const eventId = typeof row.source_event_id==='number' && Number.isSafeInteger(row.source_event_id)
     ? String(row.source_event_id) : idPart(row.source_event_id,100);
   if (!eventId || !idPart(row.platform,100)) return [];
+  const snapshotAt=exactReminderTime(row.scraped_at);
+  if (snapshotAt===null || (Number.isSafeInteger(readWall) && snapshotAt>readWall+CLOCK_DRIFT_MS)) return [];
+  const observedWithin = value => {
+    const at=exactReminderTime(value);
+    return at!==null && at<=snapshotAt;
+  };
   const stamp = row._formal_field_evidence?.date;
   const result=[];
   if (stamp?.role==='EVENT_SHOW_START' && stamp.decision==='ACCEPTED' &&
       stamp.source===row.url && stamp.source_url===row.url && stamp.event_id===eventId &&
-      stamp.value===row.date && exactReminderTime(stamp.observed_at)!==null) {
+      stamp.value===row.date && observedWithin(stamp.observed_at)) {
     const at=exactReminderTime(stamp.value);
     if(at!==null) result.push({kind:'show',at});
   }
   if (row.golden_accepted===true && Array.isArray(row.detail_evidence) && row.detail_evidence.length<=20) {
     const rows=row.detail_evidence.filter(x=>x?.role==='SALE_START' && x.decision==='GOLDEN_ACCEPTED');
     const times = new Set(rows.map(x => x.source===row.url &&
-      (x.event_id===undefined || x.event_id===eventId) && exactReminderTime(x.observed_at)!==null
+      x.event_id===eventId && observedWithin(x.observed_at)
         ? exactReminderTime(x.value) : null));
     const [at]=times;
     if (times.size===1 && at!==null) result.push({kind:'sale',at});
@@ -366,8 +374,10 @@ function reminderPoint(catalog, id, key) {
   const point=row?.reminders?.find(p=>reminderKey(row,p)===key);
   return point && {row,point};
 }
-function scanReminders(db,now) {
+function scanReminders(db,now,proof,stillCurrent=()=>true) {
   return transact(db,true,(catalog,persona,s)=>{
+    if (!proof || !Number.isSafeInteger(proof.feedStamp) || catalog?.version!==proof.version ||
+        catalog.feedStamp!==proof.feedStamp || !stillCurrent()) return {catalog,persona};
     if (!Number.isSafeInteger(now) || now<=0) throw new Error('本機時間不可用');
     let changed=false;
     for (const [key, entry] of Object.entries(persona.reminders ?? {})) {
@@ -411,7 +421,7 @@ function savePersonal(db,change,now=Date.now()) {
   });
 }
 
-function projectFormalRows(raw, priceSummary, isOfficialUrl) {
+function projectFormalRows(raw, priceSummary, isOfficialUrl,readWall) {
   // Never use the display-only legacy price label as admission evidence.
   let feedStamp = null;
   if (!Array.isArray(raw) || raw.length > 10000) throw new Error('本機活動清單過大或格式不符');
@@ -426,15 +436,18 @@ function projectFormalRows(raw, priceSummary, isOfficialUrl) {
     return {
       platform: row.platform, source_event_id: row.source_event_id, url: row.url, title: row.title,
       location: row.location, region: row.region, type: row.type, date: row.date,
-      description: row.description, price: known ? known[1] : '', reminders:qualifiedReminderTimes(row,isOfficialUrl)
+      description: row.description, price: known ? known[1] : '', reminders:qualifiedReminderTimes(row,isOfficialUrl,readWall)
     };
   });
   return { rows:normalizeCatalog(accepted), feedStamp };
 }
 
-function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()}) {
+function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
+    mono=()=>view?.performance?.now(), arm=(fn,ms)=>view?.setTimeout(fn,ms), clear=id=>view?.clearTimeout(id)}) {
   const node = id => document.getElementById('v3-local-'+id);
   let db, work = Promise.resolve(), opened = false, snapshot, dirty = false, bound=false;
+  let observation=0, proof, timer, clockBlocked=false;
+  const bootWall=clock(),bootMono=mono();
   const status = message => { node('status').textContent = message; };
   // Serialize callback ordering within this tab, not at the cost of blocking
   // formal refresh. Cross-tab writes still use IndexedDB and catalog CAS.
@@ -466,24 +479,60 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()})
     node('reminder-count').textContent=unread ? `有 ${unread} 筆未讀到期提醒` : '';
   }
   const visible = () => !view || document.visibilityState==='visible';
+  function localClock() {
+    const wall=clock(),m=mono();
+    if (!Number.isSafeInteger(wall) || !Number.isFinite(m) || !Number.isFinite(bootMono) ||
+        m<bootMono || Math.abs((wall-bootWall)-(m-bootMono))>CLOCK_DRIFT_MS) clockBlocked=true;
+    return clockBlocked ? null : {wall,m};
+  }
+  function clearDue() {
+    if (timer!==undefined) clear(timer);
+    timer=undefined;
+  }
+  function beginObservation(epoch) {
+    if (!Number.isSafeInteger(epoch) || epoch<=observation) return;
+    observation=epoch;
+    proof=undefined;
+    clearDue();
+  }
+  function stillFresh(check) {
+    const time=localClock();
+    return check && proof===check && check.epoch===observation && visible() &&
+      time && time.m>=check.started && time.m-check.started<FRESH_OBSERVATION_MS ? time : null;
+  }
+  async function openExisting() {
+    if (db || !factory?.databases) return;
+    // Never create a persona database on a visit that has not opted in.
+    if ((await factory.databases()).some(x=>x.name===DBNAME)) db=await openDB(factory,false);
+  }
+  function planDue() {
+    clearDue();
+    const time=stillFresh(proof);
+    if (!view || !time) return;
+    const next=Math.min(...Object.values(snapshot?.persona?.reminders??{}).map(e=>e.at));
+    const delay=next-time.wall;
+    if (delay>0 && delay<FRESH_OBSERVATION_MS-(time.m-proof.started))
+      timer=arm(()=>{timer=undefined;void queue(refreshDue);},delay);
+  }
   async function refreshDue() {
-    if (!visible()) return;
-    if (!db && factory?.databases) {
-      // Never create a persona database on a visit that has not opted in.
-      // Browsers without enumeration still check when the panel is opened.
-      if (!(await factory.databases()).some(x=>x.name===DBNAME)) return;
-      db=await openDB(factory,false);
-    }
+    if (!visible()) {clearDue();return;}
+    await openExisting();
     if (!db || !visible()) return;
-    snapshot=await scanReminders(db,clock());
+    const check=proof,time=stillFresh(check);
+    snapshot=time ? await scanReminders(db,time.wall,check,()=>stillFresh(check)) : await getLocal(db);
     badge();
     if (opened) render(true);
+    planDue();
   }
   function personally(change) {
     return queue(async () => {
+      if (change.type==='reminder' && change.enabled && !stillFresh(proof)) {
+        status('先成功更新公開清單，再設定本機提醒。');
+        return;
+      }
       await savePersonal(db,change,clock());
-      snapshot=visible() ? await scanReminders(db,clock()) : await getLocal(db);
       if (change.type==='prefs') dirty=false;
+      await refreshDue();
       render(true);
       status('已儲存於此瀏覽器。');
     });
@@ -516,7 +565,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()})
       for (const point of row.reminders??[]) {
         const key=reminderKey(row,point);
         const armed=isOwn(persona.reminders??{},key);
-        if (armed || point.at>clock() && !isOwn(persona.notices,key)) {
+        if (armed || stillFresh(proof) && point.at>clock() && !isOwn(persona.notices,key)) {
           const verb=armed ? '取消' : '設定';
           article.append(buttons(`${verb}${KIND_LABEL[point.kind]}提醒（${fmt.format(point.at)} 臺灣時間）`,
             ()=>personally({type:'reminder',id:row.id,source:row.url,key,enabled:!armed})));
@@ -543,19 +592,33 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()})
         return p;
       }));
   }
-  async function accept(raw, priceSummary, onlyIfEmpty, isOfficialUrl) {
+  async function accept(raw,priceSummary,isOfficialUrl,receipt) {
     snapshot=await getLocal(db);
-    if (!raw || (onlyIfEmpty && snapshot.catalog)) return;
+    const epoch=receipt?.epoch;
+    if (!raw || !Number.isSafeInteger(epoch) || epoch!==observation ||
+        !Number.isFinite(receipt.mono) || !Number.isSafeInteger(receipt.wall)) return;
     const expected=snapshot.catalog?.version??null;
-    const candidate=projectFormalRows(raw,priceSummary,isOfficialUrl);
+    const candidate=projectFormalRows(raw,priceSummary,isOfficialUrl,receipt.wall);
     const version=await catalogVersion(candidate.rows,crypto);
-    const result=await commitVersion(db,{...candidate,version},expected,Date.now());
+    if (epoch!==observation) return;
+    const result=await commitVersion(db,{...candidate,version},expected,clock());
     snapshot=await getLocal(db);
+    const t=localClock(), catalogue=snapshot.catalog;
+    // A newly read but older/refused feed does not authorize a timed event.
+    if (epoch===observation && t && visible() && t.m>=receipt.mono &&
+        t.m-receipt.mono<FRESH_OBSERVATION_MS &&
+        Math.abs((t.wall-receipt.wall)-(t.m-receipt.mono))<=CLOCK_DRIFT_MS &&
+        Number.isSafeInteger(candidate.feedStamp) && candidate.feedStamp<=receipt.wall+CLOCK_DRIFT_MS &&
+        catalogue?.version===version && catalogue.feedStamp===candidate.feedStamp &&
+        (result.status==='applied' || result.status==='unchanged')) {
+      proof={epoch,version,feedStamp:candidate.feedStamp,started:receipt.mono};
+    }
     status(result.status==='preserved' || result.status==='conflict'
-      ? '保留上次可用的本機快照。' : '本機活動快照已就緒。');
+      ? '保留上次可用的本機快照。提醒須等成功更新。' : '本機活動快照已就緒。');
   }
 
-  function activate(raw, priceSummary, isOfficialUrl) {
+  function activate(raw,priceSummary,isOfficialUrl,receipt) {
+    beginObservation(receipt?.epoch);
     if (opened) {
       node('panel').hidden=true;
       node('open').setAttribute('aria-expanded','false');
@@ -574,7 +637,11 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()})
         bound=true;
         for (const id of ['search','price','favorite','unread','match'])
           node(id).addEventListener('input',()=>{ if (snapshot) render(); });
-        node('check-reminders').addEventListener('click',()=>queue(refreshDue));
+        node('check-reminders').addEventListener('click',()=>{
+          // This is the existing static refresh, not another feed or periodic fetch.
+          if (typeof view?.init==='function') void view.init();
+          else void queue(refreshDue);
+        });
         node('preferences').addEventListener('input', () => { dirty=true; });
         node('preferences').addEventListener('submit', event => {
           event.preventDefault();
@@ -585,18 +652,18 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()})
       node('controls').disabled=false;
       render(true);
       status(snapshot.catalog ? '顯示瀏覽器保存的本機快照。' : '等待下一次成功讀取正式靜態清單。');
-      await accept(raw,priceSummary,true,isOfficialUrl);
+      await accept(raw,priceSummary,isOfficialUrl,receipt);
       await refreshDue();
       render(true);
     });
   }
-  function observe(raw, priceSummary, isOfficialUrl) {
-    if (!opened) return;
-    return queue(async () => {
+  function observe(raw,priceSummary,isOfficialUrl,receipt) {
+    beginObservation(receipt?.epoch);
+    return queue(async()=>{
+      await openExisting();
       if (!db) return;
-      await accept(raw,priceSummary,false,isOfficialUrl);
+      await accept(raw,priceSummary,isOfficialUrl,receipt);
       await refreshDue();
-      render(true);
     });
   }
   function suspend() {
@@ -605,13 +672,19 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now()})
     node('panel').hidden=true;
     node('open').setAttribute('aria-expanded','false');
   }
-  function foreground() {
+  function foreground(event) {
+    // The formal page will announce the next fresh read. Re-entry/restore
+    // invalidates context immediately, before queued scans and timer callbacks.
+    if (!visible() || event?.type==='visibilitychange' || event?.persisted===true) {
+      proof=undefined;
+      clearDue();
+    }
     if (visible()) return queue(refreshDue);
   }
   // No periodic background task, permission request, push or OS alarms.
   view?.addEventListener('pageshow',foreground);
   if (view) document.addEventListener('visibilitychange',foreground);
-  return {activate,observe,suspend,foreground,hasSnapshot:()=>Boolean(snapshot?.catalog)};
+  return {activate,observe,suspend,foreground,beginObservation,hasSnapshot:()=>Boolean(snapshot?.catalog)};
 }
 if (typeof module !== 'undefined' && module.exports)
   module.exports.v3Local={openDB,getLocal,commitVersion,savePersonal,projectFormalRows,bindLocalPanel,scanReminders};
@@ -627,9 +700,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-4";
-  const htmlSha = "c63e4bd87eee374752b9918d7428c0ab523f51854d54889c719d3836aee75e35";
-  const jsSha = "216d7c1e1d01415fba7ac55bca946ab9f82cacae64ec355bd80010f4536ff485";
+  const version = "ER-V3-G04-5";
+  const htmlSha = "ca4ec16cfd0cc2a48ae20877afa10c77cb012a2980bbc249518317fe25c9f98d";
+  const jsSha = "90f6442f451682d4447abb33cd107b60ef24e4967d9e585b17bc5c5cebf52516";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -642,7 +715,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const workerName = 'pwa-freshness.js?v3_offline_worker=' + version;
   // The only older registration actually built by the prior Drafts.
   const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;

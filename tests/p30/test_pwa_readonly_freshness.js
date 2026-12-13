@@ -420,9 +420,9 @@ async function testLocalV3() {
   const panel=bindLocalPanel(ui.context.document,{factory:browserFactory,crypto:webcrypto});
   await panel.observe([item],()=> "");
   assert.equal(browserFactory.opens(),0,"no database until user opts in");
-  await panel.activate([item],()=> "");
+  await panel.activate([item],()=> "",null,{epoch:1,wall:Date.now(),mono:0});
   assert.match(ui.nodes.get("v3-local-count").textContent,/符合 1 筆/);
-  await panel.observe([item,item],()=> "");
+  await panel.observe([item,item],()=> "",null,{epoch:2,wall:Date.now(),mono:0});
   assert.match(ui.nodes.get("v3-local-status").textContent,/保留/);
   const offline=bindLocalPanel(ui.context.document,{factory:browserFactory,crypto:webcrypto});
   await offline.activate(null,()=> "");
@@ -445,11 +445,11 @@ async function testLocalDueReminders() {
   const observed="2030-01-04T12:00:00+08:00", now=Date.parse(observed);
   const showReceipt={role:"EVENT_SHOW_START",decision:"ACCEPTED",source:official,source_url:official,event_id:"1",
     value:start,observed_at:observed};
-  const saleReceipt={role:"SALE_START",decision:"GOLDEN_ACCEPTED",source:official,value:sale,observed_at:observed};
+  const saleReceipt={role:"SALE_START",decision:"GOLDEN_ACCEPTED",source:official,event_id:"1",value:sale,observed_at:observed};
   const item={published:true,formal_field_pass:true,golden_accepted:true,url:official,platform:"fixture",
     source_event_id:"1",title:"提醒樣本",location:"臺北市",type:"展覽",date:start,scraped_at:observed,
     _formal_field_evidence:{date:showReceipt},detail_evidence:[saleReceipt]};
-  const projection=(x,s=source)=>projectFormalRows([x],price,s);
+  const projection=(x,s=source,wall=Date.parse(x.scraped_at))=>projectFormalRows([x],price,s,wall);
   const row=projection(item).rows[0];
   const show={kind:"show",at:Date.parse(start)}, ticket={kind:"sale",at:Date.parse(sale)};
   assert.deepEqual(row.reminders,[show,ticket]);
@@ -471,11 +471,18 @@ async function testLocalDueReminders() {
     assert.deepEqual(projection({...item,detail_evidence:[saleReceipt,other]}).rows[0].reminders,[show]);
   }
   assert.deepEqual(projection({...item,golden_accepted:false}).rows[0].reminders,[show]);
+  for (const read of [{...saleReceipt,event_id:undefined},{...saleReceipt,event_id:"other"},
+    {...saleReceipt,observed_at:"2099-01-01T00:00:00Z"}])
+    assert.deepEqual(projection({...item,detail_evidence:[read]}).rows[0].reminders,[show]);
+  assert.deepEqual(projection({...item,_formal_field_evidence:{date:{...showReceipt,observed_at:"2099-01-01T00:00:00Z"}}}).rows[0].reminders,[ticket]);
+  assert.deepEqual(projection(item,source,now-6000).rows[0].reminders,[],"future-dated formal snapshot is not a clock proof");
   const key=p=>JSON.stringify(["reminder",row.id,p.kind,p.at]);
   const f=testFactory(), db=await openDB(f);
-  await commitVersion(db,{...projection(item),version:"original"},null,now);
+  const initial={...projection(item),version:"original"};
+  const initialProof={version:initial.version,feedStamp:initial.feedStamp};
+  await commitVersion(db,initial,null,now);
   const mark=(p,enabled=true)=>({type:"reminder",id:row.id,source:official,key:key(p),enabled});
-  const past=await scanReminders(db,ticket.at+1000);
+  const past=await scanReminders(db,ticket.at+1000,initialProof);
   assert.deepEqual(past.persona.notices,{},"qualified is not opted in");
   await assert.rejects(savePersonal(db,mark(ticket),ticket.at),/到期/);
   await assert.rejects(savePersonal(db,{...mark(show),source:"https://other.invalid/"},now),/來源/);
@@ -484,53 +491,103 @@ async function testLocalDueReminders() {
   await savePersonal(db,mark(show,false),now);
   assert.equal(Object.keys((await getLocal(db)).persona.reminders).length,1);
   const d2=await openDB(f);
-  assert.deepEqual((await scanReminders(d2,ticket.at-1)).persona.notices,{});
+  assert.deepEqual((await scanReminders(d2,ticket.at-1,initialProof)).persona.notices,{});
+  assert.deepEqual((await scanReminders(d2,ticket.at,{...initialProof,version:"stale"})).persona.notices,{});
+  assert.deepEqual((await scanReminders(d2,ticket.at,initialProof,()=>false)).persona.notices,{});
   f.rejectNextWrite();
-  await assert.rejects(scanReminders(d2,ticket.at),/quota/);
+  await assert.rejects(scanReminders(d2,ticket.at,initialProof),/quota/);
   assert.ok((await getLocal(db)).persona.reminders[key(ticket)],"abort cannot spend a due reminder");
-  const due=await scanReminders(d2,ticket.at);
+  const due=await scanReminders(d2,ticket.at,initialProof);
   assert.equal(due.persona.notices[key(ticket)].kind,"sale");
   assert.equal(due.persona.reminders[key(ticket)],undefined);
   await savePersonal(db,{type:"noticeRead",id:key(ticket)},ticket.at);
-  assert.equal((await scanReminders(d2,ticket.at+1)).persona.notices[key(ticket)].read,true);
+  assert.equal((await scanReminders(d2,ticket.at+1,initialProof)).persona.notices[key(ticket)].read,true);
   assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1);
   await savePersonal(db,mark(show),ticket.at);
   const changed="2030-01-06T21:00:00+08:00", edited=projection({...item,date:changed,
     scraped_at:"2030-01-05T13:00:00+08:00",_formal_field_evidence:{date:{...showReceipt,value:changed}}});
   await commitVersion(db,{...edited,version:"changed"},"original",ticket.at);
-  assert.equal(Object.keys((await scanReminders(d2,show.at)).persona.reminders).length,0,"revised time cancels older intent");
+  assert.equal(Object.keys((await scanReminders(d2,show.at,{version:"changed",feedStamp:edited.feedStamp})).persona.reminders).length,0,"revised time cancels older intent");
   assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1,"no inferred replacement reminder");
   const editPoint={kind:"show",at:Date.parse(changed)};
   await savePersonal(db,mark(editPoint),show.at);
-  assert.equal(Object.keys((await scanReminders(db,editPoint.at+86400001)).persona.reminders).length,0);
+  assert.equal(Object.keys((await scanReminders(db,editPoint.at+86400001,{version:"changed",feedStamp:edited.feedStamp})).persona.reminders).length,0);
   assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1,"old reminders expire, don't fire");
   assert.equal((await getLocal(db)).catalog.version,"changed","reminders do not write catalog");
 
-  // The actual binding keeps a non-opted profile untouched and a returning
-  // foreground profile can see its due badge without re-opening the panel.
-  let testNow=now;
+  // Actual DOM/IndexedDB binding. A closed/cold panel must never fire a
+  // cached old schedule when a later successful reschedule was delivered.
+  let testNow=now, elapsed=0, pending;
   const ui=browserContext(makeClock(),()=>assert.fail("reminders must not fetch"));
   const local=testFactory();
-  const opts={factory:local,crypto:webcrypto,view:{addEventListener() {}},clock:()=>testNow};
+  const opts={factory:local,crypto:webcrypto,view:{addEventListener() {}},clock:()=>testNow,
+    mono:()=>elapsed,arm:(fn,ms)=>{pending={fn,ms};return 1;},clear:()=>{pending=undefined;}};
+  const sample=epoch=>({epoch,wall:testNow,mono:elapsed});
+  const move=(wall,mono)=>{testNow+=wall;elapsed+=mono;};
   ui.context.document.visibilityState="visible";
   const panel=bindLocalPanel(ui.context.document,opts);
   await panel.foreground();
   assert.equal(local.opens(),0);
-  await panel.activate([item],price,source);
+  await panel.activate([item],price,source,sample(1));
   const uiDB=await openDB(local);
-  await savePersonal(uiDB,mark(ticket),testNow);
+  await savePersonal(uiDB,mark(show),testNow);
   panel.suspend();
-  testNow=ticket.at;
-  ui.context.document.visibilityState="hidden";
+  move(60,60);
+  const updated={...item,date:changed,scraped_at:new Date(testNow).toISOString(),
+    _formal_field_evidence:{date:{...showReceipt,value:changed}}};
+  await panel.observe([updated],price,source,sample(2));
+  assert.equal((await getLocal(uiDB)).catalog.rows[0].date,changed,
+    "latest accepted static read applies even with closed panel");
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.reminders).length,0);
+  move(show.at-testNow,show.at-testNow);
   const reopened=bindLocalPanel(ui.context.document,opts);
+  await reopened.foreground({persisted:true});
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,0,"offline cold view cannot post a reminder");
+
+  // Real scheduled callback in this model, armed from a new accepted
+  // observation; no UI gesture/background work is required at due time.
+  const wallISO=()=>new Date(testNow).toISOString();
+  const nearAt=testNow+15000, near=new Date(nearAt).toISOString();
+  const nearItem={...updated,scraped_at:wallISO(),
+    detail_evidence:[{...saleReceipt,value:near,observed_at:wallISO()}]};
+  await reopened.activate([nearItem],price,source,sample(3));
+  const point={kind:"sale",at:nearAt};
+  await savePersonal(uiDB,mark(point),testNow);
   await reopened.foreground();
-  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,0,"hidden never fires");
-  ui.context.document.visibilityState="visible";
+  assert.equal(pending.ms,15000);
+  move(15000,15000);
+  const fire=pending.fn;
+  fire();
   await reopened.foreground();
   assert.match(ui.nodes.get("v3-local-reminder-count").textContent,/1 筆未讀/);
-  await reopened.activate(null,price,source);
   assert.match(ui.nodes.get("v3-local-inbox").children[0].textContent,/售票開始提醒/);
   assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1);
+
+  // A new read cancels an otherwise due timer; hidden does not advance
+  // reminder state, and the same session fails closed after drifting.
+  const shifted=testNow+20000;
+  const shiftedItem={...nearItem,scraped_at:wallISO(),
+    detail_evidence:[{...saleReceipt,value:new Date(shifted).toISOString(),observed_at:wallISO()}]};
+  await reopened.observe([shiftedItem],price,source,sample(4));
+  await savePersonal(uiDB,mark({kind:"sale",at:shifted}),testNow);
+  await reopened.foreground();
+  assert.equal(pending.ms,20000);
+  reopened.beginObservation(5);
+  assert.equal(pending,undefined,"pending read fenced the previous timer synchronously");
+  move(1000,1000);
+  await reopened.observe([{...shiftedItem,scraped_at:wallISO()}],price,source,sample(5));
+  assert.equal(pending.ms,19000);
+  move(20000,0);
+  const drift=pending.fn;
+  pending=undefined;
+  drift();
+  await reopened.foreground();
+  assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1,
+    "device forward jump must not consume future local reminder");
+  assert.ok((await getLocal(uiDB)).persona.reminders[key({kind:"sale",at:shifted})]);
+  move(-20000,0);
+  await reopened.foreground();
+  assert.equal(pending,undefined,"rollback does not silently re-enable a drifted session");
   console.log("PASS V3_G05_EXACT_FOREGROUND_LOCAL_REMINDER_LIFECYCLE");
 }
 
