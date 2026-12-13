@@ -10407,3 +10407,10 @@ NEXT：V3-G01 真實手機身分、持久獨立見證及可信時間仍須同一
 - #247 `d00340316e249c54401d35c7555958fc91c551e9` / [natural exact-head CI](https://github.com/easonliu714/event_scraper_public/actions/runs/49113658014) PASS / [Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7672882488).
 - Offline flow: pinned P-256 key + route/session/revision challenge + signed clock proof → verify key possession and refresh time bounds → existing SQLite compare-and-reserve PENDING → independent read-only verification of the committed row, device proof and witness. A software key is not an Android hardware identity.
 - Software keys and offline receipts only; no Android hardware attestation, independently durable external high-water service, deployed trusted UTC, formal source entry, or activation. No source GET, formal Claim, publication, or main change. NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION.
+
+
+### 2026-12-13 V3-G03 candidate data boundary
+
+- #247 `80a215a6a7c00615f2bd631d825679b246bcde41` / [natural exact-head CI](https://github.com/easonliu714/event_scraper_public/actions/runs/49119680799) PASS / [Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7673818752).
+- Pinned private synthetic backup → immutable read-only SQLite copy → prior/current candidate feeds and derived title Diff → local ZIP with a checksum receipt. Live ledger and formal destinations are not opened.
+- One synthetic activity, zero real activities and zero official GET; DETAIL remains HOLD and price/showtimes stay UNKNOWN. Formal IndexedDB ingest rejects the candidate marker. No Android claim, no change to formal data or publication. NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION.
