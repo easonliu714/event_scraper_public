@@ -3155,3 +3155,83 @@ class MobileV3RetiredHistory(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "OD_HISTORY_READBACK"):
                     ledger.claim_pending(plan=P(1), seq=0, clock=C(0))
                 self.assertEqual(ledger.readback(), [])
+
+
+class MobileV3EntryReadback(unittest.TestCase):
+    def test_signed_clock_and_independent_witness_bind_the_same_committed_pending(self):
+        from scripts import p30_multisource_review_lkg as src
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            packet,sign=OpenDataActivationReadbackTest().create_attestations(root)
+            pin=packet["trust_pins"]
+            clock_key=(root/"clock-public.der").read_bytes()
+            plan=P(50)
+            nonce="8"*64
+            prev_witness="7"*64
+            journal=root/"writer"
+            journal.mkdir(mode=0o700)
+            old=root/"old"
+            old.mkdir(mode=0o700)
+            raw,history=MobileV3RetiredHistory().packet()
+            with GovOpenDataLedger(journal,ACT,bootstrap_offline=True,history_payload=raw,
+                                   expected_history_pin=history) as ledger:
+                old_db=old/"od-ledger.db"
+                with src.contextlib.closing(src.sqlite3.connect(old_db)) as copy:
+                    ledger._db.backup(copy)
+                old_db.chmod(0o600)
+                args=dict(ledger=ledger,plan=plan,seq=0,verifier_nonce=nonce)
+                challenge=src.mobile_pending_clock_challenge_rehearsal(**args)
+                msg={**challenge,"kind":src._GOV_OD_CLOCK_KIND,"purpose":"PENDING_SOURCE_STAGE",
+                     "lower_utc":BASE+80,"upper_utc":BASE+81}
+                signature,_=sign("CLOCK",msg,"clock")
+                evidence=dict(envelope=msg,signature=signature,clock_public_der=clock_key,
+                              sent_mono_ns=0,received_mono_ns=200000000,current_mono_ns=400000000)
+                clock=dict(clock_evidence=evidence,clock_authority_sha256=pin["clock_authority_sha256"])
+                with self.assertRaisesRegex(ValueError,"OD_UTC_CLOCK_CHALLENGE"):
+                    src.prepare_mobile_pending_rehearsal(**{**args,"plan":P(51)},**clock)
+                self.assertEqual(ledger.readback(),[])
+                pending=src.prepare_mobile_pending_rehearsal(**args,**clock)
+                self.assertNotIn("url",pending)
+                self.assertEqual(ledger.readback()[0]["state"],"PENDING")
+                with self.assertRaisesRegex(ValueError,"OD_MOBILE_REVISION_HOLD"):
+                    ledger.claim_pending(plan=P(51),seq=0,clock=C(80),
+                                         expected_revision=challenge["ledger_revision_sha256"])
+                with self.assertRaisesRegex(ValueError,"OD_UTC_CLOCK_CHALLENGE"):
+                    src.prepare_mobile_pending_rehearsal(**args,**clock)
+                witness=dict(kind="EVENTRADAR_V3_MOBILE_WITNESS_REHEARSAL",serial=pending["serial"],
+                             pending_projection_sha256=src._gov_od_hash(pending),
+                             previous_witness_sha256=prev_witness)
+                sig,latest=sign("MOBILE_PEND_READBACK",witness,"readback")
+                readback=dict(ledger_path=str(journal/"od-ledger.db"),pending=pending,witness=witness,
+                    signature=sig,verifier_public_der=packet["verifier_public_der"],
+                    verifier_authority_sha256=pin["verifier_key_sha256"],expected_latest_witness_sha256=latest,
+                    expected_previous_witness_sha256=prev_witness,expected_history_sha256=history,
+                    expected_ledger_id=ledger.ledger_id)
+                child = """
+import json,base64,sys
+def no_socket(event,args):
+    if event.startswith('socket.'):
+        raise PermissionError("NO_NETWORK")
+sys.addaudithook(no_socket)
+from scripts.p30_multisource_review_lkg import verify_mobile_pending_readback_rehearsal
+a=json.load(sys.stdin)
+a["verifier_public_der"]=base64.b64decode(a["verifier_public_der"])
+print(json.dumps(verify_mobile_pending_readback_rehearsal(**a)))
+"""
+                def verify(**overrides):
+                    return subprocess.run([sys.executable,"-B","-c",child],input=json.dumps({
+                        **readback,**overrides}),text=True,capture_output=True,timeout=10)
+                result=verify()
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(json.loads(result.stdout),{"decision":"MOBILE_PEND_WITNESS_REHEARSAL_ONLY",
+                    "native_get":0,"pilot_active":False,"production_authority":False,"published_delta":0,
+                    "release_state":src.HOLD,"source_claims":0})
+                self.assertIn("OD_MOBILE_WITNESS_NOT_LATEST_HOLD",
+                              verify(expected_latest_witness_sha256="6"*64).stderr)
+                self.assertIn("OD_MOBILE_PEND_READBACK_HOLD",verify(ledger_path=str(old_db)).stderr)
+                ledger_id=ledger.ledger_id
+            with GovOpenDataLedger(journal,ACT,expected_id=ledger_id,expected_history_pin=history) as ledger:
+                self.assertEqual(ledger.readback()[0]["state"],"PENDING")
+                # A fresh clock alone does not authorize replay after process loss.
+                with self.assertRaisesRegex(ValueError,"OD_UNCERTAIN_NO_REPLAY_HOLD"):
+                    ledger.claim_pending(plan=P(51),seq=0,clock=C(180))
