@@ -2039,6 +2039,8 @@ def main():
                            help="Read back or roll back a synthetic LKG; add a pinned backup for SQLite provenance")
     open_data.add_argument("--open-data-mobile-lkg-preview", action="store_true",
                            help="Render the pinned SQLite-bound selection as a static offline HTML review")
+    open_data.add_argument("--open-data-mobile-pwa-handoff", action="store_true",
+                           help="Package the pinned synthetic selection for the local PWA candidate picker")
     ap.add_argument("--mobile-batch-input-sha256", default=None)
     ap.add_argument("--mobile-bundle-sha256", default=None)
     ap.add_argument("--mobile-backup", type=Path, help="Independently pinned synthetic SQLite backup for LKG")
@@ -2098,20 +2100,26 @@ def main():
         return 0
     if args.mobile_batch_input_sha256 is not None:
         ap.error("mobile batch input pin requires the batch fixture mode")
-    if args.open_data_mobile_lkg or args.open_data_mobile_lkg_preview:
+    if args.open_data_mobile_lkg or args.open_data_mobile_lkg_preview or args.open_data_mobile_pwa_handoff:
         import sys
         if any(v is not None for v in (args.previous_plan,args.previous_sha256,
                 args.tainex_native_audits_dir,args.mobile_readback_challenge)):
             ap.error("mobile LKG does not accept other input flags")
         if (args.mobile_backup is None)!=(args.mobile_manifest_sha256 is None):
             ap.error("mobile LKG provenance requires both --mobile-backup and --mobile-manifest-sha256")
-        if args.open_data_mobile_lkg_preview and (args.mobile_backup is None or args.mobile_lkg_action is not None):
-            ap.error("mobile LKG preview requires pinned SQLite provenance and no selection action")
+        if (args.open_data_mobile_lkg_preview or args.open_data_mobile_pwa_handoff) and (
+                args.mobile_backup is None or args.mobile_lkg_action is not None):
+            mode = "mobile LKG preview" if args.open_data_mobile_lkg_preview else "mobile PWA handoff"
+            ap.error(mode + " requires pinned SQLite provenance and no selection action")
         try:
             if args.open_data_mobile_lkg_preview:
                 result=preview_mobile_lab_lkg(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
                                              args.mobile_lkg_sha256,backup=args.mobile_backup,
                                              manifest_pin=args.mobile_manifest_sha256)
+            elif args.open_data_mobile_pwa_handoff:
+                result=export_mobile_lab_pwa_handoff(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
+                                                     args.mobile_lkg_sha256,backup=args.mobile_backup,
+                                                     manifest_pin=args.mobile_manifest_sha256)
             else:
                 result=select_mobile_lab_lkg(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
                                              args.mobile_lkg_action,args.mobile_lkg_sha256,
@@ -5199,41 +5207,47 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
             f'</main><script>{controller}</script></body></html>\n').encode("utf-8")
 
 
-def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,manifest_pin):
-    """Render an immutable view of the current pinned selection, never roll it back."""
+@contextlib.contextmanager
+def _open_mobile_lkg_view(bundle,bundle_pin,output,repo_root,expected,backup,manifest_pin,names,*,role):
     import fcntl
     _gov_od_require(_gov_od_digest(expected) and backup is not None and _gov_od_digest(manifest_pin),
-                    "MOBILE_LKG_PREVIEW_PIN_HOLD")
+                    role+"_PIN_HOLD")
     allowed=Path(repo_root).resolve()/"_isolated_review"
     target=_isolated_snapshot_path(output,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
-    names={key:f"eventradar-v3-g03-sqlite-lkg-{key}.html" for key in ("current","prior")}
     _gov_od_require(target.parent==allowed and target.name in names.values() and Path(output).absolute()==target,
-                    "MOBILE_LKG_PREVIEW_OUTPUT_HOLD")
+                    role+"_OUTPUT_HOLD")
     origin=_mobile_lab_backup_projection(backup,manifest_pin)
     states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin,origin)
     folder=os.open(allowed,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-    pending=None
-    linked=False
     try:
         st=os.fstat(folder)
         _gov_od_require(st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700,
                         "MOBILE_LKG_PRIVATE_DIRECTORY_HOLD")
+        # The selector takes the exclusive counterpart. A view cannot race
+        # rollback between reading the pinned state and exporting its bytes.
         fcntl.flock(folder,fcntl.LOCK_SH|fcntl.LOCK_NB)
-        # The selector takes an exclusive lock for rollback. Hold our shared
-        # lock until the report is durably associated with the read selection.
         live=_mobile_lkg_read(folder,"eventradar-v3-g03-sqlite-lkg.json")
         _gov_od_require(live is not None and _mobile_export_sha(live)==expected,
                         "MOBILE_LKG_PREDECESSOR_HOLD")
         selected=next((key for key,body in states.items() if body==live),None)
         _gov_od_require(selected is not None,"MOBILE_LKG_READBACK_HOLD")
-        _gov_od_require(target.name==names[selected],"MOBILE_LKG_PREVIEW_SELECTION_NAME_HOLD")
-        html=_render_mobile_lkg_preview(states,selected,expected)
-        _gov_od_require(len(html)<=64*1024,"MOBILE_LKG_PREVIEW_SIZE_HOLD")
-        name=".candidate-preview-"+secrets.token_hex(16)
+        _gov_od_require(target.name==names[selected],role+"_SELECTION_NAME_HOLD")
+        yield folder,target,states,selected
+    finally:
+        os.close(folder)
+
+
+def _write_mobile_lkg_view(folder,target,report,*,prefix,role):
+    limit=64*1024
+    _gov_od_require(0<len(report)<=limit,role+"_SIZE_HOLD")
+    pending=None
+    linked=False
+    try:
+        name=prefix+secrets.token_hex(16)
         part=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
         pending=name
         with os.fdopen(part,"wb") as f:
-            f.write(html)
+            f.write(report)
             f.flush()
             os.fsync(f.fileno())
         os.link(pending,target.name,src_dir_fd=folder,dst_dir_fd=folder,follow_symlinks=False)
@@ -5241,20 +5255,96 @@ def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,
         os.unlink(pending,dir_fd=folder)
         pending=None
         os.fsync(folder)
-        _gov_od_require(_mobile_lkg_read(folder,target.name,limit=64*1024)==html,"MOBILE_LKG_PREVIEW_READBACK_HOLD")
+        _gov_od_require(_mobile_lkg_read(folder,target.name,limit=limit)==report,role+"_READBACK_HOLD")
     except (OSError,ValueError) as exc:
         if linked:
-            raise ValueError("MOBILE_LKG_PREVIEW_WRITE_UNCERTAIN") from exc
+            raise ValueError(role+"_WRITE_UNCERTAIN") from exc
         raise
     finally:
-        try:
-            if pending is not None:
-                os.unlink(pending,dir_fd=folder)
-        finally:
-            os.close(folder)
+        if pending is not None:
+            os.unlink(pending,dir_fd=folder)
+
+
+def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,manifest_pin):
+    """Render an immutable view of the current pinned selection, never roll it back."""
+    role="MOBILE_LKG_PREVIEW"
+    names={key:f"eventradar-v3-g03-sqlite-lkg-{key}.html" for key in ("current","prior")}
+    with _open_mobile_lkg_view(bundle,bundle_pin,output,repo_root,expected,backup,manifest_pin,names,
+                               role=role) as (folder,target,states,selected):
+        html=_render_mobile_lkg_preview(states,selected,expected)
+        _write_mobile_lkg_view(folder,target,html,prefix=".candidate-preview-",role=role)
     return {"result":"SYNTHETIC_LKG_PREVIEW_PASS","selected":selected,
             "state_sha256":expected,"html_sha256":_mobile_export_sha(html),"source_gets":0,
             "real_activities":0,"publish_permitted":False,"release_state":HOLD}
+
+
+_MOBILE_PWA_PICKER_FILE="eventradar-v3-pwa-local-candidates.json"
+_MOBILE_PWA_PICKER_RECEIPT="eventradar-v3-pwa-local-receipt.json"
+_MOBILE_PWA_PICKER_CONTRACT="39140da9952569901e92ffbd92221a4b6e408977"
+
+
+def _mobile_pwa_picker_rows(state):
+    flags={"published":False,"formal_field_pass":False,"golden_accepted":False}
+    rows=[]
+    for original in state["candidate_feed"]:
+        ident=original["source_event_id"]
+        _gov_od_require(re.fullmatch(r"SYNTHETIC-[1-9][0-9]{0,2}",ident) is not None
+                        and original["title"].startswith("合成") and len(original["title"])<=160
+                        and original["url"]=="" and original["platform"]=="合成驗收｜EventRadar V3"
+                        and all(original.get(k) is v for k,v in flags.items()),
+                        "MOBILE_PWA_SYNTHETIC_ROW_HOLD")
+        # The existing local picker requires HTTPS. This reserved non-source
+        # placeholder loads no asset; only an explicit modal-link click could
+        # attempt navigation. Never invent source-bound field receipts.
+        rows.append({**flags,"source_event_id":ident,"platform":original["platform"],
+            "title":"【合成預覽】"+original["title"],"type":"合成候選",
+            "url":"https://eventradar-fixture.invalid/"+ident,
+            "date":"未確認","location":"未確認","price":"未確認","description":"",
+            "_candidate":{**flags,"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW_WITH_HOLD",
+                "hold_reasons":["合成驗收資料，不是實際活動或官方來源。連結僅為無效占位。",
+                                "未驗證日期、場地、票價、場次或官方詳情；不得發布。"],
+                "sources":[],"field_evidence":{}}})
+    _gov_od_require(0<len(rows)<=500 and len({r["source_event_id"] for r in rows})==len(rows),
+                    "MOBILE_PWA_PICKER_IDENTITY_HOLD")
+    return rows
+
+
+def export_mobile_lab_pwa_handoff(bundle,bundle_pin,output,repo_root,expected,*,backup,manifest_pin):
+    """Export a synthetic selection for explicit local-file preview, never the formal feed."""
+    import io
+    import zipfile
+    role="MOBILE_PWA_HANDOFF"
+    names={key:f"eventradar-v3-g03-pwa-handoff-{key}.zip" for key in ("current","prior")}
+    with _open_mobile_lkg_view(bundle,bundle_pin,output,repo_root,expected,backup,manifest_pin,names,
+                               role=role) as (folder,target,states,selected):
+        state=_ce_json(states[selected])
+        rows=_mobile_pwa_picker_rows(state)
+        body=_mobile_export_json(rows)
+        receipt={"kind":"EVENTRADAR_V3_SYNTHETIC_LOCAL_PWA_PICKER_V1",
+                 "picker_contract_git_sha":_MOBILE_PWA_PICKER_CONTRACT,
+                 "usage":"Unzip and select only eventradar-v3-pwa-local-candidates.json in the local candidate picker; never replace the formal feed.",
+                 "scope":"CANDIDATE_PREVIEW_ONLY","release_state":HOLD,"pilot":"NOT_ACTIVE",
+                 "publisher":"DISABLED","publish_permitted":False,"source_gets":0,"real_activities":0,
+                 "selected":selected,"rows":len(rows),"bundle_sha256":bundle_pin,
+                 "state_sha256":expected,"source_manifest_sha256":manifest_pin,
+                 "source_snapshot_sha256":state["snapshot_sha256"],"source_feed_sha256":state["feed_sha256"],
+                 "files":{_MOBILE_PWA_PICKER_FILE:_mobile_export_sha(body)}}
+        members={_MOBILE_PWA_PICKER_FILE:body,_MOBILE_PWA_PICKER_RECEIPT:_mobile_export_json(receipt)}
+        stream=io.BytesIO()
+        with zipfile.ZipFile(stream,"w",compression=zipfile.ZIP_STORED) as z:
+            for name,data in members.items():
+                info=zipfile.ZipInfo(name,(1980,1,1,0,0,0))
+                info.external_attr=0o100600<<16
+                z.writestr(info,data)
+        content=stream.getvalue()
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            _gov_od_require(z.testzip() is None and z.namelist()==list(members)
+                            and all(z.read(k)==v for k,v in members.items()),role+"_MEMBERS_HOLD")
+        _write_mobile_lkg_view(folder,target,content,prefix=".candidate-pwa-",role=role)
+    return {"result":"SYNTHETIC_PWA_HANDOFF_PASS","selected":selected,"rows":len(rows),
+            "state_sha256":expected,"portable_sha256":_mobile_export_sha(content),
+            "picker_sha256":_mobile_export_sha(body),"source_gets":0,"real_activities":0,
+            "publish_permitted":False,"release_state":HOLD}
 
 
 def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected,*,backup=None,manifest_pin=None):

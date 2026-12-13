@@ -3365,11 +3365,71 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             report=html.read_text()
             for value in ("顯示 6 / 6","SYNTHETIC-1 · 名稱","SYNTHETIC-2 · 移除","SYNTHETIC-3 · 新增","合成保留活動"):
                 self.assertIn(value,report)
+            current_handoff=candidate.parent/"eventradar-v3-g03-pwa-handoff-current.zip"
+            prior_handoff=candidate.parent/"eventradar-v3-g03-pwa-handoff-prior.zip"
+            def handoff(state_pin,path,manifest_pin=mfpin):
+                return cli("--open-data-mobile-pwa-handoff","--input",str(candidate),"--mobile-bundle-sha256",zpin,
+                           "--mobile-lkg-sha256",state_pin,"--output",str(path),"--mobile-backup",str(backup),
+                           "--mobile-manifest-sha256",manifest_pin)
+            def inspect_handoff(path,result,selection,original_feed,snapshot,selected_state):
+                self.assertEqual(result.returncode,0,result.stderr)
+                status=json.loads(result.stdout)
+                self.assertEqual(status["result"],"SYNTHETIC_PWA_HANDOFF_PASS")
+                self.assertEqual((status["selected"],status["rows"],status["real_activities"],
+                                  status["publish_permitted"],status["source_gets"]),
+                                 (selection,len(original_feed),0,False,0))
+                self.assertEqual(status["portable_sha256"],digest(path))
+                self.assertEqual(path.stat().st_mode & 0o777,0o600)
+                with zipfile.ZipFile(path) as portable:
+                    picker_name="eventradar-v3-pwa-local-candidates.json"
+                    receipt_name="eventradar-v3-pwa-local-receipt.json"
+                    self.assertEqual(portable.namelist(),[picker_name,receipt_name])
+                    self.assertIsNone(portable.testzip())
+                    picker=portable.read(picker_name)
+                    receipt=json.loads(portable.read(receipt_name))
+                    self.assertEqual(receipt["picker_contract_git_sha"],"39140da9952569901e92ffbd92221a4b6e408977")
+                    self.assertEqual(receipt["files"],{picker_name:hashlib.sha256(picker).hexdigest()})
+                    self.assertEqual(receipt["files"][picker_name],status["picker_sha256"])
+                    self.assertEqual((receipt["source_manifest_sha256"],receipt["bundle_sha256"],
+                                      receipt["source_snapshot_sha256"],receipt["state_sha256"]),
+                                     (mfpin,zpin,snapshot,selected_state))
+                    self.assertEqual(receipt["source_feed_sha256"],json.loads(state.read_bytes())["feed_sha256"])
+                    self.assertEqual(digest(state),selected_state)
+                    projected=json.loads(picker)
+                    self.assertEqual([i["source_event_id"] for i in projected],
+                                     [i["source_event_id"] for i in original_feed])
+                    for mapped,source in zip(projected,original_feed):
+                        self.assertEqual(mapped["title"],"【合成預覽】"+source["title"])
+                        self.assertEqual(mapped["url"],"https://eventradar-fixture.invalid/"+source["source_event_id"])
+                        self.assertEqual([mapped[k] for k in ("date","location","price","description")],
+                                         ["未確認","未確認","未確認",""])
+                        self.assertFalse(any(k in mapped for k in ("img_url","scraped_at","ticket_url","reminders")))
+                        meta=mapped["_candidate"]
+                        self.assertEqual((meta["scope"],meta["decision"],meta["sources"],meta["field_evidence"]),
+                                         ("CANDIDATE_PREVIEW_ONLY","REVIEW_WITH_HOLD",[],{}))
+                        self.assertTrue(meta["hold_reasons"])
+                        for key in ("published","formal_field_pass","golden_accepted"):
+                            self.assertIs(mapped[key],False)
+                            self.assertIs(meta[key],False)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",handoff("0"*64,current_handoff).stderr)
+            self.assertIn("MOBILE_PWA_HANDOFF_SELECTION_NAME_HOLD",handoff(cpin,prior_handoff).stderr)
+            self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",handoff(cpin,work/"data.json").stderr)
+            self.assertFalse(prior_handoff.exists())
+            inspect_handoff(current_handoff,handoff(cpin,current_handoff),"current",after,pair[1],cpin)
+            current_handoff_before=digest(current_handoff)
+            self.assertEqual(handoff(cpin,current_handoff).returncode,2)
+            self.assertEqual(digest(current_handoff),current_handoff_before)
             self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",select("prior","0"*64).stderr)
             rolled=select("prior",cpin)
             self.assertEqual(rolled.returncode,0,rolled.stderr)
             self.assertEqual(json.loads(state.read_bytes())["candidate_feed"],before)
-            self.assertEqual(select("readback",digest(state)).returncode,0)
+            ppin=digest(state)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",handoff(cpin,prior_handoff).stderr)
+            self.assertIn("MANIFEST_PIN_HOLD",handoff(ppin,prior_handoff,"0"*64).stderr)
+            inspect_handoff(prior_handoff,handoff(ppin,prior_handoff),"prior",before,pair[0],ppin)
+            self.assertNotEqual(digest(prior_handoff),current_handoff_before)
+            self.assertEqual(digest(current_handoff),current_handoff_before)
+            self.assertEqual(select("readback",ppin).returncode,0)
             self.assertEqual(digest(candidate),zpin)
             self.assertEqual({p.name:digest(p) for p in backup.iterdir()},hashes)
 
