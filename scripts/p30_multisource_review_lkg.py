@@ -1852,6 +1852,10 @@ def main():
                            help="Validate a pinned Open Data registry offline; never activate or send HTTP")
     open_data.add_argument("--open-data-cas-rehearsal", action="store_true",
                            help="Commit a simulated receipt in a private local Git test ledger only")
+    open_data.add_argument("--open-data-mobile-reconcile", action="store_true",
+                           help="Verify a synthetic Termux PENDING against an independently pinned backup")
+    ap.add_argument("--mobile-manifest-sha256", default=None)
+    ap.add_argument("--mobile-readback-challenge", default=None)
     ap.add_argument("--registry-sha256", default=None, help="Independently supplied exact registry SHA256")
     ap.add_argument("--open-data-list-only", action="store_true",
                     help="Explicit file-only LIST evidence; no DETAIL claim or fallback")
@@ -1868,6 +1872,16 @@ def main():
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
         ap.error("--registry-sha256 requires the registry rehearsal")
+    if args.open_data_mobile_reconcile:
+        if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
+            ap.error("mobile reconciliation does not accept other input flags")
+        target=_isolated_snapshot_path(args.output,Path.cwd(),boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+        result=reconcile_mobile_lab_backup(args.input,args.mobile_manifest_sha256,args.mobile_readback_challenge)
+        write_isolated(result,target,Path.cwd())
+        print(json.dumps(result,sort_keys=True))
+        return 0
+    if args.mobile_manifest_sha256 is not None or args.mobile_readback_challenge is not None:
+        ap.error("mobile options require --open-data-mobile-reconcile")
     if args.open_data_cas_rehearsal:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
             raise ValueError("OD_CAS_PRIOR_FLAGS_HOLD")
@@ -3985,6 +3999,111 @@ def _government_activation_rehearsal_file(path):
     result=verify_government_open_data_activation_rehearsal(**packet)
     return {**result,"clock_mode":"SIGNED_CHALLENGE_REHEARSAL" if proof else "UNSIGNED_REHEARSAL",
             "clock_attestation_sha256":proof}
+
+
+def reconcile_mobile_lab_backup(root, prior_manifest_sha256, challenge):
+    """Cross-check a known v1 synthetic mobile snapshot without restoring or authorizing it.
+
+    The caller must independently retain the manifest hash from before failure.
+    Any copy of the same pinned snapshot can match; this is not host identity,
+    rollback protection for subsequent writes, clock validation or a lease.
+    """
+    import tempfile
+    import fcntl
+    from contextlib import ExitStack, closing
+
+    require = _gov_od_require
+    require(_gov_od_digest(prior_manifest_sha256) and _gov_od_digest(challenge),
+            "MOBILE_EXTERNAL_PIN_OR_CHALLENGE_HOLD")
+    root = Path(root).absolute()
+    require(root.name == ".eventradar-v3-lab", "MOBILE_LAB_ROOT_NAME_HOLD")
+    scope_name = "V3_G01_SYNTHETIC_LAB"
+    activation = PilotActivation(1_800_000_000, 1_800_000_000+90*86400,
+                                 "a"*64, "b"*64, "c"*64)
+    plan = FirstCapturePlan("lab:1", "e"*64, "https://fixture.example.gov.tw/list")
+    stage, url = plan.stages()[0]
+
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    def private(p, directory=False):
+        st = p.lstat()
+        require(p.resolve(strict=True) == p and st.st_uid == os.getuid(),
+                "MOBILE_PRIVATE_PATH_HOLD")
+        if directory:
+            require(stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode)==0o700,
+                    "MOBILE_PRIVATE_DIRECTORY_HOLD")
+        else:
+            require(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and not st.st_mode&0o077,
+                    "MOBILE_PRIVATE_FILE_HOLD")
+        return st
+
+    def material(p, cap=1 << 20):
+        st = private(p)
+        with os.fdopen(os.open(p, os.O_RDONLY|os.O_NOFOLLOW), "rb") as f:
+            fst = os.fstat(f.fileno())
+            require((st.st_dev, st.st_ino)==(fst.st_dev, fst.st_ino), "MOBILE_FILE_CHANGED_HOLD")
+            raw = f.read(cap+1)
+        require(len(raw)<=cap, "MOBILE_FILE_LIMIT_HOLD")
+        return raw
+
+    def inspect(p):
+        with closing(sqlite3.connect(p.as_uri()+"?mode=ro", uri=True, timeout=0)) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("PRAGMA trusted_schema=OFF")
+            require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)] and
+                    db.execute("PRAGMA user_version").fetchone()==(2,) and
+                    db.execute("PRAGMA journal_mode").fetchone()==("wal",), "MOBILE_SQLITE_INTEGRITY_HOLD")
+            meta = db.execute("SELECT singleton,ledger_id,activation_pin,root_pin FROM meta LIMIT 2").fetchall()
+            rows = db.execute("SELECT serial,dataset,seq,manifest_pin,session,role,host,url,possible_upper,min_gap,"
+                              "completed_upper,receipt,proceed,selected_id_sha256,retry_after_upper "
+                              "FROM intents ORDER BY serial LIMIT 2").fetchall()
+        require(len(meta)==1 and len(rows)==1, "MOBILE_EXACT_ONE_PENDING_HOLD")
+        m,r = meta[0],rows[0]
+        require(m[0]==1 and all(_gov_od_digest(x) for x in m[1:]) and
+                r[:4]==(1,plan.dataset,0,plan.identity_hash()) and _gov_od_digest(r[4]) and
+                r[5:10]==(stage,urlsplit(url).hostname,url,activation.effective_at,10) and
+                r[10:]==(None,)*5, "MOBILE_EXPECTED_SYNTHETIC_PENDING_HOLD")
+        return m,r
+
+    private(root, directory=True)
+    ledger, backup = root/"ledger", root/"backup"
+    footprint = private(ledger, directory=True)
+    private(backup, directory=True)
+    with ExitStack() as s:
+        for lock in (root/".lab.lock", ledger/".od-ledger.lock"):
+            private(lock)
+            f = s.enter_context(os.fdopen(os.open(lock, os.O_RDONLY|os.O_NOFOLLOW), "rb"))
+            fcntl.flock(f, fcntl.LOCK_EX|fcntl.LOCK_NB)
+        scope = json.loads(material(root/"scope.json", 8192))
+        require(scope.get("scope")==scope_name and scope.get("pilot")=="NOT_ACTIVE" and
+                scope.get("authority")=="HOLD" and scope.get("source_gets")==0, "MOBILE_SYNTHETIC_SCOPE_HOLD")
+        raw = material(backup/"manifest.json", 8192)
+        require(digest(raw)==prior_manifest_sha256, "MOBILE_PRIOR_EXTERNAL_PIN_MISMATCH_HOLD")
+        m = json.loads(raw)
+        require(set(m)=={"scope","catalog_sha256","ledger_sha256"} and m["scope"]==scope_name,
+                "MOBILE_BACKUP_SCOPE_HOLD")
+        body = material(backup/"ledger.db")
+        require(digest(body)==m["ledger_sha256"] and digest(material(backup/"catalog.db"))==m["catalog_sha256"],
+                "MOBILE_BACKUP_MEMBER_DIGEST_HOLD")
+        with tempfile.TemporaryDirectory(prefix="er-v3-reconcile-") as work:
+            tmp = Path(work).resolve()
+            pinned = tmp/"backup.db"
+            pinned.write_bytes(body)
+            for suffix in ("","-wal","-journal"):
+                src = ledger/("od-ledger.db"+suffix)
+                if not suffix or src.exists() or src.is_symlink():
+                    (tmp/src.name).write_bytes(material(src))
+            before,current = inspect(pinned),inspect(tmp/"od-ledger.db")
+        require(before==current, "MOBILE_LIVE_DIFFERS_FROM_PINNED_BACKUP_HOLD")
+        meta = current[0]
+        require(meta[1]==material(root/"ledger_id", 256).decode().strip() and
+                meta[2]==activation.receipt_hash(), "MOBILE_LEDGER_OR_ACTIVATION_ID_HOLD")
+    return {"decision":"EVIDENCE_RECONCILED_ONLY","pending_rows":1,"scope":scope_name,
+            "prior_manifest_sha256":prior_manifest_sha256,"report_challenge":challenge,
+            "directory_pin_matches":meta[3]==_gov_od_hash([footprint.st_dev,footprint.st_ino,footprint.st_uid]),
+            "device_identity_proven":False,"capture_authority":False,"pilot_active":False,"native_get":0,
+            "published_delta":0,"release_state":HOLD}
 
 
 if __name__ == "__main__":

@@ -3016,3 +3016,66 @@ class GovOpenDataLocalCASTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class MobileV3PinnedRecovery(unittest.TestCase):
+    def test_real_durable_pending_matches_independent_snapshot_without_bypassing_host_guard(self):
+        import os
+        import shutil
+        import sqlite3
+        from contextlib import closing
+        from scripts import p30_multisource_review_lkg as c
+
+        with tempfile.TemporaryDirectory() as work:
+            top=Path(work).resolve()
+            root=top/".eventradar-v3-lab"; root.mkdir(mode=0o700)
+            ledger=root/"ledger"; ledger.mkdir(mode=0o700)
+            backup=root/"backup"; backup.mkdir(mode=0o700)
+            def private(p,b):
+                with os.fdopen(os.open(p,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"wb") as f:
+                    f.write(b)
+            private(root/".lab.lock",b"")
+            private(root/"scope.json",b'{"scope":"V3_G01_SYNTHETIC_LAB","authority":"HOLD","pilot":"NOT_ACTIVE","source_gets":0}')
+            act=c.PilotActivation(1800000000,1800000000+90*86400,"a"*64,"b"*64,"c"*64)
+            plan=c.FirstCapturePlan("lab:1","e"*64,"https://fixture.example.gov.tw/list")
+            version=c.TrustedClockBounds(1800000000,1800000000)
+            umask=os.umask(0o077)
+            try:
+                with c.GovOpenDataLedger(ledger,act,bootstrap_offline=True) as journal:
+                    lid=journal.ledger_id
+                    private(root/"ledger_id",(lid+"\n").encode())
+                    journal.claim_pending(plan=plan,seq=0,clock=version)
+                    with closing(sqlite3.connect(backup/"ledger.db")) as snap:
+                        journal._db.backup(snap)
+                with closing(sqlite3.connect(backup/"catalog.db")) as catalog:
+                    catalog.execute("CREATE TABLE fixture (value)")
+                    catalog.commit()
+                manifest=json.dumps({"scope":"V3_G01_SYNTHETIC_LAB",
+                    **{f"{part}_sha256":hashlib.sha256((backup/f"{part}.db").read_bytes()).hexdigest()
+                       for part in ("catalog","ledger")}},sort_keys=True).encode()
+                private(backup/"manifest.json",manifest)
+                pin=hashlib.sha256(manifest).hexdigest()
+                receipt=c.reconcile_mobile_lab_backup(root,pin,"f"*64)
+                self.assertTrue(receipt["directory_pin_matches"])
+                self.assertEqual(receipt["pending_rows"],1)
+                self.assertEqual(receipt["decision"],"EVIDENCE_RECONCILED_ONLY")
+                self.assertFalse(receipt["capture_authority"] or receipt["device_identity_proven"] or receipt["pilot_active"])
+                self.assertEqual(receipt["native_get"],0)
+                dest=top/"copy"; dest.mkdir()
+                copied=dest/root.name; shutil.copytree(root,copied)
+                original= {p.relative_to(copied):p.read_bytes() for p in copied.rglob("*") if p.is_file()}
+                self.assertFalse(c.reconcile_mobile_lab_backup(copied,pin,"f"*64)["directory_pin_matches"])
+                self.assertEqual(original,{p.relative_to(copied):p.read_bytes() for p in copied.rglob("*") if p.is_file()})
+                with self.assertRaisesRegex(ValueError,"OD_LEDGER_IDENTITY_OR_INTEGRITY_HOLD"):
+                    c.GovOpenDataLedger(copied/"ledger",act,expected_id=lid)
+                with self.assertRaisesRegex(ValueError,"PRIOR_EXTERNAL_PIN_MISMATCH"):
+                    c.reconcile_mobile_lab_backup(root,"0"*64,"f"*64)
+                with closing(sqlite3.connect(copied/"ledger"/"od-ledger.db")) as db:
+                    db.execute("UPDATE intents SET session=?",("1"*64,)); db.commit()
+                with self.assertRaisesRegex(ValueError,"LIVE_DIFFERS_FROM_PINNED_BACKUP"):
+                    c.reconcile_mobile_lab_backup(copied,pin,"f"*64)
+                with closing(sqlite3.connect(copied/"ledger"/"od-ledger.db")) as db:
+                    db.execute("DELETE FROM intents"); db.commit()
+                with self.assertRaisesRegex(ValueError,"EXACT_ONE_PENDING"):
+                    c.reconcile_mobile_lab_backup(copied,pin,"f"*64)
+            finally:
+                os.umask(umask)
