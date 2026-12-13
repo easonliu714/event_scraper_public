@@ -10391,3 +10391,12 @@ NEXT：手機身分、獨立最新帳本防倒退、可信 UTC、歷史耗用及
 V3-G04 在 #249 的選用面板僅接收既有成功的正式靜態讀取，不發出新的來源請求，不將匯入 REVIEW 候選當正式快照。專屬 IndexedDB 存放活動快照、縣市及類別偏好、收藏、已讀、本機通知；交易失敗或版本不明保留前版。不登入、不上傳，通知不代表推播。Owner 一次性 Draft 同步後，`4bbc697dac6de70b106b692c2893a69cd89a8b55` 內容與前一候選一致，自然 [CI 49102216655](https://github.com/easonliu714/event_scraper_public/actions/runs/49102216655) 通過，[Checkpoint 7671135310](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7671135310)。
 
 NEXT_ACTION：以同候選的逐檔雜湊、合成資料及 Android 本機測試核對資料庫重開保留；未認列手機實測、背景或推播。V3-G01 仍並行；不更改正式 main／資料／工作流或部署。維持 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION`。
+
+
+### 2026-12-13 · V3-G01 隔離交易與 V3-G04 Android 讀回
+
+V3-G01 既有簽章時間挑戰綁定同一 SQLite 版本、交易工作階段及來源階段。版本核對與 PENDING 寫入在同一交易，既有退役歷史及滑動限額保持。獨立讀取程序檢核持久化 PENDING、見證簽章及獨立輸入的最新釘選，無來源端點或權杖輸出。這是軟體隔離證據，非手機權威或可信 UTC 已部署。[#247 Checkpoint 7671908976](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7671908976)。
+
+V3-G04 #249 `4bbc697dac6de70b106b692c2893a69cd89a8b55`：Owner Android Chrome 原生 IndexedDB 隔離實機通過。合成壞版後重開保留活動快照、偏好、收藏、已讀與本機通知；新通知去重通過。[Android Checkpoint 7671329936](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7671329936)。不認列離線冷啟、背景同步或 Web Push，不重跑。
+
+NEXT：V3-G01 真實手機身分、持久獨立見證及可信時間仍須同一筆無來源實機驗收，V3-G04 已驗項保持。無正式 GET／Claim／Publisher／main／正式資料／部署或發布變更；`NOT_ACTIVE`、`NEVER_RERUN` 和 `HARD_HOLD_NO_PUBLICATION` 不變。

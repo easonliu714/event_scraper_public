@@ -5608,3 +5608,12 @@ NEXT：手機身分、獨立最新帳本防倒退、可信 UTC、歷史耗用及
 #249 的本機個人化候選已接入既有 Draft，保留正式讀取及發布 HOLD。Owner 後續僅核准一次同步分支歷史：`4bbc697dac6de70b106b692c2893a69cd89a8b55` 的有序父提交為 `dd1d07a9a7127e0e52a2ba97ccb28142b68884e1`、`37f0ad0f18fd0cc87221c40afa69523ea437304c`，候選 Tree `07265848cc84e04a5a863ccdaf65044e12c57177` 與第一父提交完全相同，既有五檔範圍未擴大。自然 exact-head [CI 49102216655](https://github.com/easonliu714/event_scraper_public/actions/runs/49102216655) SUCCESS，[Checkpoint 7671135310](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7671135310) 已獨立讀回。此前無法啟動 CI 的紀錄保留，不補算舊結果。
 
 NEXT_ACTION：以同候選的逐檔雜湊、合成資料及 Android 本機測試核對資料庫重開保留；未認列手機實測、背景或推播。V3-G01 仍並行；不更改正式 main／資料／工作流或部署。維持 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION`。
+
+
+### 2026-12-13 · V3-G01 隔離交易與 V3-G04 Android 讀回
+
+V3-G01 本輪自主施工：#247 `10c2e3d925b457bb6b06803deb3a440a0faea116` 將簽章時間、既有 SQLite PENDING 交易及獨立唯讀見證核對接合。自然 exact-head [CI 49107597826](https://github.com/easonliu714/event_scraper_public/actions/runs/49107597826) 通過，[Checkpoint 7671908976](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7671908976)。保留歷史停滯、既有隔離 PASS、正式手機權威 HOLD 及尚未核驗的硬體身分、獨立耐久見證和 UTC。
+
+V3-G04 #249 `4bbc697dac6de70b106b692c2893a69cd89a8b55`：Owner Android Chrome 原生 IndexedDB 隔離實機通過。合成壞版後重開保留活動快照、偏好、收藏、已讀與本機通知；新通知去重通過。[Android Checkpoint 7671329936](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7671329936)。不認列離線冷啟、背景同步或 Web Push，不重跑。
+
+NEXT：V3-G01 真實手機身分、持久獨立見證及可信時間仍須同一筆無來源實機驗收，V3-G04 已驗項保持。無正式 GET／Claim／Publisher／main／正式資料／部署或發布變更；`NOT_ACTIVE`、`NEVER_RERUN` 和 `HARD_HOLD_NO_PUBLICATION` 不變。
