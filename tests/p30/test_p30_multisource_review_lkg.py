@@ -3268,6 +3268,123 @@ print(json.dumps(verify_mobile_pending_readback_rehearsal(**a)))
 
 
 class MobileLabCandidateExport(unittest.TestCase):
+    def test_cli_batch_export_and_rollback_rederive_history_and_all_event_identities(self):
+        import sqlite3
+        import zipfile
+        from contextlib import closing
+        src="scripts.p30_multisource_review_lkg"
+        repo=Path(__file__).resolve().parents[2]
+        digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+        canonical=lambda v:json.dumps(v,sort_keys=True,ensure_ascii=False,separators=(",",":"))
+        role=dict(scope="V3_G01_SYNTHETIC_LAB",authority="HOLD",pilot="NOT_ACTIVE",
+                  publisher="DISABLED",source_gets=0,production_published=0)
+        def item(n,title,venue,day):
+            return dict(activity_id=f"LAB-{n:03d}",title=title,location=venue,
+                        start_date=day,end_date=day,price=None,showtimes=None,detail="HOLD")
+        old=item(1,"合成舊活動","隔離舊館","2030-01-12")
+        updated=item(1,"合成新活動","隔離新館","2030-01-13")
+        removed=item(2,"合成已移除","隔離山館","2030-01-15")
+        added=item(3,"合成新增活動","隔離海館","2030-01-16")
+        steady=item(4,"合成保留活動","隔離展演場","2030-01-17")
+        delta={"changed":[{"id":"SYNTHETIC-1","fields":["title","location","date","period_end_date"]}],
+               "added":["SYNTHETIC-3"],"removed":["SYNTHETIC-2"]}
+        child="""import runpy,sys
+def fence(event,args):
+    if event.startswith('socket.'):
+        raise PermissionError('NO_NETWORK')
+sys.addaudithook(fence)
+runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
+"""
+        with tempfile.TemporaryDirectory() as d:
+            work=Path(d)
+            candidate=work/"_isolated_review"/"eventradar-v3-g03-synthetic.zip"
+            backup=candidate.parent/".eventradar-v3-lab"/"backup"
+            cf=backup/"catalog.db"
+            ledger=backup/"ledger.db"
+            mf=backup/"manifest.json"
+            state=candidate.parent/"eventradar-v3-g03-sqlite-lkg.json"
+            legacy=candidate.parent/"eventradar-v3-g03-lkg.json"
+            def cli(*args):
+                return subprocess.run([sys.executable,"-B","-c",child,*args],cwd=work,
+                    env={**os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=10)
+            fixture=work/"synthetic-batch.json"
+            fixture.write_text(canonical({"prior":[steady,removed,old],"current":[added,updated,steady]}))
+            fixture.chmod(0o600)
+            def build(pin,out=backup):
+                return cli("--open-data-mobile-batch-fixture","--input",str(fixture),"--mobile-batch-input-sha256",
+                           pin,"--output",str(out))
+            self.assertIn("LAB_BATCH_INPUT_PIN_HOLD",build("f"*64).stderr)
+            self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",build(digest(fixture),work/"backup").stderr)
+            self.assertFalse(candidate.parent.exists())
+            built=build(digest(fixture))
+            self.assertEqual(built.returncode,0,built.stderr)
+            mfpin=json.loads(built.stdout)["manifest_sha256"]
+            self.assertEqual(mfpin,digest(mf))
+            self.assertIn("LAB_BATCH_OUTPUT_HOLD",build(digest(fixture)).stderr)
+            with closing(sqlite3.connect(cf.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+                self.assertEqual(db.execute("select count(*) from event").fetchone(),(4,))
+                pair=db.execute("select from_sha256,to_sha256 from snapshot_diff").fetchone()
+            def seal():
+                mf.write_text(canonical(dict(scope=role["scope"],catalog_sha256=digest(cf),
+                                             ledger_sha256=digest(ledger))))
+                return digest(mf)
+            hashes={p.name:digest(p) for p in backup.iterdir()}
+            def export(pin):
+                return cli("--open-data-mobile-export","--input",str(backup),"--mobile-manifest-sha256",pin,
+                           "--output",str(candidate))
+            result=export(mfpin)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(json.loads(result.stdout)["real_activities"],0)
+            zpin=digest(candidate)
+            with zipfile.ZipFile(candidate) as z:
+                before,after=(json.loads(z.read(f)) for f in ("prior-candidate-feed.json","candidate-feed.json"))
+                self.assertEqual([i["source_event_id"] for i in before],["SYNTHETIC-1","SYNTHETIC-2","SYNTHETIC-4"])
+                self.assertEqual([i["source_event_id"] for i in after],["SYNTHETIC-1","SYNTHETIC-3","SYNTHETIC-4"])
+                self.assertEqual(json.loads(z.read("candidate-diff.json")),dict(**delta,scope=role["scope"],
+                                                                            previous_snapshot=pair[0],current_snapshot=pair[1]))
+                self.assertTrue(all(i["url"]=="" and not i["published"] and not i["formal_field_pass"]
+                        and i["_candidate"]["price"]=="UNKNOWN" for i in after+before))
+            def select(action,pred,proof=True):
+                kw=("--mobile-backup",str(backup),"--mobile-manifest-sha256",mfpin) if proof else ()
+                return cli("--open-data-mobile-lkg","--input",str(candidate),"--mobile-bundle-sha256",zpin,
+                           "--mobile-lkg-action",action,"--mobile-lkg-sha256",pred,
+                           "--output",str(state if proof else legacy),*kw)
+            self.assertIn("MOBILE_LKG_DIFF_HOLD",select("current","EMPTY",proof=False).stderr)
+            self.assertFalse(legacy.exists())
+            result=select("current","EMPTY")
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(json.loads(state.read_bytes())["candidate_feed"],after)
+            self.assertEqual(json.loads(state.read_bytes())["kind"],"EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V2")
+            cpin=digest(state)
+            html=candidate.parent/"eventradar-v3-g03-sqlite-lkg-current.html"
+            preview=cli("--open-data-mobile-lkg-preview","--input",str(candidate),"--mobile-bundle-sha256",zpin,
+                        "--mobile-lkg-sha256",cpin,"--output",str(html),"--mobile-backup",str(backup),
+                        "--mobile-manifest-sha256",mfpin)
+            self.assertEqual(preview.returncode,0,preview.stderr)
+            self.assertEqual(digest(state),cpin)
+            report=html.read_text()
+            for value in ("顯示 6 / 6","SYNTHETIC-1 · 名稱","SYNTHETIC-2 · 移除","SYNTHETIC-3 · 新增","合成保留活動"):
+                self.assertIn(value,report)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",select("prior","0"*64).stderr)
+            rolled=select("prior",cpin)
+            self.assertEqual(rolled.returncode,0,rolled.stderr)
+            self.assertEqual(json.loads(state.read_bytes())["candidate_feed"],before)
+            self.assertEqual(select("readback",digest(state)).returncode,0)
+            self.assertEqual(digest(candidate),zpin)
+            self.assertEqual({p.name:digest(p) for p in backup.iterdir()},hashes)
+
+            # An internally incorrect diff stays HOLD with a freshly pinned input.
+            candidate.unlink()
+            with closing(sqlite3.connect(cf)) as db, db:
+                db.execute("update snapshot_diff set change_record=?",(canonical({**delta,"removed":[]}),))
+            self.assertIn("DERIVED_DIFF_MISMATCH_HOLD",export(seal()).stderr)
+            self.assertFalse(candidate.exists())
+            with closing(sqlite3.connect(cf)) as db, db:
+                db.execute("update snapshot_diff set change_record=?",(canonical(delta),))
+                db.execute("update event set venue='隔離不同展館' where event_key='LAB-004'")
+            self.assertIn("LAB_BATCH_REGISTRY_BINDING_HOLD",export(seal()).stderr)
+            self.assertFalse(candidate.exists())
+
     def test_cli_sealed_backup_export_is_readonly_and_no_clobber(self):
         from scripts import p30_multisource_review_lkg as src
         import zipfile

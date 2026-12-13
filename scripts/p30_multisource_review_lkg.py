@@ -1856,12 +1856,15 @@ def main():
                            help="Commit a simulated receipt in a private local Git test ledger only")
     open_data.add_argument("--open-data-mobile-reconcile", action="store_true",
                            help="Verify a synthetic Termux PENDING against an independently pinned backup")
+    open_data.add_argument("--open-data-mobile-batch-fixture", action="store_true",
+                           help="Build a fresh isolated SQLite lab from pinned synthetic prior/current JSON")
     open_data.add_argument("--open-data-mobile-export", action="store_true",
                            help="Export the pinned synthetic Termux backup into an isolated candidate ZIP")
     open_data.add_argument("--open-data-mobile-lkg", action="store_true",
                            help="Read back or roll back a synthetic LKG; add a pinned backup for SQLite provenance")
     open_data.add_argument("--open-data-mobile-lkg-preview", action="store_true",
                            help="Render the pinned SQLite-bound selection as a static offline HTML review")
+    ap.add_argument("--mobile-batch-input-sha256", default=None)
     ap.add_argument("--mobile-bundle-sha256", default=None)
     ap.add_argument("--mobile-backup", type=Path, help="Independently pinned synthetic SQLite backup for LKG")
     ap.add_argument("--mobile-lkg-sha256", default=None,
@@ -1885,6 +1888,23 @@ def main():
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
         ap.error("--registry-sha256 requires the registry rehearsal")
+    if args.open_data_mobile_batch_fixture:
+        import sys
+        if any(v is not None for v in (args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir,
+                args.mobile_readback_challenge,args.mobile_bundle_sha256,args.mobile_lkg_sha256,
+                args.mobile_lkg_action,args.mobile_backup,args.mobile_manifest_sha256)):
+            ap.error("mobile batch fixture does not accept other input flags")
+        try:
+            result=build_mobile_lab_batch_fixture(args.input,args.mobile_batch_input_sha256,args.output,Path.cwd())
+        except (ValueError,OSError,sqlite3.Error,TypeError,AttributeError) as exc:
+            reason=str(exc)
+            print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
+                  else "MOBILE_BATCH_INPUT_OR_OUTPUT_HOLD",file=sys.stderr)
+            return 2
+        print(json.dumps(result,sort_keys=True))
+        return 0
+    if args.mobile_batch_input_sha256 is not None:
+        ap.error("mobile batch input pin requires the batch fixture mode")
     if args.open_data_mobile_lkg or args.open_data_mobile_lkg_preview:
         import sys
         if any(v is not None for v in (args.previous_plan,args.previous_sha256,
@@ -4457,6 +4477,68 @@ def _mobile_export_bytes(path, limit=8*1024*1024):
     return raw
 
 
+_MOBILE_LAB_BATCH_KIND="SYNTHETIC_BATCH_CHANGE_V2"
+_MOBILE_LAB_BATCH_MAX=12
+_MOBILE_LAB_PERIOD_FIELDS=("title","location","date","period_end_date")
+
+
+def _mobile_lab_batch_row(key,title,venue,start,end):
+    _gov_od_require(type(key) is str and re.fullmatch(r"LAB-(?!000)[0-9]{3}",key)
+        and type(title) is str and 2<len(title)<=96 and title.startswith("合成")
+        and title.isprintable() and _ce_safe_text(title,96)==title
+        and type(venue) is str and 2<len(venue)<=96 and venue.startswith("隔離")
+        and venue.isprintable() and _ce_safe_text(venue,96)==venue,
+        "LAB_BATCH_EVENT_HOLD")
+    _gov_od_require(all(type(x) is str and _ce_day(x).isoformat()==x for x in (start,end)) and end>=start,
+                    "INVALID_CALENDAR_PERIOD")
+    return {**_mobile_fixture_feed(title),"location":venue,"date":start,"period_end_date":end,
+            "source_event_id":f"SYNTHETIC-{int(key[4:])}"}
+
+
+def _mobile_lab_batch_registry(db):
+    rows=db.execute("select event_key,source_key,source_event_id,title,venue,start_date,end_date,detail_state "
+                    "from event order by event_key limit ?",(2*_MOBILE_LAB_BATCH_MAX+1,)).fetchall()
+    _gov_od_require(2<=len(rows)<=2*_MOBILE_LAB_BATCH_MAX
+          and db.execute("select source_key,policy_state from source").fetchall()==[("lab","SYNTHETIC_NOT_AUTHORITY")],
+          "LAB_BATCH_REGISTRY_HOLD")
+    by_key={}
+    for key,source,source_id,title,venue,start,end,detail in rows:
+        item=_mobile_lab_batch_row(key,title,venue,start,end)
+        _gov_od_require(key not in by_key and (source,source_id,detail)==("lab",key[4:].lstrip("0"),"HOLD"),
+                        "LAB_BATCH_IDENTITY_HOLD")
+        by_key[key]=item
+    _gov_od_require(db.execute("select count(*) from performance").fetchone()==(0,) and
+        db.execute("select event_key,price_minor,status from ticket order by event_key").fetchall()==
+            [(key,None,"UNKNOWN") for key in by_key],"OPTIONAL_FIELD_EVIDENCE_HOLD")
+    return by_key
+
+
+def _mobile_lab_batch_snapshot(entries):
+    expected={"activity_id","title","location","start_date","end_date","price","showtimes","detail"}
+    _gov_od_require(isinstance(entries,list) and 1<=len(entries)<=_MOBILE_LAB_BATCH_MAX,
+                    "LAB_BATCH_ITEMS_HOLD")
+    result={}
+    for row in entries:
+        _gov_od_require(type(row) is dict and set(row)==expected and row["price"] is None
+                        and row["showtimes"] is None and row["detail"]=="HOLD","LAB_BATCH_FIELDS_HOLD")
+        k=row["activity_id"]
+        item=_mobile_lab_batch_row(k,row["title"],row["location"],row["start_date"],row["end_date"])
+        _gov_od_require(k not in result,"LAB_BATCH_IDENTITY_HOLD")
+        result[k]=item
+    return result
+
+
+def _mobile_lab_batch_difference(before, after):
+    changed=[]
+    for key in sorted(before.keys() & after.keys()):
+        fields=[k for k in _MOBILE_LAB_PERIOD_FIELDS if before[key][k]!=after[key][k]]
+        if fields:
+            changed.append({"id":after[key]["source_event_id"],"fields":fields})
+    return {"changed":changed,
+            "added":[after[k]["source_event_id"] for k in sorted(after.keys()-before.keys())],
+            "removed":[before[k]["source_event_id"] for k in sorted(before.keys()-after.keys())]}
+
+
 def _mobile_candidate_snapshot_pair(parent, expected):
     import tempfile
     from contextlib import closing
@@ -4491,17 +4573,23 @@ def _mobile_candidate_snapshot_pair(parent, expected):
             current=release[0][0]
             diff=db.execute("select from_sha256,change_kind,change_record from snapshot_diff where to_sha256=?",
                             (current,)).fetchall()
-            _gov_od_require(len(diff)==1 and diff[0][1]=="SYNTHETIC_FIELD_CHANGE","DIFF_CHAIN_HOLD")
-            prior=diff[0][0]
-            one=db.execute("select event_key,source_event_id,title,venue,start_date,end_date,detail_state,policy_state "
-                           "from event join source on event.source_key=source.source_key").fetchall()
-            _gov_od_require(len(one)==1 and one[0][-2:]==("HOLD","SYNTHETIC_NOT_AUTHORITY"),"EVENT_SCOPE_HOLD")
-            event_key,source_id,title,venue,start,end,*_=one[0]
-            _gov_od_require((event_key,source_id,venue,start,end)==
-                            ("LAB-001","1","隔離場地","2030-01-01","2030-01-02"), "FIXTURE_IDENTITY_HOLD")
-            _gov_od_require(db.execute("select count(*) from performance").fetchone()==(0,) and
-                  db.execute("select price_minor,status from ticket").fetchall()==[(None,"UNKNOWN")],
-                  "OPTIONAL_FIELD_EVIDENCE_HOLD")
+            _gov_od_require(len(diff)==1 and diff[0][1] in {"SYNTHETIC_FIELD_CHANGE",_MOBILE_LAB_BATCH_KIND},
+                            "DIFF_CHAIN_HOLD")
+            prior,kind,change_record=diff[0]
+            batch=kind==_MOBILE_LAB_BATCH_KIND
+            if batch:
+                _gov_od_require(db.execute("select count(*) from snapshot_diff").fetchone()==(1,),"DIFF_CHAIN_HOLD")
+                registry=_mobile_lab_batch_registry(db)
+            else:
+                one=db.execute("select event_key,source_event_id,title,venue,start_date,end_date,detail_state,policy_state "
+                               "from event join source on event.source_key=source.source_key").fetchall()
+                _gov_od_require(len(one)==1 and one[0][-2:]==("HOLD","SYNTHETIC_NOT_AUTHORITY"),"EVENT_SCOPE_HOLD")
+                event_key,source_id,title,venue,start,end,*_=one[0]
+                _gov_od_require((event_key,source_id,venue,start,end)==
+                                ("LAB-001","1","隔離場地","2030-01-01","2030-01-02"), "FIXTURE_IDENTITY_HOLD")
+                _gov_od_require(db.execute("select count(*) from performance").fetchone()==(0,) and
+                      db.execute("select price_minor,status from ticket").fetchall()==[(None,"UNKNOWN")],
+                      "OPTIONAL_FIELD_EVIDENCE_HOLD")
             rows=db.execute("select snapshot_sha256,prior_sha256,payload,status from snapshot").fetchall()
             _gov_od_require(len(rows)==2,"SNAPSHOT_COUNT_HOLD")
             snapshots={}
@@ -4515,6 +4603,9 @@ def _mobile_candidate_snapshot_pair(parent, expected):
                       type(envelope.get("production_published")) is int and envelope["production_published"]==0,
                       "SNAPSHOT_SCOPE_HOLD")
                 entries=envelope.get("data")
+                if batch:
+                    snapshots[digest]=(parent_pin,_mobile_lab_batch_snapshot(entries))
+                    continue
                 _gov_od_require(isinstance(entries,list) and len(entries)==1,"SNAPSHOT_ITEMS_HOLD")
                 event=entries[0]
                 _gov_od_require(isinstance(event,dict) and event.get("activity_id")==event_key and
@@ -4528,13 +4619,25 @@ def _mobile_candidate_snapshot_pair(parent, expected):
             _gov_od_require(prior in snapshots and current in snapshots and prior!=current and
                   snapshots[prior][0] is None and snapshots[current][0]==prior,"SNAPSHOT_PARENT_HOLD")
             before,after=snapshots[prior][1],snapshots[current][1]
-            _gov_od_require((before["title"],after["title"],title)==("合成活動第一版","合成活動第二版","合成活動第二版") and _ce_json(diff[0][2].encode())=={"activity_id":event_key,"field":"title"} and
-                  [k for k in before if before[k]!=after[k]]==["title"],"DERIVED_DIFF_MISMATCH_HOLD")
-            _gov_od_require(all(_ce_day(x).isoformat()==x for x in (start,end)) and end>=start,
-                  "INVALID_CALENDAR_PERIOD")
+            if batch:
+                # Current canonical rows must match the newer snapshot. A removed
+                # identity's final value must still match its earlier sealed row.
+                _gov_od_require(registry=={**before,**after},"LAB_BATCH_REGISTRY_BINDING_HOLD")
+                changes=_mobile_lab_batch_difference(before,after)
+                _gov_od_require(any(changes.values()) and _ce_json(change_record.encode())==changes,
+                                "DERIVED_DIFF_MISMATCH_HOLD")
+                before=[before[k] for k in sorted(before)]
+                after=[after[k] for k in sorted(after)]
+            else:
+                _gov_od_require((before["title"],after["title"],title)==("合成活動第一版","合成活動第二版","合成活動第二版") and _ce_json(diff[0][2].encode())=={"activity_id":event_key,"field":"title"} and
+                      [k for k in before if before[k]!=after[k]]==["title"],"DERIVED_DIFF_MISMATCH_HOLD")
+                _gov_od_require(all(_ce_day(x).isoformat()==x for x in (start,end)) and end>=start,
+                      "INVALID_CALENDAR_PERIOD")
+                changes={"changed":[{"id":after["source_event_id"],"fields":["title"]}]}
+                before,after=[before],[after]
     check_sidecars()
     _gov_od_require(_mobile_export_sha(_mobile_export_bytes(path))==expected,"BACKUP_CHANGED_HOLD")
-    return prior,current,before,after
+    return prior,current,before,after,changes
 
 def _mobile_lab_backup_projection(backup,manifest_hash):
     """Derive the exact bundle projection from independently pinned SQLite bytes."""
@@ -4551,16 +4654,105 @@ def _mobile_lab_backup_projection(backup,manifest_hash):
     _gov_od_require(type(manifest) is dict and set(manifest)=={"scope","catalog_sha256","ledger_sha256"} and
           manifest["scope"]==_MOBILE_EXPORT_SCOPE and _mobile_export_sha(_mobile_export_bytes(backup/"ledger.db"))==manifest["ledger_sha256"],
           "BACKUP_BINDING_HOLD")
-    prior,current,before,after=_mobile_candidate_snapshot_pair(backup,manifest["catalog_sha256"])
-    files={"prior-candidate-feed.json":_mobile_export_json([before]),"candidate-feed.json":_mobile_export_json([after]),
-           "candidate-diff.json":_mobile_export_json({"scope":_MOBILE_EXPORT_SCOPE,"previous_snapshot":prior,"current_snapshot":current,
-                                         "changed":[{"id":after["source_event_id"],"fields":["title"]}]})}
+    prior,current,before,after,changes=_mobile_candidate_snapshot_pair(backup,manifest["catalog_sha256"])
+    files={"prior-candidate-feed.json":_mobile_export_json(before),"candidate-feed.json":_mobile_export_json(after),
+           "candidate-diff.json":_mobile_export_json({"scope":_MOBILE_EXPORT_SCOPE,"previous_snapshot":prior,
+                                                     "current_snapshot":current,**changes})}
+    _gov_od_require(all(0<len(member)<=8192 for member in files.values()),"MOBILE_LKG_MEMBER_SET_HOLD")
     # Neither the projection nor the manifest relies on anything in the ZIP.
     _gov_od_require(_mobile_export_bytes(backup/"manifest.json",8192)==raw and
                     _mobile_export_sha(_mobile_export_bytes(backup/"ledger.db"))==manifest["ledger_sha256"],
                     "BACKUP_CHANGED_HOLD")
     return files,{"manifest_sha256":manifest_hash,"catalog_sha256":manifest["catalog_sha256"],
                   "previous_snapshot":prior,"current_snapshot":current}
+
+
+def build_mobile_lab_batch_fixture(source,pin,out,repo_root):
+    """Produce a new synthetic v2 carrier; never import or modify a phone ledger."""
+    target=_isolated_snapshot_path(out,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    isolated=Path(repo_root).resolve()/"_isolated_review"
+    lab=isolated/".eventradar-v3-lab"
+    _gov_od_require(target==lab/"backup" and Path(out).absolute()==target,
+                    "LAB_BATCH_OUTPUT_HOLD")
+    source=Path(source).absolute()
+    raw=_mobile_export_bytes(source,32*1024)
+    _gov_od_require(_gov_od_digest(pin) and _mobile_export_sha(raw)==pin,"LAB_BATCH_INPUT_PIN_HOLD")
+    batch=_ce_json(raw)
+    _gov_od_require(type(batch) is dict and set(batch)=={"prior","current"},"LAB_BATCH_INPUT_HOLD")
+    before,after=(_mobile_lab_batch_snapshot(batch[k]) for k in ("prior","current"))
+    registry={**before,**after}
+    changes=_mobile_lab_batch_difference(before,after)
+    _gov_od_require(len(registry)>=2 and any(changes.values()),"DERIVED_DIFF_MISMATCH_HOLD")
+    for projection in (before,after):
+        _gov_od_require(len(_mobile_export_json([projection[k] for k in sorted(projection)]))<=8192,
+                        "MOBILE_LKG_MEMBER_SET_HOLD")
+    isolated.mkdir(mode=0o700,exist_ok=True)
+    st=isolated.lstat()
+    _gov_od_require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid()
+          and stat.S_IMODE(st.st_mode)==0o700 and not lab.exists() and not lab.is_symlink(),
+          "LAB_BATCH_OUTPUT_HOLD")
+    lab.mkdir(mode=0o700)  # Do not reuse an interrupted or existing run.
+    target.mkdir(mode=0o700)
+    def exclusive(path,data=b""):
+        with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    catalog,ledger=target/"catalog.db",target/"ledger.db"
+    exclusive(catalog)
+    with contextlib.closing(sqlite3.connect(catalog)) as db, db:
+        db.executescript("""
+            PRAGMA user_version=1;
+            CREATE TABLE control(scope,pilot,provider,publisher);
+            INSERT INTO control VALUES('V3_G01_SYNTHETIC_LAB','NOT_ACTIVE','UNCONFIGURED','DISABLED');
+            CREATE TABLE historical_reference(dataset PRIMARY KEY,state);
+            INSERT INTO historical_reference VALUES ('#123038','NEVER_RERUN'),('#7778','NEVER_RERUN'),
+              ('TAINEX','HOLD_NEVER_RERUN');
+            CREATE TABLE publish_history(export_sha256 PRIMARY KEY,state);
+            CREATE TABLE snapshot_diff(to_sha256 PRIMARY KEY,from_sha256,change_kind,change_record);
+            CREATE TABLE source(source_key PRIMARY KEY,policy_state);
+            INSERT INTO source VALUES ('lab','SYNTHETIC_NOT_AUTHORITY');
+            CREATE TABLE event(event_key PRIMARY KEY,source_key,source_event_id,title,venue,start_date,end_date,detail_state);
+            CREATE TABLE performance(start_at);
+            CREATE TABLE ticket(event_key PRIMARY KEY,price_minor,status);
+            CREATE TABLE snapshot(snapshot_sha256 PRIMARY KEY,prior_sha256,payload,status);
+        """)
+        for key,item in sorted(registry.items()):
+            db.execute("insert into event values(?,?,?,?,?,?,?,?)",(key,"lab",key[4:].lstrip("0"),item["title"],
+                       item["location"],item["date"],item["period_end_date"],"HOLD"))
+            db.execute("insert into ticket values(?,NULL,'UNKNOWN')",(key,))
+        prev=None
+        for revision in ("prior","current"):
+            body=_mobile_export_json({"scope":_MOBILE_EXPORT_SCOPE,"authority":"HOLD","pilot":"NOT_ACTIVE",
+                "publisher":"DISABLED","source_gets":0,"production_published":0,
+                "data":sorted(batch[revision],key=lambda row:row["activity_id"])})
+            current=_mobile_export_sha(body)
+            db.execute("insert into snapshot values(?,?,?,?)",(current,prev,body.decode(),"SYNTHETIC_CANDIDATE_ONLY"))
+            if prev is None:
+                prev=current
+        db.execute("insert into publish_history values(?,?)",(current,"LOCAL_CANDIDATE_NOT_PUBLISHED"))
+        db.execute("insert into snapshot_diff values(?,?,?,?)",(current,prev,_MOBILE_LAB_BATCH_KIND,
+                                                             _mobile_export_json(changes).decode()))
+    exclusive(ledger)
+    # This SQLite sibling is a no-authority marker, not a G01 runtime ledger.
+    with contextlib.closing(sqlite3.connect(ledger)) as db, db:
+        db.execute("create table fixture_only(scope,authority,source_gets,production_claims)")
+        db.execute("insert into fixture_only values(?,?,0,0)",(_MOBILE_EXPORT_SCOPE,"HOLD"))
+    manifest=_mobile_export_json({"scope":_MOBILE_EXPORT_SCOPE,
+        "catalog_sha256":_mobile_export_sha(_mobile_export_bytes(catalog)),
+        "ledger_sha256":_mobile_export_sha(_mobile_export_bytes(ledger))})
+    manifest_pin=_mobile_export_sha(manifest)
+    exclusive(target/"manifest.json",manifest)
+    _,proof=_mobile_lab_backup_projection(target,manifest_pin)
+    for folder in (target,lab,isolated):
+        fd=os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    return {"result":"SYNTHETIC_BATCH_FIXTURE_READY","manifest_sha256":proof["manifest_sha256"],
+            "prior_rows":len(before),"current_rows":len(after),"source_gets":0,"real_activities":0,
+            "pilot":"NOT_ACTIVE","publish_permitted":False,"release_state":HOLD}
 
 
 def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
@@ -4647,10 +4839,12 @@ def _mobile_bundle_states(bundle,pin,origin=None):
         and receipt["files"]=={name:_mobile_export_sha(contents[name]) for name in files},
         "MOBILE_LKG_RECEIPT_HOLD")
     diff=_ce_json(contents["candidate-diff.json"])
-    _gov_od_require(type(diff) is dict and set(diff)=={"scope","previous_snapshot","current_snapshot","changed"}
+    fields={"scope","previous_snapshot","current_snapshot","changed"}
+    batch=type(diff) is dict and set(diff)==fields|{"added","removed"}
+    _gov_od_require(type(diff) is dict and (set(diff)==fields or (batch and origin is not None))
         and diff["scope"]==_MOBILE_EXPORT_SCOPE and _gov_od_digest(diff["previous_snapshot"])
         and _gov_od_digest(diff["current_snapshot"]) and diff["previous_snapshot"]!=diff["current_snapshot"]
-        and diff["changed"]==[{"id":"SYNTHETIC-1","fields":["title"]}],"MOBILE_LKG_DIFF_HOLD")
+        and (batch or diff["changed"]==[{"id":"SYNTHETIC-1","fields":["title"]}]),"MOBILE_LKG_DIFF_HOLD")
     origin_fields={}
     state_kind="EVENTRADAR_V3_MOBILE_CANDIDATE_LKG_V1"
     if origin is not None:
@@ -4659,15 +4853,17 @@ def _mobile_bundle_states(bundle,pin,origin=None):
                         projected=={name:contents[name] for name in files},
                         "MOBILE_LKG_SQLITE_PROJECTION_HOLD")
         origin_fields={"source_snapshot_proof":proof}
-        state_kind="EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V1"
+        state_kind="EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V2" if batch else "EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V1"
 
     states={}
     for selection,title,snapshot in (("current","合成活動第二版",diff["current_snapshot"]),
                                      ("prior","合成活動第一版",diff["previous_snapshot"])):
         name=revisions[selection]
         feed=_ce_json(contents[name])
-        _gov_od_require(contents[name]==_mobile_export_json([_mobile_fixture_feed(title)]),
-                        "MOBILE_LKG_FEED_HOLD")
+        # V2 was already checked against the exact SQLite projection above.
+        if not batch:
+            _gov_od_require(contents[name]==_mobile_export_json([_mobile_fixture_feed(title)]),
+                            "MOBILE_LKG_FEED_HOLD")
         states[selection]=_mobile_export_json({"kind":state_kind,
             **role,**origin_fields,"release_state":HOLD,"bundle_sha256":pin,"selected":selection,
             "snapshot_sha256":snapshot,"feed_sha256":receipt["files"][name],"candidate_feed":feed,
@@ -4675,7 +4871,7 @@ def _mobile_bundle_states(bundle,pin,origin=None):
     return states
 
 
-def _mobile_lkg_read(directory_fd,name):
+def _mobile_lkg_read(directory_fd,name,limit=16384):
     try:
         fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
     except FileNotFoundError:
@@ -4683,10 +4879,10 @@ def _mobile_lkg_read(directory_fd,name):
     with os.fdopen(fd,"rb") as stream:
         st=os.fstat(stream.fileno())
         _gov_od_require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid()
-                        and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600 and 0<st.st_size<=16384,
+                        and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600 and 0<st.st_size<=limit,
                         "MOBILE_LKG_PRIVATE_STATE_HOLD")
-        raw=stream.read(16385)
-    _gov_od_require(0<len(raw)<=16384,"MOBILE_LKG_PRIVATE_STATE_HOLD")
+        raw=stream.read(limit+1)
+    _gov_od_require(0<len(raw)<=limit,"MOBILE_LKG_PRIVATE_STATE_HOLD")
     return raw
 
 
@@ -4736,14 +4932,26 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
 
     before,current=(_ce_json(states[name]) for name in ("prior","current"))
     state={"prior":before,"current":current}[selected]
-    left,right=(row["candidate_feed"][0] for row in (before,current))
     labels={"title":"名稱","location":"場地","date":"起日","period_end_date":"迄日",
             "price":"票價","type":"類型"}
     esc=lambda value:escape(str(value))
-    delta="".join(f"<tr><th scope=\"row\">{label}</th><td>{esc(left[k])}</td><td>{esc(right[k])}</td></tr>"
-                  for k,label in labels.items() if left[k]!=right[k])
+    left,right=({item["source_event_id"]:item for item in row["candidate_feed"]} for row in (before,current))
+    batch=state["kind"]=="EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V2"
+    delta=[]
+    for ident in sorted(left.keys() | right.keys()):
+        previous,latest=left.get(ident),right.get(ident)
+        if previous is None or latest is None:
+            delta.append(f'<tr><th scope="row">{esc(ident)} · {("新增" if previous is None else "移除")}</th>'
+                         f'<td>{esc(previous["title"]) if previous else "—"}</td>'
+                         f'<td>{esc(latest["title"]) if latest else "—"}</td></tr>')
+            continue
+        prefix=f"{esc(ident)} · " if batch else ""
+        delta.extend(f'<tr><th scope="row">{prefix}{label}</th><td>{esc(previous[k])}</td>'
+                     f'<td>{esc(latest[k])}</td></tr>'
+                     for k,label in labels.items() if previous[k]!=latest[k])
     captions={"prior":"前版","current":"目前版"}
-    entries=(("current",right),("prior",left))
+    entries=[(version,item) for version,row in (("current",current),("prior",before))
+             for item in row["candidate_feed"]]
     sources={name:str(i) for i,name in enumerate(sorted({item["platform"] for _,item in entries}),1)}
     options="".join(f'<option value="{key}">{esc(name)}</option>' for name,key in sources.items())
     cards=[]
@@ -4787,13 +4995,13 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
             '<option value="current">目前版</option><option value="prior">前版</option></select></label>'
             '<label>來源<select id="review-source"><option value="">全部來源</option>'
             f'{options}</select></label><button id="review-reset" type="button">清除篩選</button></div>'
-            '<p id="review-count" role="status" aria-atomic="true">顯示 2 / 2 筆候選版本</p>'
+            f'<p id="review-count" role="status" aria-atomic="true">顯示 {len(cards)} / {len(cards)} 筆候選版本</p>'
             '<p id="review-empty" hidden>找不到符合的候選版本。請更換關鍵字或清除篩選。</p>'
             '<noscript><p>未啟用本機篩選，仍可查看下方兩個版本和欄位差異。</p></noscript>'
             f'<div id="review-cards" class="cards">{"".join(cards)}</div></section>'
             '<section><h2>前版與目前版的差異</h2><table><thead><tr><th scope="col">欄位</th>'
             '<th scope="col">前版</th><th scope="col">目前版</th></tr></thead>'
-            f'<tbody>{delta}</tbody></table></section>'
+            f'<tbody>{"".join(delta)}</tbody></table></section>'
             f'<details><summary>查看版本校驗值</summary><dl>{fingerprints}</dl></details>'
             f'</main><script>{controller}</script></body></html>\n').encode("utf-8")
 
@@ -4827,6 +5035,7 @@ def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,
         _gov_od_require(selected is not None,"MOBILE_LKG_READBACK_HOLD")
         _gov_od_require(target.name==names[selected],"MOBILE_LKG_PREVIEW_SELECTION_NAME_HOLD")
         html=_render_mobile_lkg_preview(states,selected,expected)
+        _gov_od_require(len(html)<=64*1024,"MOBILE_LKG_PREVIEW_SIZE_HOLD")
         name=".candidate-preview-"+secrets.token_hex(16)
         part=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
         pending=name
@@ -4839,7 +5048,7 @@ def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,
         os.unlink(pending,dir_fd=folder)
         pending=None
         os.fsync(folder)
-        _gov_od_require(_mobile_lkg_read(folder,target.name)==html,"MOBILE_LKG_PREVIEW_READBACK_HOLD")
+        _gov_od_require(_mobile_lkg_read(folder,target.name,limit=64*1024)==html,"MOBILE_LKG_PREVIEW_READBACK_HOLD")
     except (OSError,ValueError) as exc:
         if linked:
             raise ValueError("MOBILE_LKG_PREVIEW_WRITE_UNCERTAIN") from exc
