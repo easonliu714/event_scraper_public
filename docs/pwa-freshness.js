@@ -489,11 +489,13 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
 })(typeof window === "undefined" ? null : window);
 
 /* V3-G04 shell only: one matching HTML/JS pair is staged in one CacheStorage
- * entry. The version marker must change whenever these shell assets become
- * incompatible. No formal data or personal data enters this cache. */
+ * entry. Update the version and exact HTML/normalized JS SHA-256 pins when
+ * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-1";
+  const version = "ER-V3-G04-2";
+  const htmlSha = "cbb295538607f64b3150e7626bbbaa6ce25d3d6182bf7c812dc0e6520c12b528";
+  const jsSha = "1d95d5c239a9230881c4e7b92b5dfd597e46925ef4806c88a93a5a88c0d002a0";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -501,7 +503,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const cachedMarker = '<meta name="eventradar-offline-state" content="cached">';
   const scriptTag = '<script src="pwa-freshness.js" defer></script>';
   const manifestTag = '<link rel="manifest" href="manifest.json">';
-  const scriptName = 'pwa-freshness.js?v3_offline_shell=' + version;
+  const scriptName = 'pwa-freshness.js?v3_offline_shell=' + version + '.' + jsSha;
   const cachedScriptTag = '<script src="'+scriptName+'" defer></script>';
   const workerName = 'pwa-freshness.js?v3_offline_worker=1';
   const isShellScope = scope => scope.pathname !== "/" ||
@@ -511,14 +513,33 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     storageKey:new URL("__eventradar_v3_offline_pair__/"+version,scope).href,
     cacheName:"eventradar-v3-shell:"+scope.pathname+":"+version
   });
-  const validPair = pair => pair?.version===version && typeof pair.html==="string" &&
-    typeof pair.js==="string" && exactOne(pair.html,cachedMarker) && exactOne(pair.html,htmlMarker) &&
-    exactOne(pair.html,cachedScriptTag) && !pair.html.includes(manifestTag) && exactOne(pair.js,jsMarker);
+  // The JS pin includes the HTML pin and every other source byte. Normalize
+  // only its unique self-reference to sixty-four zeros before hashing.
+  const jsPinMarker = 'const jsSha = "'+jsSha+'";';
+  const normalizedPin = 'const jsSha = "'+'0'.repeat(64)+'";';
+  const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
+    "v3-local-panel","v3-local-controls","v3-local-preferences","v3-local-rows","pwa-freshness-detail"];
+  async function digest(text) {
+    const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(raw), x=>x.toString(16).padStart(2,"0")).join("");
+  }
+  async function validPair(pair) {
+    return pair?.version===version && typeof pair.html==="string" && typeof pair.js==="string" &&
+      /^<!doctype html>\s*<html[ >]/i.test(pair.html) && exactOne(pair.html,"</head>") &&
+      exactOne(pair.html,"</body>") && requiredIds.every(id=>exactOne(pair.html,'id="'+id+'"')) &&
+      exactOne(pair.html,htmlMarker) && exactOne(pair.html,scriptTag) &&
+      exactOne(pair.html,manifestTag) && !pair.html.includes(cachedMarker) &&
+      exactOne(pair.js,jsMarker) && exactOne(pair.js,jsPinMarker) &&
+      await digest(pair.html)===htmlSha &&
+      await digest(pair.js.replace(jsPinMarker,normalizedPin))===jsSha;
+  }
+  const offlineDocument = html => html.replace(htmlMarker,htmlMarker+cachedMarker)
+    .replace(scriptTag,cachedScriptTag).replace(manifestTag,"");
 
   async function boundedText(response,limit) {
     if (!response.body) throw new Error("OFFLINE_SHELL_BODY_MISSING");
     const reader=response.body.getReader();
-    const utf8=new TextDecoder("utf-8",{fatal:true});
+    const utf8=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
     let out="",size=0;
     try {
       while (true) {
@@ -559,14 +580,20 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
             readAsset(index,/^text\/html\s*(;|$)/i,controller.signal),
             readAsset(script,/^(text|application)\/(x-)?(javascript|ecmascript)\s*(;|$)/i,controller.signal)
           ]);
-          if (!exactOne(html,htmlMarker)||!exactOne(html,scriptTag)||!exactOne(html,manifestTag)||
-              html.includes(cachedMarker)||!exactOne(js,jsMarker)) throw new Error("OFFLINE_SHELL_VERSION_MISMATCH");
-          const offlineHtml=html.replace(htmlMarker,htmlMarker+cachedMarker)
-            .replace(scriptTag,cachedScriptTag)
-            .replace(manifestTag,'');
-          const body=JSON.stringify({version,html:offlineHtml,js});
+          const pair={version,html,js};
+          if (!await validPair(pair)) throw new Error("OFFLINE_SHELL_ASSET_INTEGRITY_HOLD");
+          const body=JSON.stringify(pair);
           if (new TextEncoder().encode(body).byteLength>storedLimit)
             throw new Error("OFFLINE_SHELL_BODY_LIMIT");
+          // This scope's install jobs are serialized by the browser. Never
+          // replace a version slot, even if a later install would validate
+          // under a changed pin. A new pair needs a new version/cache.
+          const previous=await sw.caches.match(storageKey,{cacheName});
+          if (previous) {
+            if (await boundedText(previous,storedLimit)!==body)
+              throw new Error("OFFLINE_SHELL_IMMUTABLE_VERSION_HOLD");
+            return;
+          }
           const cache=await sw.caches.open(cacheName);
           await cache.put(storageKey,new Response(body,{headers:{"Content-Type":"application/json"}}));
         } finally {
@@ -582,11 +609,11 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
         const record=await sw.caches.match(storageKey,{cacheName});
         if (!record) return Response.error();
         const pair=JSON.parse(await boundedText(record,storedLimit));
-        if (!validPair(pair)) return Response.error();
-        return new Response(type==="html"?pair.html:pair.js,{headers:{
-          "Content-Type":type==="html"?"text/html; charset=UTF-8":"application/javascript; charset=UTF-8",
-          "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"
-        }});
+        if (!await validPair(pair)) return Response.error();
+        const headers={"Content-Type":type==="html"?"text/html; charset=UTF-8":"application/javascript; charset=UTF-8",
+          "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"};
+        if (type==="html") headers["Content-Security-Policy"]="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+        return new Response(type==="html"?offlineDocument(pair.html):pair.js,{headers});
       } catch { return Response.error(); }
     }
     sw.addEventListener("fetch",event=>{
@@ -651,7 +678,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
       await ready(await sw.register(expected,{scope:scope.href,updateViaCache:"none"}));
       const {storageKey,cacheName}=bindingOf(scope);
       const record=await root.caches?.match(storageKey,{cacheName});
-      if (!record || !validPair(JSON.parse(await boundedText(record,storedLimit))))
+      if (!record || !await validPair(JSON.parse(await boundedText(record,storedLimit))))
         throw new Error("OFFLINE_SHELL_CACHE_MISSING");
       el("status").textContent="已準備離線開啟；只讀取本機快照，不代表活動是最新的。";
     } catch {

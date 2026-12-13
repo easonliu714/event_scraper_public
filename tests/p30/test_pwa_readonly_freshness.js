@@ -441,12 +441,15 @@ async function testOfflineColdShell(html,js) {
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
   const workerURL=app+"?v3_offline_worker=1";
-  const version="ER-V3-G04-1";
+  const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
+  const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
+  const {webcrypto,createHash}=require("node:crypto");
   const key=base+"__eventradar_v3_offline_pair__/"+version;
   const name="eventradar-v3-shell:/eventradar/:"+version;
   const held= new Map([["other-app-cache\0asset","untouched"]]);
-  const events=new Map(), calls=[];
-  let network="online", failInstall=false, oversize=false, rejectPut=false, savedBytes, puts=0;
+  const calls=[];
+  let network="online", failInstall=false, truncated=false, oversize=false, rejectPut=false, savedBytes, puts=0;
+  let scriptSource=js;
   const caches={
     async open(cacheName) {
       assert.equal(cacheName,name);
@@ -466,34 +469,41 @@ async function testOfflineColdShell(html,js) {
     }
   };
   class ServiceWorkerGlobalScope {}
-  const self=Object.assign(new ServiceWorkerGlobalScope(),{
-    location:{href:workerURL},registration:{scope:base},caches,
-    addEventListener(type,fn) {events.set(type,fn);},
-    async fetch(request,options) {
-      if (typeof request==="object") {
+  function bootWorker(code) {
+    const hooks=new Map();
+    const self=Object.assign(new ServiceWorkerGlobalScope(),{
+      location:{href:workerURL},registration:{scope:base},caches,
+      addEventListener(type,fn) {hooks.set(type,fn);},
+      async fetch(request,options) {
+        if (typeof request==="object") {
+          assert.equal(options.cache,"no-store");
+          calls.push(request.url);
+          if (network==="offline") throw new Error("connection closed");
+          return new Response("live navigation",{status:network==="deny"?403:200});
+        }
+        calls.push(request);
+        assert.equal(options.redirect,"error");
         assert.equal(options.cache,"no-store");
-        calls.push(request.url);
-        if (network==="offline") throw new Error("connection closed");
-        return new Response("live navigation",{status:network==="deny"?403:200});
+        assert.ok(options.signal);
+        assert.ok(request===index||request===app);
+        const markerOnly='<!doctype html><html><head><meta name="eventradar-offline-shell" content="'+version+
+          '"><link rel="manifest" href="manifest.json"></head><body><script src="pwa-freshness.js" defer></script></body></html>';
+        const body=request===index?(truncated?markerOnly:html):(failInstall?scriptSource.replace(version,"bad"):
+          oversize?"x".repeat(513*1024):scriptSource);
+        const res=new Response(body,{headers:{"Content-Type":request===index?"text/html; charset=utf-8":"application/javascript"}});
+        Object.defineProperty(res,"url",{value:request});
+        return res;
       }
-      calls.push(request);
-      assert.equal(options.redirect,"error");
-      assert.equal(options.cache,"no-store");
-      assert.ok(options.signal);
-      assert.ok(request===index||request===app);
-      const content=request===index?html:(failInstall?js.replace('const version = "ER-V3-G04-1";','const version = "bad";'):
-        oversize?"x".repeat(513*1024):js);
-      const res=new Response(content,{headers:{"Content-Type":request===index?"text/html; charset=utf-8":"application/javascript"}});
-      Object.defineProperty(res,"url",{value:request});
-      return res;
-    }
-  });
-  vm.runInNewContext(js,{self,ServiceWorkerGlobalScope,URL,Response,AbortController,
-                         TextDecoder,TextEncoder,setTimeout,clearTimeout},
-                     {filename:"eventradar-service-worker.js"});
-  function install() {
+    });
+    vm.runInNewContext(code,{self,ServiceWorkerGlobalScope,URL,Response,AbortController,
+                             TextDecoder,TextEncoder,setTimeout,clearTimeout,crypto:webcrypto},
+                       {filename:"eventradar-service-worker.js"});
+    return hooks;
+  }
+  const events=bootWorker(js);
+  function install(hooks=events) {
     let queued;
-    events.get("install")({waitUntil(promise){queued=promise;}});
+    hooks.get("install")({waitUntil(promise){queued=promise;}});
     return queued;
   }
   function fetchThrough(request) {
@@ -508,12 +518,19 @@ async function testOfflineColdShell(html,js) {
   const original=savedBytes;
   assert.equal(puts,1,"the two assets commit in a single cache entry");
   failInstall=true;
-  await assert.rejects(install(),/OFFLINE_SHELL_VERSION_MISMATCH/);
-  failInstall=false;oversize=true;
+  await assert.rejects(install(),/OFFLINE_SHELL_ASSET_INTEGRITY_HOLD/);
+  failInstall=false;truncated=true;
+  await assert.rejects(install(),/OFFLINE_SHELL_ASSET_INTEGRITY_HOLD/);
+  assert.equal(savedBytes,original,"marker-preserving incomplete 200 must retain the old shell");
+  truncated=false;oversize=true;
   await assert.rejects(install(),/OFFLINE_SHELL_BODY_LIMIT/);
-  oversize=false;rejectPut=true;
+  oversize=false;
+  await install();
+  assert.equal(puts,1,"verified byte-equal version is reused without rewriting");
+  held.delete(name+"\0"+key);rejectPut=true;
   await assert.rejects(install(),/quota/);
-  rejectPut=false;
+  assert.equal(held.has(name+"\0"+key),false,"no pair published after initial write failure");
+  rejectPut=false;held.set(name+"\0"+key,original);
   assert.equal(savedBytes,original,"validation and quota failure preserve the incumbent pair");
   assert.equal(puts,1);
   assert.equal(held.get("other-app-cache\0asset"),"untouched");
@@ -528,8 +545,20 @@ async function testOfflineColdShell(html,js) {
   const fallback=await cached.text();
   assert.match(fallback,/<meta name="eventradar-offline-state" content="cached">/);
   assert.doesNotMatch(fallback,/rel="manifest"/);
-  const deferred=app+"?v3_offline_shell="+version;
-  assert.ok(fallback.includes('src="pwa-freshness.js?v3_offline_shell='+version+'"'));
+  const deferred=app+"?v3_offline_shell="+version+"."+exactPin;
+  assert.ok(fallback.includes('src="pwa-freshness.js?v3_offline_shell='+version+'.'+exactPin+'"'));
+  assert.match(cached.headers.get("Content-Security-Policy"),/connect-src 'none'/);
+
+  // Independent replacement attempt after cached navigation: new Worker B
+  // can validate its own changed bytes, but it cannot overwrite A's slot.
+  const blank='const jsSha = "'+'0'.repeat(64)+'";';
+  const differentNormalized=js.replace('const jsSha = "'+exactPin+'";',blank)+'\n// same-version candidate B';
+  const pinB=createHash("sha256").update(differentNormalized).digest("hex");
+  const variant=differentNormalized.replace(blank,'const jsSha = "'+pinB+'";');
+  scriptSource=variant;
+  await assert.rejects(install(bootWorker(variant)),/OFFLINE_SHELL_IMMUTABLE_VERSION_HOLD/);
+  assert.equal(held.get(name+"\0"+key),original);
+  scriptSource=js;
   network="online"; // Reconnect before the deferred script: still use its pair.
   const countBefore=calls.length;
   assert.equal(await (await fetchThrough(script(deferred))).text(),js);
@@ -539,7 +568,12 @@ async function testOfflineColdShell(html,js) {
   assert.equal(fetchThrough(script(app)),undefined);
   assert.equal(fetchThrough({...nav(index),method:"POST"}),undefined);
   assert.equal(calls.length,countBefore);
-  assert.equal((await fetchThrough(script(app+"?v3_offline_shell="+version))).status,200);
+  assert.equal(fetchThrough(script(app+"?v3_offline_shell="+version)),undefined);
+  assert.equal(fetchThrough(script(app+"?v3_offline_shell="+version+"."+pinB)),undefined);
+  const corrupted=JSON.parse(original);
+  corrupted.js+="\n// unpinned";
+  held.set(name+"\0"+key,JSON.stringify(corrupted));
+  assert.equal((await fetchThrough(script(deferred))).type,"error","corrupt cache cannot change the executing script");
   held.delete(name+"\0"+key);
   network="offline";
   assert.equal((await fetchThrough(nav(index))).type,"error","missing shell never invents data");
@@ -597,6 +631,8 @@ async function testOfflineColdShell(html,js) {
     }
   }};
   optin.context.TextDecoder=TextDecoder;
+  optin.context.TextEncoder=TextEncoder;
+  optin.context.crypto=webcrypto;
   vm.runInContext(js,online);
   assert.equal(registrations,0,"must not register automatically");
   await clicked();
