@@ -3441,6 +3441,48 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(state["candidate_feed"],[new])
             self.assertEqual(digest(lkg),rollback_state)
 
+            # The view is an actual CLI output, not a selection mutation or a
+            # way to promote a ZIP-only selection into SQLite-bound evidence.
+            def preview(expected,html_dest,required_flags=proof_flags):
+                return subprocess.run([sys.executable,"-B","-c",child,"--open-data-mobile-lkg-preview",
+                    "--input",str(output),"--mobile-bundle-sha256",pin,"--mobile-lkg-sha256",expected,
+                    "--output",str(html_dest),*required_flags],cwd=work,
+                    env={**src.os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=8)
+
+            report=verified.parent/"eventradar-v3-g03-sqlite-lkg-current.html"
+            prior_report=verified.parent/"eventradar-v3-g03-sqlite-lkg-prior.html"
+            self.assertIn("requires pinned SQLite",preview(rollback_state,report,()).stderr)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",preview(rollback_state,report).stderr)
+            self.assertIn("MOBILE_LKG_PREVIEW_SELECTION_NAME_HOLD",
+                          preview(current_verified,prior_report).stderr)
+            self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",preview(current_verified,work/"index.html").stderr)
+            report.symlink_to(verified)
+            self.assertIn("MOBILE_LKG_PREVIEW_OUTPUT_HOLD",preview(current_verified,report).stderr)
+            report.unlink()
+            displayed=preview(current_verified,report)
+            self.assertEqual(displayed.returncode,0,displayed.stderr)
+            self.assertEqual(json.loads(displayed.stdout)["html_sha256"],digest(report))
+            self.assertEqual(json.loads(displayed.stdout)["selected"],"current")
+            html=report.read_text()
+            for value in ("選取：目前版","合成資料・未發布","2030-01-01 至 2030-01-02","未知／未知",
+                          "<td>合成活動第一版</td><td>合成活動第二版</td>",hashes[0],hashes[1],current_verified):
+                self.assertIn(value,html)
+
+            from html.parser import HTMLParser
+            class OfflineMarkup(HTMLParser):
+                def handle_starttag(self,tag,attrs):
+                    self.test.assertNotIn(tag,{"script","link","iframe","form","img","object","embed","a","base"})
+                    self.test.assertFalse(any(name.startswith("on") or name in {"src","href","srcset","action"}
+                                              for name,_ in attrs))
+            markup=OfflineMarkup()
+            markup.test=self
+            markup.feed(html)
+            self.assertIn("default-src 'none'",html)
+            original_report=digest(report)
+            self.assertEqual(preview(current_verified,report).returncode,2)
+            self.assertEqual(digest(report),original_report)
+            self.assertEqual(digest(verified),current_verified)
+
             # Rehash the ZIP *and* its internal receipt correctly. Changing
             # either independently sourced SQLite ID is still not allowed.
             with zipfile.ZipFile(output) as archived:
@@ -3501,6 +3543,12 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(observed.returncode,0,observed.stderr)
             self.assertEqual(json.loads(observed.stdout)["source_snapshot_proof"],proven)
             self.assertEqual(json.loads(observed.stdout)["selected"],"prior")
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",preview(current_verified,prior_report).stderr)
+            displayed_prior=preview(prior_verified,prior_report)
+            self.assertEqual(displayed_prior.returncode,0,displayed_prior.stderr)
+            self.assertIn("選取：前版",prior_report.read_text())
+            self.assertEqual(json.loads(displayed_prior.stdout)["selected"],"prior")
+            self.assertEqual(digest(report),original_report)
             self.assertEqual(digest(lkg),rollback_state)
             self.assertEqual(digest(verified),prior_verified)
             self.assertEqual(digest(output),pin)

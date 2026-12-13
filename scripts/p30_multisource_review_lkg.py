@@ -1860,6 +1860,8 @@ def main():
                            help="Export the pinned synthetic Termux backup into an isolated candidate ZIP")
     open_data.add_argument("--open-data-mobile-lkg", action="store_true",
                            help="Read back or roll back a synthetic LKG; add a pinned backup for SQLite provenance")
+    open_data.add_argument("--open-data-mobile-lkg-preview", action="store_true",
+                           help="Render the pinned SQLite-bound selection as a static offline HTML review")
     ap.add_argument("--mobile-bundle-sha256", default=None)
     ap.add_argument("--mobile-backup", type=Path, help="Independently pinned synthetic SQLite backup for LKG")
     ap.add_argument("--mobile-lkg-sha256", default=None,
@@ -1883,17 +1885,24 @@ def main():
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
         ap.error("--registry-sha256 requires the registry rehearsal")
-    if args.open_data_mobile_lkg:
+    if args.open_data_mobile_lkg or args.open_data_mobile_lkg_preview:
         import sys
         if any(v is not None for v in (args.previous_plan,args.previous_sha256,
                 args.tainex_native_audits_dir,args.mobile_readback_challenge)):
             ap.error("mobile LKG does not accept other input flags")
         if (args.mobile_backup is None)!=(args.mobile_manifest_sha256 is None):
             ap.error("mobile LKG provenance requires both --mobile-backup and --mobile-manifest-sha256")
+        if args.open_data_mobile_lkg_preview and (args.mobile_backup is None or args.mobile_lkg_action is not None):
+            ap.error("mobile LKG preview requires pinned SQLite provenance and no selection action")
         try:
-            result=select_mobile_lab_lkg(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
-                                         args.mobile_lkg_action,args.mobile_lkg_sha256,
-                                         backup=args.mobile_backup,manifest_pin=args.mobile_manifest_sha256)
+            if args.open_data_mobile_lkg_preview:
+                result=preview_mobile_lab_lkg(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
+                                             args.mobile_lkg_sha256,backup=args.mobile_backup,
+                                             manifest_pin=args.mobile_manifest_sha256)
+            else:
+                result=select_mobile_lab_lkg(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
+                                             args.mobile_lkg_action,args.mobile_lkg_sha256,
+                                             backup=args.mobile_backup,manifest_pin=args.mobile_manifest_sha256)
         except (ValueError,OSError,sqlite3.Error,TypeError,AttributeError) as exc:
             reason=str(exc)
             print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
@@ -1902,7 +1911,7 @@ def main():
         print(json.dumps(result,sort_keys=True))
         return 0
     if any(v is not None for v in (args.mobile_bundle_sha256,args.mobile_lkg_sha256,args.mobile_lkg_action,args.mobile_backup)):
-        ap.error("mobile LKG options require --open-data-mobile-lkg")
+        ap.error("mobile LKG options require an LKG selection or preview")
     if args.open_data_mobile_reconcile:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
             ap.error("mobile reconciliation does not accept other input flags")
@@ -4679,6 +4688,105 @@ def _mobile_lkg_read(directory_fd,name):
         raw=stream.read(16385)
     _gov_od_require(0<len(raw)<=16384,"MOBILE_LKG_PRIVATE_STATE_HOLD")
     return raw
+
+
+def _render_mobile_lkg_preview(states, selected, state_pin):
+    """Show only fields derived from the exact SQLite-bound projection."""
+    from html import escape
+
+    before,current=(_ce_json(states[name]) for name in ("prior","current"))
+    state={"prior":before,"current":current}[selected]
+    item=state["candidate_feed"][0]
+    left,right=(row["candidate_feed"][0] for row in (before,current))
+    labels={"title":"名稱","location":"場地","date":"起日","period_end_date":"迄日",
+            "price":"票價","type":"類型"}
+    esc=lambda value:escape(str(value))
+    delta="".join(f"<tr><th scope=\"row\">{label}</th><td>{esc(left[k])}</td><td>{esc(right[k])}</td></tr>"
+                  for k,label in labels.items() if left[k]!=right[k])
+    prior_caption="前版" if selected=="prior" else "目前版"
+    period=f'{esc(item["date"])} 至 {esc(item["period_end_date"])}（日期範圍，非演出場次）'
+    proof=state["source_snapshot_proof"]
+    hashes=(("選取狀態 SHA256",state_pin),("前版 SQLite 快照",proof["previous_snapshot"]),
+            ("目前版 SQLite 快照",proof["current_snapshot"]),("來源備份清冊 SHA256",proof["manifest_sha256"]),
+            ("選取清單 SHA256",state["feed_sha256"]))
+    fingerprints="".join(f"<dt>{esc(label)}</dt><dd><code>{esc(value)}</code></dd>" for label,value in hashes)
+    policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    return ('<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
+            '<title>EventRadar｜SQLite 候選版本審閱</title>'
+            f'<style>{_OD_BOARD_PREVIEW_STYLE} code{{overflow-wrap:anywhere}} '
+            'table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;'
+            'border-bottom:1px solid #8b9a9f}</style></head><body><main>'
+            '<p class="eyebrow">EventRadar · 離線快照</p><h1>SQLite 候選版本審閱</h1>'
+            '<p class="notice"><strong>合成資料・未發布（HOLD）。</strong>'
+            '僅反映產生頁面時的本機選取，不是正式活動、票務或可執行回復介面。</p>'
+            f'<section><h2>選取：{prior_caption}</h2><article><h3>{esc(item["title"])}</h3>'
+            f'<dl><dt>來源</dt><dd>{esc(item["platform"])}（{esc(item["source_event_id"])}）</dd>'
+            f'<dt>場地</dt><dd>{esc(item["location"])}</dd><dt>活動期間</dt><dd>{period}</dd>'
+            '<dt>場次／票價</dt><dd>未知／未知</dd><dt>詳情</dt><dd>待驗（HOLD）</dd></dl></article></section>'
+            '<section><h2>前版與目前版的差異</h2><table><thead><tr><th scope="col">欄位</th>'
+            '<th scope="col">前版</th><th scope="col">目前版</th></tr></thead>'
+            f'<tbody>{delta}</tbody></table></section>'
+            f'<details><summary>查看版本校驗值</summary><dl>{fingerprints}</dl></details>'
+            '</main></body></html>\n').encode("utf-8")
+
+
+def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,manifest_pin):
+    """Render an immutable view of the current pinned selection, never roll it back."""
+    import fcntl
+    _gov_od_require(_gov_od_digest(expected) and backup is not None and _gov_od_digest(manifest_pin),
+                    "MOBILE_LKG_PREVIEW_PIN_HOLD")
+    allowed=Path(repo_root).resolve()/"_isolated_review"
+    target=_isolated_snapshot_path(output,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    names={key:f"eventradar-v3-g03-sqlite-lkg-{key}.html" for key in ("current","prior")}
+    _gov_od_require(target.parent==allowed and target.name in names.values() and Path(output).absolute()==target,
+                    "MOBILE_LKG_PREVIEW_OUTPUT_HOLD")
+    origin=_mobile_lab_backup_projection(backup,manifest_pin)
+    states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin,origin)
+    folder=os.open(allowed,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    pending=None
+    linked=False
+    try:
+        st=os.fstat(folder)
+        _gov_od_require(st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700,
+                        "MOBILE_LKG_PRIVATE_DIRECTORY_HOLD")
+        fcntl.flock(folder,fcntl.LOCK_SH|fcntl.LOCK_NB)
+        # The selector takes an exclusive lock for rollback. Hold our shared
+        # lock until the report is durably associated with the read selection.
+        live=_mobile_lkg_read(folder,"eventradar-v3-g03-sqlite-lkg.json")
+        _gov_od_require(live is not None and _mobile_export_sha(live)==expected,
+                        "MOBILE_LKG_PREDECESSOR_HOLD")
+        selected=next((key for key,body in states.items() if body==live),None)
+        _gov_od_require(selected is not None,"MOBILE_LKG_READBACK_HOLD")
+        _gov_od_require(target.name==names[selected],"MOBILE_LKG_PREVIEW_SELECTION_NAME_HOLD")
+        html=_render_mobile_lkg_preview(states,selected,expected)
+        name=".candidate-preview-"+secrets.token_hex(16)
+        part=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
+        pending=name
+        with os.fdopen(part,"wb") as f:
+            f.write(html)
+            f.flush()
+            os.fsync(f.fileno())
+        os.link(pending,target.name,src_dir_fd=folder,dst_dir_fd=folder,follow_symlinks=False)
+        linked=True
+        os.unlink(pending,dir_fd=folder)
+        pending=None
+        os.fsync(folder)
+        _gov_od_require(_mobile_lkg_read(folder,target.name)==html,"MOBILE_LKG_PREVIEW_READBACK_HOLD")
+    except (OSError,ValueError) as exc:
+        if linked:
+            raise ValueError("MOBILE_LKG_PREVIEW_WRITE_UNCERTAIN") from exc
+        raise
+    finally:
+        try:
+            if pending is not None:
+                os.unlink(pending,dir_fd=folder)
+        finally:
+            os.close(folder)
+    return {"result":"SYNTHETIC_LKG_PREVIEW_PASS","selected":selected,
+            "state_sha256":expected,"html_sha256":_mobile_export_sha(html),"source_gets":0,
+            "real_activities":0,"publish_permitted":False,"release_state":HOLD}
 
 
 def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected,*,backup=None,manifest_pin=None):
