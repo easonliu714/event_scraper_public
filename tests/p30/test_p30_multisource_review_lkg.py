@@ -3367,11 +3367,11 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             # Exercise verified selection in fresh CLI processes against the
             # exact export above. No prior G01 environment is reinitialized.
             lkg=output.parent/"eventradar-v3-g03-lkg.json"
-            def select(action,expected,bundle=output,bundle_pin=pin,dest=lkg):
+            def select(action,expected,bundle=output,bundle_pin=pin,dest=lkg,proof_flags=()):
                 return subprocess.run([sys.executable,"-B","-c",child,"--open-data-mobile-lkg",
                     "--input",str(bundle),"--mobile-bundle-sha256",bundle_pin,
-                    "--mobile-lkg-action",action,"--mobile-lkg-sha256",expected,"--output",str(dest)],
-                    cwd=work,env={**src.os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=8)
+                    "--mobile-lkg-action",action,"--mobile-lkg-sha256",expected,"--output",str(dest),
+                    *proof_flags],cwd=work,env={**src.os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=8)
             self.assertEqual(select("current","EMPTY",bundle_pin="0"*64).returncode,2)
             self.assertEqual(select("current","EMPTY",dest=work/"data.json").returncode,2)
             self.assertFalse(lkg.exists())
@@ -3414,5 +3414,94 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(receipt.returncode,0,receipt.stderr)
             self.assertEqual(json.loads(receipt.stdout)["selected"],"prior")
             self.assertEqual(digest(lkg),rollback_state)
+            self.assertEqual(digest(output),pin)
+            self.assertEqual({p.name:digest(p) for p in backup.iterdir()},original)
+
+            # Exercise the new selector from separate processes, against the
+            # exact *same* pinned backup and export, without promoting V1.
+            verified=output.parent/"eventradar-v3-g03-sqlite-lkg.json"
+            proof_flags=("--mobile-backup",str(backup),"--mobile-manifest-sha256",original["manifest.json"])
+            self.assertIn("MOBILE_LKG_OUTPUT_HOLD",select("current","EMPTY",dest=verified).stderr)
+            self.assertIn("requires both",select("current","EMPTY",dest=verified,
+                          proof_flags=proof_flags[:2]).stderr)
+            self.assertFalse(verified.exists())
+            self.assertIn("EXTERNAL_MANIFEST_PIN_HOLD",select("current","EMPTY",dest=verified,
+                          proof_flags=(*proof_flags[:3],"1"*64)).stderr)
+            self.assertFalse(verified.exists())
+            chosen=select("current","EMPTY",dest=verified,proof_flags=proof_flags)
+            self.assertEqual(chosen.returncode,0,chosen.stderr)
+            current_verified=digest(verified)
+            proven={"manifest_sha256":original["manifest.json"],"catalog_sha256":original["catalog.db"],
+                    "previous_snapshot":hashes[0],"current_snapshot":hashes[1]}
+            self.assertEqual(json.loads(chosen.stdout)["source_snapshot_proof"],proven)
+            state=json.loads(verified.read_bytes())
+            self.assertEqual(state["kind"],"EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V1")
+            self.assertEqual(state["source_snapshot_proof"],proven)
+            self.assertEqual(state["snapshot_sha256"],hashes[1])
+            self.assertEqual(state["candidate_feed"],[new])
+            self.assertEqual(digest(lkg),rollback_state)
+
+            # Rehash the ZIP *and* its internal receipt correctly. Changing
+            # either independently sourced SQLite ID is still not allowed.
+            with zipfile.ZipFile(output) as archived:
+                infos=archived.infolist()
+                original_members={info.filename:archived.read(info) for info in infos}
+            attacks=(
+                ("candidate-diff.json","previous_snapshot","1"*64),
+                ("candidate-diff.json","current_snapshot","2"*64),
+                ("candidate-receipt.json","source_manifest_sha256","3"*64),
+            )
+            for name,key,changed in attacks:
+                with self.subTest(attack=key):
+                    members=original_members.copy()
+                    val=json.loads(members[name])
+                    val[key]=changed
+                    members[name]=src._mobile_export_json(val)
+                    if name=="candidate-diff.json":
+                        receipt=json.loads(members["candidate-receipt.json"])
+                        receipt["files"][name]=hashlib.sha256(members[name]).hexdigest()
+                        members["candidate-receipt.json"]=src._mobile_export_json(receipt)
+                    with zipfile.ZipFile(broken,"w") as alternate:
+                        for info in infos:
+                            alternate.writestr(info,members[info.filename])
+                    bad_pin=digest(broken)
+                    # Historical V1 really does accept these coordinates when
+                    # the user trusts a new outer pin; retain the earlier scope.
+                    old_dest=work/key/"_isolated_review"/lkg.name
+                    old_dest.parent.parent.mkdir()
+                    legacy=src.select_mobile_lab_lkg(broken,bad_pin,old_dest,
+                                                     old_dest.parent.parent,"current","EMPTY")
+                    self.assertNotIn("source_snapshot_proof",legacy)
+                    for action in ("prior","readback"):
+                        refused=select(action,current_verified,broken,bad_pin,verified,proof_flags)
+                        self.assertEqual(refused.returncode,2)
+                        self.assertIn("MOBILE_LKG_SQLITE_PROJECTION_HOLD",refused.stderr)
+                        self.assertEqual(digest(verified),current_verified)
+
+            db_bytes=dbfile.read_bytes()
+            try:
+                dbfile.write_bytes(db_bytes+b"modified private DB")
+                self.assertIn("CATALOG_PIN_HOLD",select("prior",current_verified,dest=verified,
+                              proof_flags=proof_flags).stderr)
+                self.assertEqual(digest(verified),current_verified)
+            finally:
+                dbfile.write_bytes(db_bytes)
+            prior=select("prior",current_verified,dest=verified,proof_flags=proof_flags)
+            self.assertEqual(prior.returncode,0,prior.stderr)
+            prior_verified=digest(verified)
+            self.assertNotEqual(current_verified,prior_verified)
+            state=json.loads(verified.read_bytes())
+            self.assertEqual(state["candidate_feed"],[old])
+            self.assertEqual(state["snapshot_sha256"],hashes[0])
+            self.assertEqual(state["source_snapshot_proof"],proven)
+            self.assertEqual(state["release_state"],src.HOLD)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",select("prior",current_verified,dest=verified,
+                          proof_flags=proof_flags).stderr)
+            observed=select("readback",prior_verified,dest=verified,proof_flags=proof_flags)
+            self.assertEqual(observed.returncode,0,observed.stderr)
+            self.assertEqual(json.loads(observed.stdout)["source_snapshot_proof"],proven)
+            self.assertEqual(json.loads(observed.stdout)["selected"],"prior")
+            self.assertEqual(digest(lkg),rollback_state)
+            self.assertEqual(digest(verified),prior_verified)
             self.assertEqual(digest(output),pin)
             self.assertEqual({p.name:digest(p) for p in backup.iterdir()},original)

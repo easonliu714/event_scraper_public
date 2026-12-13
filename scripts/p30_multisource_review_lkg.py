@@ -1859,8 +1859,9 @@ def main():
     open_data.add_argument("--open-data-mobile-export", action="store_true",
                            help="Export the pinned synthetic Termux backup into an isolated candidate ZIP")
     open_data.add_argument("--open-data-mobile-lkg", action="store_true",
-                           help="Read back or roll back a synthetic candidate LKG; no formal data")
+                           help="Read back or roll back a synthetic LKG; add a pinned backup for SQLite provenance")
     ap.add_argument("--mobile-bundle-sha256", default=None)
+    ap.add_argument("--mobile-backup", type=Path, help="Independently pinned synthetic SQLite backup for LKG")
     ap.add_argument("--mobile-lkg-sha256", default=None,
                     help="Exact current candidate state SHA256, or EMPTY for first selection")
     ap.add_argument("--mobile-lkg-action", choices=("current","prior","readback"))
@@ -1885,19 +1886,22 @@ def main():
     if args.open_data_mobile_lkg:
         import sys
         if any(v is not None for v in (args.previous_plan,args.previous_sha256,
-                args.tainex_native_audits_dir,args.mobile_manifest_sha256,args.mobile_readback_challenge)):
+                args.tainex_native_audits_dir,args.mobile_readback_challenge)):
             ap.error("mobile LKG does not accept other input flags")
+        if (args.mobile_backup is None)!=(args.mobile_manifest_sha256 is None):
+            ap.error("mobile LKG provenance requires both --mobile-backup and --mobile-manifest-sha256")
         try:
             result=select_mobile_lab_lkg(args.input,args.mobile_bundle_sha256,args.output,Path.cwd(),
-                                         args.mobile_lkg_action,args.mobile_lkg_sha256)
-        except (ValueError,OSError) as exc:
+                                         args.mobile_lkg_action,args.mobile_lkg_sha256,
+                                         backup=args.mobile_backup,manifest_pin=args.mobile_manifest_sha256)
+        except (ValueError,OSError,sqlite3.Error,TypeError,AttributeError) as exc:
             reason=str(exc)
             print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
                   else "MOBILE_LKG_INPUT_OR_OUTPUT_HOLD",file=sys.stderr)
             return 2
         print(json.dumps(result,sort_keys=True))
         return 0
-    if any(v is not None for v in (args.mobile_bundle_sha256,args.mobile_lkg_sha256,args.mobile_lkg_action)):
+    if any(v is not None for v in (args.mobile_bundle_sha256,args.mobile_lkg_sha256,args.mobile_lkg_action,args.mobile_backup)):
         ap.error("mobile LKG options require --open-data-mobile-lkg")
     if args.open_data_mobile_reconcile:
         if any((args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir)):
@@ -4523,11 +4527,8 @@ def _mobile_candidate_snapshot_pair(parent, expected):
     _gov_od_require(_mobile_export_sha(_mobile_export_bytes(path))==expected,"BACKUP_CHANGED_HOLD")
     return prior,current,before,after
 
-def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
-    """Project the existing synthetic Toolkit backup, never the live DB."""
-    import io
-    import zipfile
-    import tempfile
+def _mobile_lab_backup_projection(backup,manifest_hash):
+    """Derive the exact bundle projection from independently pinned SQLite bytes."""
     backup=Path(backup).absolute()
     _gov_od_require(backup.name=="backup" and backup.parent.name==".eventradar-v3-lab"
           and backup.resolve(strict=True)==backup, "PRIVATE_BACKUP_REQUIRED")
@@ -4535,22 +4536,36 @@ def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
         st=d.lstat()
         _gov_od_require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid()
               and stat.S_IMODE(st.st_mode)==0o700,"PRIVATE_BACKUP_REQUIRED")
-    target=_isolated_snapshot_path(out,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
-    allowed=Path(repo_root).resolve()/"_isolated_review"
-    _gov_od_require(target.parent==allowed and Path(out).absolute()==target
-          and target.name=="eventradar-v3-g03-synthetic.zip","OUTPUT_BOUNDARY_HOLD")
-    _gov_od_require(not allowed.exists() or (allowed.stat().st_uid==os.getuid()
-          and stat.S_IMODE(allowed.stat().st_mode)==0o700),"OUTPUT_BOUNDARY_HOLD")
     raw=_mobile_export_bytes(backup/"manifest.json",8192)
     _gov_od_require(_gov_od_digest(manifest_hash) and _mobile_export_sha(raw)==manifest_hash,"EXTERNAL_MANIFEST_PIN_HOLD")
     manifest=_ce_json(raw)
     _gov_od_require(type(manifest) is dict and set(manifest)=={"scope","catalog_sha256","ledger_sha256"} and
           manifest["scope"]==_MOBILE_EXPORT_SCOPE and _mobile_export_sha(_mobile_export_bytes(backup/"ledger.db"))==manifest["ledger_sha256"],
           "BACKUP_BINDING_HOLD")
-    a,b,before,after=_mobile_candidate_snapshot_pair(backup,manifest["catalog_sha256"])
+    prior,current,before,after=_mobile_candidate_snapshot_pair(backup,manifest["catalog_sha256"])
     files={"prior-candidate-feed.json":_mobile_export_json([before]),"candidate-feed.json":_mobile_export_json([after]),
-           "candidate-diff.json":_mobile_export_json({"scope":_MOBILE_EXPORT_SCOPE,"previous_snapshot":a,"current_snapshot":b,
+           "candidate-diff.json":_mobile_export_json({"scope":_MOBILE_EXPORT_SCOPE,"previous_snapshot":prior,"current_snapshot":current,
                                          "changed":[{"id":after["source_event_id"],"fields":["title"]}]})}
+    # Neither the projection nor the manifest relies on anything in the ZIP.
+    _gov_od_require(_mobile_export_bytes(backup/"manifest.json",8192)==raw and
+                    _mobile_export_sha(_mobile_export_bytes(backup/"ledger.db"))==manifest["ledger_sha256"],
+                    "BACKUP_CHANGED_HOLD")
+    return files,{"manifest_sha256":manifest_hash,"catalog_sha256":manifest["catalog_sha256"],
+                  "previous_snapshot":prior,"current_snapshot":current}
+
+
+def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
+    """Project the existing synthetic Toolkit backup, never the live DB."""
+    import io
+    import zipfile
+    import tempfile
+    target=_isolated_snapshot_path(out,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    allowed=Path(repo_root).resolve()/"_isolated_review"
+    _gov_od_require(target.parent==allowed and Path(out).absolute()==target
+          and target.name=="eventradar-v3-g03-synthetic.zip","OUTPUT_BOUNDARY_HOLD")
+    _gov_od_require(not allowed.exists() or (allowed.stat().st_uid==os.getuid()
+          and stat.S_IMODE(allowed.stat().st_mode)==0o700),"OUTPUT_BOUNDARY_HOLD")
+    files,_proof=_mobile_lab_backup_projection(backup,manifest_hash)
     header={"scope":_MOBILE_EXPORT_SCOPE,"pilot":"NOT_ACTIVE","publisher":"DISABLED","promote":"HOLD_NO_AUTHORITY",
             "source_gets":0,"real_activities":0,"source_manifest_sha256":manifest_hash,
             "files":{name:_mobile_export_sha(data) for name,data in files.items()}}
@@ -4593,7 +4608,7 @@ def _mobile_fixture_feed(title):
             "_candidate":{"scope":_MOBILE_EXPORT_SCOPE,"detail":"HOLD","price":"UNKNOWN","showtimes":"UNKNOWN"}}
 
 
-def _mobile_bundle_states(bundle, pin):
+def _mobile_bundle_states(bundle,pin,origin=None):
     import io
     import zipfile
     _gov_od_require(bundle.name=="eventradar-v3-g03-synthetic.zip" and _gov_od_digest(pin),
@@ -4627,6 +4642,16 @@ def _mobile_bundle_states(bundle, pin):
         and diff["scope"]==_MOBILE_EXPORT_SCOPE and _gov_od_digest(diff["previous_snapshot"])
         and _gov_od_digest(diff["current_snapshot"]) and diff["previous_snapshot"]!=diff["current_snapshot"]
         and diff["changed"]==[{"id":"SYNTHETIC-1","fields":["title"]}],"MOBILE_LKG_DIFF_HOLD")
+    origin_fields={}
+    state_kind="EVENTRADAR_V3_MOBILE_CANDIDATE_LKG_V1"
+    if origin is not None:
+        projected,proof=origin
+        _gov_od_require(receipt["source_manifest_sha256"]==proof["manifest_sha256"] and
+                        projected=={name:contents[name] for name in files},
+                        "MOBILE_LKG_SQLITE_PROJECTION_HOLD")
+        origin_fields={"source_snapshot_proof":proof}
+        state_kind="EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V1"
+
     states={}
     for selection,title,snapshot in (("current","合成活動第二版",diff["current_snapshot"]),
                                      ("prior","合成活動第一版",diff["previous_snapshot"])):
@@ -4634,8 +4659,8 @@ def _mobile_bundle_states(bundle, pin):
         feed=_ce_json(contents[name])
         _gov_od_require(contents[name]==_mobile_export_json([_mobile_fixture_feed(title)]),
                         "MOBILE_LKG_FEED_HOLD")
-        states[selection]=_mobile_export_json({"kind":"EVENTRADAR_V3_MOBILE_CANDIDATE_LKG_V1",
-            **role,"release_state":HOLD,"bundle_sha256":pin,"selected":selection,
+        states[selection]=_mobile_export_json({"kind":state_kind,
+            **role,**origin_fields,"release_state":HOLD,"bundle_sha256":pin,"selected":selection,
             "snapshot_sha256":snapshot,"feed_sha256":receipt["files"][name],"candidate_feed":feed,
             "previous_snapshot":diff["previous_snapshot"],"current_snapshot":diff["current_snapshot"]})
     return states
@@ -4656,17 +4681,25 @@ def _mobile_lkg_read(directory_fd,name):
     return raw
 
 
-def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected):
-    """One local lab state: verify current, deliberately roll back, or verify readback."""
+def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected,*,backup=None,manifest_pin=None):
+    """Select or read back isolated LKG, optionally re-deriving it from a pinned backup.
+
+    The backup manifest digest must come from outside the candidate ZIP. The
+    SQLite-bound state is deliberately separate from the legacy bundle-only
+    state; neither format implies live SQLite, phone, or release authority.
+    """
     import fcntl
     _gov_od_require((action=="current" and expected=="EMPTY") or
                     (action in ("prior","readback") and _gov_od_digest(expected)),
                     "MOBILE_LKG_EXPECTED_STATE_HOLD")
+    _gov_od_require((backup is None)==(manifest_pin is None),"MOBILE_LKG_BACKUP_PIN_REQUIRED_HOLD")
     target=_isolated_snapshot_path(output,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
     allowed=Path(repo_root).resolve()/"_isolated_review"
-    _gov_od_require(target.parent==allowed and target.name=="eventradar-v3-g03-lkg.json"
+    label="eventradar-v3-g03-sqlite-lkg.json" if backup is not None else "eventradar-v3-g03-lkg.json"
+    _gov_od_require(target.parent==allowed and target.name==label
         and Path(output).absolute()==target,"MOBILE_LKG_OUTPUT_HOLD")
-    states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin)
+    origin=_mobile_lab_backup_projection(backup,manifest_pin) if backup is not None else None
+    states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin,origin)
     pending=None
     mutated=False
     if action=="current":
@@ -4718,9 +4751,12 @@ def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected):
                 os.unlink(pending,dir_fd=folder)
         finally:
             os.close(folder)
-    return {"result":"SYNTHETIC_LKG_READBACK_PASS" if action=="readback" else "SYNTHETIC_LKG_SELECTION_PASS",
+    result={"result":"SYNTHETIC_LKG_READBACK_PASS" if action=="readback" else "SYNTHETIC_LKG_SELECTION_PASS",
             "selected":selected,"state_sha256":_mobile_export_sha(states[selected]),"bundle_sha256":bundle_pin,
             "source_gets":0,"real_activities":0,"publish_permitted":False,"release_state":HOLD}
+    if origin is not None:
+        result["source_snapshot_proof"]=origin[1]
+    return result
 
 
 if __name__ == "__main__":
