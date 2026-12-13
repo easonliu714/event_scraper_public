@@ -10377,3 +10377,10 @@ bind_archived_detail_identity() → title/date role REVIEW 候選
 ### 2026-12-13 · V3-G01 SQLite 讀回與正式權威分離
 - #247 `22aaca0dfbf62846dd2a5d6fd290af3dca183e6b` 把已保存的合成 SQLite PENDING 與外部先前備份釘選整合至候選 CLI。共用 Ledger 欄位逐筆核對，拒絕備份雜湊不符、PENDING 被改動或消失；只分析臨時副本，不修改原帳本、目錄指紋或已耗用歷史。即使搬移副本內容一致，也不代表原 Writer 授權能移轉或備份是往後最新狀態。
 - 舊目錄檢查保持 fail-closed；手機身分及獨立最新帳本狀態是兩件事，仍須與可信 UTC、歷史耗用、唯一候選入口一併正式驗收。GitHub 僅為候選程式及治理的版本控制，不承擔即時帳本。CI [49090523559](https://github.com/easonliu714/event_scraper_public/actions/runs/49090523559) 為隔離證據，不是 90 天試行啟用收據。
+
+
+### 2026-12-13 · V3-G01 歷史耗用整合
+
+V3-G01 隔離 Ledger 在既有 SQLite 寫入 PENDING 的同一交易中比對釘選的歷史識別、別名、時間上界與滑動扣額；缺失或無法核實即 HOLD，舊消耗不會重新授權。這不是手機權威或 UTC 驗收。[#247 Checkpoint 7670309906](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7670309906)。
+
+NEXT：手機身分、獨立最新帳本防倒退、可信 UTC、歷史耗用及實際唯一入口採同一筆無來源交易驗收，保留舊有 PASS 與 HOLD。V3-G04 繼續獨立施工。正式手機 HOLD、試行 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION` 均不變。

@@ -5594,3 +5594,10 @@ Owner 2026-11-13 指令：每個 Source 固定一個 Roadmap Gate 和 GitHub Iss
 - 先前隔離工作區／手機工具包未投影至 GitHub；不將其計為 Commit 或 CI。首個未完工程操作是把 V3-G01 讀回與 PENDING 保全接入已允許的 #247 Source/Test 並提交；不是排程停用。已提交 `22aaca0dfbf62846dd2a5d6fd290af3dca183e6b`，只改既有兩個 Source/Test 檔。自然 exact-HEAD CI [49090523559](https://github.com/easonliu714/event_scraper_public/actions/runs/49090523559) SUCCESS，review job `151005741731`、artifact `16665809664`，[CP 7669446850](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7669446850)。
 - 手機首次離線建置、PENDING 防重、備份及隔離唯讀還原證據保留。後續手機讀回因目錄識別不符而 HOLD；新核心以獨立留存的先前備份雜湊，唯讀逐筆核對原 PENDING 僅供保全，無權繞過舊身分鎖、還原、重新取證或發布。隔離通過不等於 Android 重啟或正式驗收。
 - NEXT_ACTION：獨立驗證正式手機身分及防倒退帳本；可信 UTC、正式沿用歷史用額及取證入口仍未驗收。V3-G04 Android 候選驗收獨立進行。90 天 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION` 不變。正式 GET／Claim／Publisher/main／正式資料／合併／部署均未變更。
+
+
+### 2026-12-13 · V3-G01 歷史耗用整合
+
+V3-G01 歷史耗用已接入隔離交易：#247 `c6df1e0ed7e2113f77d2935e364fe70e89ec4086` 僅改既有 Source/Test，獨立讀回一致，自然 exact-head CI [49096590859](https://github.com/easonliu714/event_scraper_public/actions/runs/49096590859) 通過，[Checkpoint 7670309906](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7670309906)。本項為本次排程施工；不回補舊停滯或改列先前人工催促的交付。
+
+NEXT：手機身分、獨立最新帳本防倒退、可信 UTC、歷史耗用及實際唯一入口採同一筆無來源交易驗收，保留舊有 PASS 與 HOLD。V3-G04 繼續獨立施工。正式手機 HOLD、試行 `NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION` 均不變。
