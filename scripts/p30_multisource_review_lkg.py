@@ -5318,6 +5318,8 @@ def export_mobile_lab_pwa_handoff(bundle,bundle_pin,output,repo_root,expected,*,
     with _open_mobile_lkg_view(bundle,bundle_pin,output,repo_root,expected,backup,manifest_pin,names,
                                role=role) as (folder,target,states,selected):
         state=_ce_json(states[selected])
+        _gov_od_require(state["kind"]=="EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V2",
+                        "MOBILE_PWA_HANDOFF_BATCH_V2_REQUIRED_HOLD")
         rows=_mobile_pwa_picker_rows(state)
         body=_mobile_export_json(rows)
         receipt={"kind":"EVENTRADAR_V3_SYNTHETIC_LOCAL_PWA_PICKER_V1",

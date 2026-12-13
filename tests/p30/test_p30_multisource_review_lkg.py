@@ -3608,6 +3608,18 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             chosen=select("current","EMPTY",dest=verified,proof_flags=proof_flags)
             self.assertEqual(chosen.returncode,0,chosen.stderr)
             current_verified=digest(verified)
+            # Legacy SQLite-backed state remains usable for its established
+            # preview, but is not a supported V2 PWA handoff input.
+            legacy_handoff=output.parent/"eventradar-v3-g03-pwa-handoff-current.zip"
+            legacy_result=subprocess.run([sys.executable,"-B","-c",child,
+                "--open-data-mobile-pwa-handoff","--input",str(output),"--mobile-bundle-sha256",pin,
+                "--mobile-lkg-sha256",current_verified,"--output",str(legacy_handoff),*proof_flags],
+                cwd=work,env={**src.os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=8)
+            self.assertEqual(legacy_result.returncode,2)
+            self.assertIn("MOBILE_PWA_HANDOFF_BATCH_V2_REQUIRED_HOLD",legacy_result.stderr)
+            self.assertFalse(legacy_handoff.exists())
+            self.assertEqual(digest(verified),current_verified)
+
             proven={"manifest_sha256":original["manifest.json"],"catalog_sha256":original["catalog.db"],
                     "previous_snapshot":hashes[0],"current_snapshot":hashes[1]}
             self.assertEqual(json.loads(chosen.stdout)["source_snapshot_proof"],proven)
