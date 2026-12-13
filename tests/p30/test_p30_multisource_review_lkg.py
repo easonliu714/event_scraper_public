@@ -3775,3 +3775,116 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(digest(verified),prior_verified)
             self.assertEqual(digest(output),pin)
             self.assertEqual({p.name:digest(p) for p in backup.iterdir()},original)
+
+
+class ArchivedCandidateQuality(unittest.TestCase):
+    def carrier(self, *, drift=False, wrong_member_digest=False):
+        import io
+        import zipfile
+        from scripts import p30_multisource_review_lkg as src
+
+        def field(id_, role, reason="ARCHIVED_FIELD_REQUIRES_INDEPENDENT_ACCEPTANCE"):
+            return {"event_id": id_, "role": role, "hold_reason": reason,
+                    "decision": "REVIEW_ONLY_NOT_ACCEPTED", "value": "PRIVATE VALUE NOT FOR OUTPUT"}
+        cases = [("event", str(i), i <= 2) for i in range(1, 19)]
+        cases += [("program", str(i), i == 101) for i in range(101, 121)]
+        cases += [("accupass", "opaque-7", False), ("kktix", "opaque-7", False)]
+        rows = {}
+        inventory = "2" * 64
+        for namespace, id_, detail in cases:
+            history = namespace in ("event", "program")
+            key = ("tpac:" if history else "") + namespace + ":" + id_
+            row = {"identity": key, "source_namespace": namespace, "event_id": id_,
+                   "decision": "ISOLATED_REVIEW_CANDIDATE_ONLY", "source_current": False,
+                   "fields": {}, "held_fields": {},
+                   "detail_source_url": "https://example.invalid/sensitive?x=PRIVATE"}
+            if history:
+                row["tpac_archive_evidence"] = {"archive_detail_current": detail,
+                                                 "inventory_sha256": inventory}
+            else:
+                row["source_evidence"] = {"list_url": "https://example.invalid/sensitive"}
+            if detail:
+                row["fields"]["title"] = field(id_, "EVENT_TITLE")
+                row["held_fields"]["venue"] = {"event_id": id_, "value": None,
+                    "role": "UNKNOWN", "decision": "HOLD",
+                    "hold_reason": "ARCHIVED_FIELD_SEMANTICS_NOT_VERIFIED"}
+            if detail and namespace == "event":
+                row["fields"]["activity_period"] = field(
+                    "other" if drift and id_ == "1" else id_, "EXHIBITION_PERIOD" if id_ == "1"
+                    else "ACTIVITY_PERIOD")
+            rows[key] = row
+        snapshot = json.dumps({"kind": "MULTI_SOURCE_ISOLATED_CANDIDATE_LKG_V1",
+                               "release_state": src.HOLD, "accepted_fields": 0, "published": 0,
+                               "candidates": rows}).encode()
+        receipt = json.dumps({"kind": "TPAC_REAL_ARCHIVE_SHARED_CANDIDATE_CAS_V1",
+                              "shared_candidate_sha256": hashlib.sha256(snapshot).hexdigest(),
+                              "release_state": src.HOLD, "new_official_http": 0, "accepted_fields": 0,
+                              "published": 0, "tpac_identities": 38, "tpac_archived_detail_review": 3,
+                              "tpac_pending_or_held": 35, "synthetic_other_provider_siblings": 2,
+                              "source_archive_inventory_sha256": inventory}).encode()
+        body = io.BytesIO()
+        with zipfile.ZipFile(body, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(src._QUALITY_SNAPSHOT, snapshot)
+            archive.writestr(src._QUALITY_RECEIPT, receipt)
+            archive.writestr("SHA256SUMS.txt", "".join(
+                (("0" * 64 if wrong_member_digest and name == src._QUALITY_SNAPSHOT
+                  else hashlib.sha256(raw).hexdigest()) + "  ./" + name + "\n")
+                for name, raw in ((src._QUALITY_SNAPSHOT, snapshot), (src._QUALITY_RECEIPT, receipt))))
+        return body.getvalue()
+
+    def test_derived_report_preserves_review_roles_without_copying_private_values(self):
+        from scripts import p30_multisource_review_lkg as src
+        raw = self.carrier()
+        digest = hashlib.sha256(raw).hexdigest()
+        with patch.object(src, "_QUALITY_CARRIER_SHA256", digest):
+            report = src._quality_report_from_archive(raw, digest)
+        historical = report["groups"]["historical_tpac"]
+        self.assertEqual((historical["rows"], historical["archived_detail_review"]), (38, 3))
+        self.assertEqual(historical["field_coverage"]["activity_period"],
+                         {"NOT_RECORDED": 36, "REVIEW_ONLY_NOT_ACCEPTED": 2})
+        row = next(r for r in historical["items"] if r["identity"] == "tpac:event:1")
+        self.assertEqual(row["fields"]["activity_period"]["role"], "EXHIBITION_PERIOD")
+        self.assertEqual(row["fields"]["show_start"]["state"], "NOT_RECORDED")
+        self.assertEqual(row["fields"]["venue"]["reason"], "ARCHIVED_FIELD_SEMANTICS_NOT_VERIFIED")
+        self.assertEqual(report["groups"]["synthetic_controls"]["rows"], 2)
+        self.assertEqual(report["same_opaque_id_observations"], [
+            {"identities": ["accupass:opaque-7", "kktix:opaque-7"],
+             "decision": "IDENTITY_NOT_CORROBORATED_DO_NOT_MERGE"}])
+        self.assertEqual((report["accepted_fields"], report["cross_source_matches"]), (0, 0))
+        self.assertNotIn("example.invalid", json.dumps(report))
+        self.assertNotIn("PRIVATE", json.dumps(report))
+
+    def test_exact_member_digest_and_field_identity_fail_closed(self):
+        from scripts import p30_multisource_review_lkg as src
+        for raw, reason in (
+            (self.carrier(drift=True), "QUALITY_ARCHIVE_FIELD_IDENTITY_HOLD"),
+            (self.carrier(wrong_member_digest=True), "QUALITY_MEMBER_DIGEST_HOLD"),
+        ):
+            digest = hashlib.sha256(raw).hexdigest()
+            with patch.object(src, "_QUALITY_CARRIER_SHA256", digest):
+                with self.assertRaisesRegex(ValueError, reason):
+                    src._quality_report_from_archive(raw, digest)
+        raw = self.carrier()
+        with self.assertRaisesRegex(ValueError, "QUALITY_ARCHIVE_SHA_HOLD"):
+            src._quality_report_from_archive(raw, hashlib.sha256(raw).hexdigest())
+
+    def test_only_private_no_clobber_report_and_carrier_preserved(self):
+        from scripts import p30_multisource_review_lkg as src
+        raw = self.carrier()
+        digest = hashlib.sha256(raw).hexdigest()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            carrier = root/"authorized.zip"
+            carrier.write_bytes(raw)
+            output = root/"_isolated_review"/"quality.json"
+            with patch.object(src, "_QUALITY_CARRIER_SHA256", digest):
+                result = src.write_archived_candidate_quality(carrier, digest, output, root)
+                self.assertEqual(result["historical_rows"], 38)
+                self.assertEqual(output.stat().st_mode & 0o777, 0o600)
+                prior = output.read_bytes()
+                with self.assertRaises(FileExistsError):
+                    src.write_archived_candidate_quality(carrier, digest, output, root)
+                with self.assertRaisesRegex(ValueError, "QUALITY_OUTPUT_BOUNDARY_HOLD"):
+                    src.write_archived_candidate_quality(carrier, digest, root/"data.json", root)
+                self.assertEqual(output.read_bytes(), prior)
+                self.assertEqual(carrier.read_bytes(), raw)

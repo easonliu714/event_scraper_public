@@ -1833,6 +1833,178 @@ def _open_data_preview_file(manifest, manifest_path, output):
     return hashlib.sha256(body).hexdigest()
 
 
+_QUALITY_CARRIER_SHA256 = "003a4824429e162d0cd03d7e15bf42ffb970327195d4263949ddbb4c3afcbbca"
+_QUALITY_SNAPSHOT = "shared_candidate_tpac_import/_isolated_multi_source_candidates/candidate_lkg.json"
+_QUALITY_RECEIPT = "tpac_real_archive_shared_candidate_cas.json"
+_QUALITY_FIELDS = ("title", "activity_period", "date", "venue", "price", "show_start", "show_count")
+_QUALITY_NAMES = {"accupass", "kktix", "event", "program"}
+_QUALITY_ROLES = {"EVENT_TITLE", "EXHIBITION_PERIOD", "ACTIVITY_PERIOD", "EVENT_SHOW_START",
+                  "SOURCE_SHOW_COUNT", "UNKNOWN"}
+_QUALITY_REASONS = {"ARCHIVED_FIELD_REQUIRES_INDEPENDENT_ACCEPTANCE",
+                    "ARCHIVED_FIELD_SEMANTICS_NOT_VERIFIED", "ARCHIVED_FIELD_ROLE_NOT_VERIFIED_HOLD",
+                    "SOURCE_FIELD_REQUIRES_INDEPENDENT_ACCEPTANCE", "SOURCE_FIELD_ROLE_NOT_VERIFIED"}
+
+
+def _quality_report_from_archive(raw, expected):
+    """Read only the exact retained derived carrier. No row/title/URL becomes authority."""
+    import io
+    import zipfile
+
+    if (expected != _QUALITY_CARRIER_SHA256 or len(raw) > 250_000
+            or hashlib.sha256(raw).hexdigest() != expected):
+        raise ValueError("QUALITY_ARCHIVE_SHA_HOLD")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            def member(name, maximum):
+                matches = [x for x in archive.infolist() if x.filename == name]
+                if len(matches) != 1 or not 0 < matches[0].file_size <= maximum:
+                    raise ValueError("QUALITY_ARCHIVE_MEMBER_HOLD")
+                return archive.read(matches[0])
+            sums = member("SHA256SUMS.txt", 20_000).decode("ascii")
+            def bound(name, maximum):
+                body = member(name, maximum)
+                digest = hashlib.sha256(body).hexdigest()
+                lines = [line for line in sums.splitlines() if line.endswith("  ./" + name)]
+                if lines != [digest + "  ./" + name]:
+                    raise ValueError("QUALITY_MEMBER_DIGEST_HOLD")
+                return _ce_json(body), digest
+            receipt, receipt_hash = bound(_QUALITY_RECEIPT, 4000)
+            snapshot, snapshot_hash = bound(_QUALITY_SNAPSHOT, 200_000)
+    except (UnicodeError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as exc:
+        raise ValueError("QUALITY_ARCHIVE_FORMAT_HOLD") from exc
+    if (not isinstance(receipt, dict) or receipt.get("kind") != "TPAC_REAL_ARCHIVE_SHARED_CANDIDATE_CAS_V1"
+            or receipt.get("shared_candidate_sha256") != snapshot_hash
+            or receipt.get("release_state") != HOLD
+            or any(type(receipt.get(k)) is not int or receipt[k] != 0
+                   for k in ("new_official_http", "accepted_fields", "published"))
+            or not isinstance(snapshot, dict)
+            or set(snapshot) != {"kind", "release_state", "accepted_fields", "published", "candidates"}
+            or snapshot["kind"] != "MULTI_SOURCE_ISOLATED_CANDIDATE_LKG_V1"
+            or snapshot["release_state"] != HOLD
+            or any(type(snapshot[k]) is not int or snapshot[k] != 0 for k in ("accepted_fields", "published"))
+            or not isinstance(snapshot["candidates"], dict)):
+        raise ValueError("QUALITY_ARCHIVE_RECEIPT_HOLD")
+    from collections import Counter, defaultdict
+    namespaces = Counter()
+    scope = defaultdict(list)
+    collisions = defaultdict(set)
+    for key, row in sorted(snapshot["candidates"].items()):
+        if not isinstance(row, dict):
+            raise ValueError("QUALITY_ARCHIVE_ROW_HOLD")
+        namespace, opaque = row.get("source_namespace"), row.get("event_id")
+        if (not isinstance(namespace, str) or namespace not in _QUALITY_NAMES
+                or not isinstance(opaque, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", opaque)
+                or row.get("decision") != "ISOLATED_REVIEW_CANDIDATE_ONLY"
+                or row.get("source_current") is not False):
+            raise ValueError("QUALITY_ARCHIVE_ROW_HOLD")
+        historical = namespace in ("event", "program")
+        identity = ("tpac:" if historical else "") + namespace + ":" + opaque
+        if key != identity or row.get("identity") != identity:
+            raise ValueError("QUALITY_ARCHIVE_IDENTITY_HOLD")
+        namespaces[namespace] += 1
+        evidence = row.get("tpac_archive_evidence") if historical else row.get("source_evidence")
+        archive_detail = evidence.get("archive_detail_current") if isinstance(evidence, dict) else None
+        if (not isinstance(evidence, dict) or (historical and (
+                not opaque.isascii() or not opaque.isdecimal() or type(archive_detail) is not bool
+                or evidence.get("inventory_sha256") != receipt.get("source_archive_inventory_sha256")))):
+            raise ValueError("QUALITY_ARCHIVE_LINEAGE_HOLD")
+        fields, held = row.get("fields"), row.get("held_fields")
+        if not isinstance(fields, dict) or not isinstance(held, dict) or (set(fields) & set(held)):
+            raise ValueError("QUALITY_ARCHIVE_FIELD_HOLD")
+        report_fields = {}
+        for name in _QUALITY_FIELDS:
+            observation = fields.get(name, held.get(name))
+            if observation is None:
+                report_fields[name] = {"state": "NOT_RECORDED", "role": "UNKNOWN"}
+                continue
+            if not isinstance(observation, dict) or observation.get("event_id") != opaque:
+                raise ValueError("QUALITY_ARCHIVE_FIELD_IDENTITY_HOLD")
+            state = "REVIEW_ONLY_NOT_ACCEPTED" if name in fields else "HOLD"
+            role, reason = observation.get("role"), observation.get("hold_reason")
+            if (observation.get("decision") != state or role not in _QUALITY_ROLES
+                    or reason not in _QUALITY_REASONS or (state == "HOLD" and (
+                        role != "UNKNOWN" or observation.get("value") is not None))):
+                raise ValueError("QUALITY_ARCHIVE_FIELD_ROLE_HOLD")
+            report_fields[name] = {"state": state, "role": role, "reason": reason}
+        collisions[opaque].add(identity)
+        if not historical:
+            category, action = "synthetic_controls", "DO_NOT_USE_SYNTHETIC_CONTROL"
+        elif not archive_detail:
+            category, action = "historical_tpac", "ARCHIVED_SAME_ID_DETAIL_OR_ROLE_EVIDENCE_MISSING"
+        else:
+            category, action = "historical_tpac", "INDEPENDENT_FIELD_EVIDENCE_REQUIRED"
+        scope[category].append({"identity": identity, "namespace": namespace,
+                                "archive_detail_review": bool(archive_detail),
+                                "next_evidence": action, "fields": report_fields})
+    categories = {}
+    for name, rows in sorted(scope.items()):
+        categories[name] = {"rows": len(rows), "archived_detail_review": sum(
+            row["archive_detail_review"] for row in rows),
+            "field_coverage": {key: dict(sorted(Counter(
+                row["fields"][key]["state"] for row in rows).items())) for key in _QUALITY_FIELDS},
+            "items": rows}
+    historical = categories.get("historical_tpac", {})
+    controls = categories.get("synthetic_controls", {})
+    if (namespaces != {"program": 20, "event": 18, "accupass": 1, "kktix": 1}
+            or receipt.get("tpac_identities") != historical.get("rows")
+            or receipt.get("tpac_archived_detail_review") != historical.get("archived_detail_review")
+            or receipt.get("tpac_pending_or_held") != historical["rows"] - historical["archived_detail_review"]
+            or receipt.get("synthetic_other_provider_siblings") != controls.get("rows")):
+        raise ValueError("QUALITY_ARCHIVE_CARDINALITY_HOLD")
+    return {"kind": "DERIVED_HISTORICAL_CANDIDATE_QUALITY_V1",
+            "archive_sha256": expected, "embedded_snapshot_sha256": snapshot_hash,
+            "embedded_receipt_sha256": receipt_hash, "scope": "HISTORICAL_REVIEW_NOT_NATIVE",
+            "release_state": HOLD, "groups": categories,
+            "same_opaque_id_observations": [
+                {"identities": sorted(group), "decision": "IDENTITY_NOT_CORROBORATED_DO_NOT_MERGE"}
+                for _, group in sorted(collisions.items()) if len(group) > 1],
+            "cross_source_matches": 0, "accepted_fields": 0, "native_get": 0,
+            "published_delta": 0, "commit_permitted": False}
+
+
+def write_archived_candidate_quality(archive_path, digest, out, repo_root):
+    """Atomic no-clobber, private local report only. Never modifies the carrier."""
+    target = _isolated_snapshot_path(out, repo_root, boundary_error="QUALITY_OUTPUT_BOUNDARY_HOLD")
+    folder_path = Path(repo_root).resolve() / "_isolated_review"
+    if (target.parent != folder_path or Path(out).absolute() != target
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\.json", target.name)
+            or target.name in {"data.json", "platform_status.json", "candidate_lkg.json"}):
+        raise ValueError("QUALITY_OUTPUT_BOUNDARY_HOLD")
+    fd = os.open(archive_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("QUALITY_ARCHIVE_FILE_HOLD")
+        report = _quality_report_from_archive(stream.read(250001), digest)
+    body = (json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+    folder_path.mkdir(mode=0o700, exist_ok=True)
+    folder = os.open(folder_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    temporary = None
+    try:
+        st = os.fstat(folder)
+        if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
+            raise ValueError("QUALITY_OUTPUT_PRIVATE_DIRECTORY_HOLD")
+        candidate = ".quality-" + secrets.token_hex(16)
+        outfd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                        0o600, dir_fd=folder)
+        temporary = candidate
+        with os.fdopen(outfd, "wb") as stream:
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, target.name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+        os.fsync(folder)
+    finally:
+        try:
+            if temporary is not None:
+                os.unlink(temporary, dir_fd=folder)
+        finally:
+            os.close(folder)
+    return {"decision": "HISTORICAL_QUALITY_REPORT_WRITTEN", "sha256": hashlib.sha256(body).hexdigest(),
+            "historical_rows": report["groups"]["historical_tpac"]["rows"],
+            "synthetic_controls": report["groups"]["synthetic_controls"]["rows"],
+            "cross_source_matches": 0, "native_get": 0, "published_delta": 0, "release_state": HOLD}
+
+
 def main():
     ap = argparse.ArgumentParser()
     open_data = ap.add_mutually_exclusive_group()
@@ -1842,6 +2014,9 @@ def main():
                            help="Offline Taipei city portal JSON LIST_ONLY files; no HTTP")
     open_data.add_argument("--taipei-151940", action="store_true",
                            help="Offline Culture Express JSON LIST_ONLY files; no HTTP")
+    open_data.add_argument("--archived-candidate-quality", action="store_true",
+                           help="Report gaps in a pinned historical derived carrier, without data promotion")
+    ap.add_argument("--archive-sha256", default=None, help="Exact retained carrier SHA256")
     open_data.add_argument("--open-data-review-board", action="store_true",
                            help="File-only cross-source candidate grouping; no identity merge")
     open_data.add_argument("--open-data-board-diff", action="store_true",
@@ -1888,6 +2063,24 @@ def main():
         ap.error("--open-data-list-only requires an Open Data adapter")
     if args.registry_sha256 is not None and not args.open_data_manifest_rehearsal:
         ap.error("--registry-sha256 requires the registry rehearsal")
+    if args.archived_candidate_quality:
+        import sys
+        if any(v is not None for v in (args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir,
+                args.mobile_readback_challenge,args.mobile_bundle_sha256,args.mobile_lkg_sha256,
+                args.mobile_lkg_action,args.mobile_backup,args.mobile_manifest_sha256,
+                args.mobile_batch_input_sha256)):
+            ap.error("archived quality accepts only the pinned carrier and isolated output")
+        try:
+            result = write_archived_candidate_quality(args.input, args.archive_sha256, args.output, Path.cwd())
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            reason = str(exc)
+            print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}", reason)
+                  else "QUALITY_INPUT_OR_OUTPUT_HOLD", file=sys.stderr)
+            return 2
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    if args.archive_sha256 is not None:
+        ap.error("archive pin requires the archived candidate quality mode")
     if args.open_data_mobile_batch_fixture:
         import sys
         if any(v is not None for v in (args.previous_plan,args.previous_sha256,args.tainex_native_audits_dir,
