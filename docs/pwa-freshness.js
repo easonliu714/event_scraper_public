@@ -284,13 +284,22 @@ const SORT_ORDERS=['preferred','date','title'];
 const sortOrder=value=>SORT_ORDERS.includes(value) ? value : 'preferred';
 function sanitizePreferences(input, previous) {
   const regions=Array.isArray(input?.regions) ? [...new Set(input.regions.filter(x=>REGIONS.includes(x)))] : [];
-  const types=Array.isArray(input?.types) ? [...new Set(input.types.map(v=>clean(v,60)).filter(Boolean))].slice(0,60) : [];
+  const types=Array.isArray(input?.types) ? [...new Set(input.types.map(v=>clean(v,60)).filter(knownCategory))].slice(0,60) : [];
   // Saving the separate preference form cannot reset the stored list order.
   const sort=previous?.sort;
   return {regions,types,notices:input?.notices===true,...(SORT_ORDERS.includes(sort) ? {sort} : {})};
 }
+const knownCategory=value=>Boolean(value) && value!==UNKNOWN;
+// Use the same predicate for sorting, filtering, notices, and card explanations.
+// A legacy saved placeholder is a constraint, never a match for missing metadata.
 const preferred=(r,prefs)=> (prefs.regions.length>0 || prefs.types.length>0) &&
-  (!prefs.regions.length||prefs.regions.includes(r.region)) && (!prefs.types.length||prefs.types.includes(r.type));
+  (!prefs.regions.length||(REGIONS.includes(r.region)&&prefs.regions.includes(r.region))) &&
+  (!prefs.types.length||(knownCategory(r.type)&&prefs.types.includes(r.type)));
+function preferenceReason(row,prefs) {
+  if (!preferred(row,prefs)) return '';
+  return '符合偏好：'+[prefs.regions.length ? '縣市 '+row.region : '',
+    prefs.types.length ? '類別 '+row.type : ''].filter(Boolean).join('、');
+}
 function previewRows(rows,filters,persona) {
   const q=clean(filters.query,100).toLocaleLowerCase('zh-TW');
   return rows.filter(r=>
@@ -592,23 +601,40 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     badge();
     if (preferences && !dirty) {
       choices('regions',REGIONS,persona.prefs.regions);
-      const types=[...new Set([...persona.prefs.types,...(catalog?.rows??[]).map(r=>r.type)])].sort();
+      const types=[...new Set([...persona.prefs.types,...(catalog?.rows??[]).map(r=>r.type)].filter(knownCategory))].sort();
       choices('types',types,persona.prefs.types);
       node('notices').checked=persona.prefs.notices;
     }
     const sort=sortOrder(persona.prefs.sort);
     node('sort').value=sort;
-    const list=previewRows(catalog?.rows??[],{
+    const rows=catalog?.rows??[];
+    const onlyMatching=node('match').checked;
+    const list=previewRows(rows,{
       query:node('search').value,price:node('price').value,favorites:node('favorite').checked,
-      unread:node('unread').checked,onlyMatching:node('match').checked,sort
+      unread:node('unread').checked,onlyMatching,sort
     },persona);
     node('count').textContent=catalog ? `符合 ${list.length} 筆（最多顯示 50 筆）` : '尚未建立本機快照。';
+    const saved=persona.prefs;
+    let guidance='';
+    if (saved.types.length && !saved.types.some(knownCategory)) {
+      guidance='已存的偏好類別沒有可核對的名稱。請重新選擇「偏好類別」後儲存。';
+    } else if (!saved.regions.length && !saved.types.length) {
+      guidance='尚未儲存偏好。選擇「偏好縣市」或「偏好類別」，再點「儲存到此手機」。';
+    } else if (catalog && onlyMatching && !list.length) {
+      guidance=rows.some(row=>preferred(row,saved))
+        ? '本機快照內有符合偏好的活動，但目前的其他篩選條件沒有結果。'
+        : '本機快照沒有符合已儲存偏好的活動。';
+    }
+    node('match-help').textContent=guidance;
+    node('clear-match').hidden=!onlyMatching;
     const live=stillFresh(proof);
     const displayNow=clock();
     node('rows').replaceChildren(...list.slice(0,50).map(row => {
       const article=document.createElement('article');
       article.append(element('strong',row.title),
         element('p',[row.date,row.location,row.type,row.price || '票價請見正式清單'].filter(Boolean).join('｜')));
+      const reason=preferenceReason(row,saved);
+      if (reason) article.append(element('p',reason));
       for (const [bucket, label, undo] of [['favorites','收藏','取消收藏'],['read','活動標為已讀','活動標為未讀']]) {
         const marked=isOwn(persona[bucket],row.id);
         const button=element('button',marked ? undo : label);
@@ -719,6 +745,11 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         for (const id of ['search','price','favorite','unread','match'])
           node(id).addEventListener('input',()=>{ if (snapshot) render(); });
         node('sort').addEventListener('change',()=>saveOrder(node('sort').value));
+        node('clear-match').addEventListener('click',()=>{
+          node('match').checked=false;
+          if (snapshot) render();
+          node('match').focus?.();
+        });
         node('check-reminders').addEventListener('click',()=>{
           // This is the existing static refresh, not another feed or periodic fetch.
           if (typeof view?.init==='function') void view.init();
@@ -784,9 +815,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-8";
-  const htmlSha = "5fa85d00a22360f025dcf30a913be58577243abfa240905f6993db71c716e280";
-  const jsSha = "d0d98615450aed56cf4ffd9728038b98067503c8df546e6a6cea2de7cbca23c3";
+  const version = "ER-V3-G04-9";
+  const htmlSha = "6a2fd6b48bfd6759419d37c3b2ed3265f2c08e92b4dea6106ec8cb1ebac9d966";
+  const jsSha = "a537b035e5bda82aa2159d52a4618ce3c0a523d46691e781bf42f5aff871069c";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -801,7 +832,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -814,7 +845,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const jsPinMarker = 'const jsSha = "'+jsSha+'";';
   const normalizedPin = 'const jsSha = "'+'0'.repeat(64)+'";';
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
-    "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-rows","pwa-freshness-detail"];
+    "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-match-help",
+    "v3-local-clear-match","v3-local-rows","pwa-freshness-detail"];
   async function digest(text) {
     const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
     return Array.from(new Uint8Array(raw), x=>x.toString(16).padStart(2,"0")).join("");

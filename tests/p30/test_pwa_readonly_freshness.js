@@ -506,6 +506,103 @@ async function testLocalSortControl(html) {
   console.log("PASS V3_G04_LOCAL_SORT_CHOOSER_PERSISTENCE_ABORT_AND_OFFLINE");
 }
 
+async function testLocalPreferenceReasons(html) {
+  const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  assert.match(html,/<input id="v3-local-match" type="checkbox" aria-describedby="v3-local-match-help">只看符合偏好/);
+  assert.match(html,/<button id="v3-local-clear-match" type="button" hidden>取消只看符合偏好<\/button>/);
+  const factory=testFactory(), db=await openDB(factory);
+  let focusRestored=0;
+  const sample=(id,title,location,type)=>({source_event_id:id,platform:"fixture",
+    url:"https://example.invalid/"+id,title,location,type,
+    date:"2027-02-01",scraped_at:"2026-12-14T00:00:00+08:00"});
+  const items=[sample("both","雙條件","臺北市","展覽"),sample("city","只符合縣市","臺北市","演出"),
+    sample("type","只符合同類","新北市","展覽"),sample("missing","缺少類別","臺北市",""),
+    sample("unlocated","缺少縣市","","展覽")];
+  const noFetch=()=>assert.fail("matching explanations must not fetch");
+  const mount=()=>browserContext(makeClock(),noFetch);
+  const panel=ui=>bindLocalPanel(ui.context.document,{factory,crypto:webcrypto});
+  const node=(ui,id)=>ui.context.document.getElementById("v3-local-"+id);
+  const rows=ui=>Object.fromEntries(node(ui,"rows").children.map(a=>[a.children[0].textContent,
+    a.children.find(e=>e.textContent?.startsWith("符合偏好："))?.textContent??null]));
+  const enable=(ui,id,value)=>{const n=node(ui,id); n.checked=value; n.listeners.input();};
+  const ui=mount(), livePanel=panel(ui);
+  await livePanel.activate(items,()=>"",null,{epoch:1,wall:Date.now(),mono:0});
+  assert.equal(Object.keys(rows(ui)).length,5);
+  assert.ok(Object.values(rows(ui)).every(reason=>reason===null));
+  assert.match(node(ui,"match-help").textContent,/尚未儲存偏好/);
+  enable(ui,"match",true);
+  assert.match(node(ui,"count").textContent,/符合 0 筆/);
+  assert.equal(node(ui,"clear-match").hidden,false);
+  const beforeClear=await getLocal(db);
+  node(ui,"match").focus=()=>focusRestored++;
+  node(ui,"clear-match").listeners.click();
+  assert.equal(focusRestored,1);
+  assert.equal(node(ui,"clear-match").hidden,true);
+  assert.deepEqual(await getLocal(db),beforeClear,"clearing only the view filter writes nothing");
+
+  const saved=async (regions,types)=>{
+    node(ui,"regions").selectedOptions=regions.map(value=>({value}));
+    node(ui,"types").selectedOptions=types.map(value=>({value}));
+    node(ui,"preferences").listeners.submit({preventDefault(){}});
+    await livePanel.foreground();
+  };
+  await saved(["臺北市"],["展覽"]);
+  assert.deepEqual(rows(ui),{"雙條件":"符合偏好：縣市 臺北市、類別 展覽","只符合縣市":null,
+    "只符合同類":null,"缺少類別":null,"缺少縣市":null},"reasons require the same complete match as the filter");
+  assert.ok(node(ui,"types").children.every(option=>option.value!=="未標示"));
+  enable(ui,"match",true);
+  assert.deepEqual(Object.keys(rows(ui)),["雙條件"]);
+  const search=node(ui,"search");
+  search.value="只符合縣市";
+  search.listeners.input();
+  enable(ui,"favorite",true);
+  assert.match(node(ui,"match-help").textContent,/其他篩選條件沒有結果/);
+  const keep=await getLocal(db);
+  node(ui,"clear-match").listeners.click();
+  assert.equal(search.value,"只符合縣市");
+  assert.equal(node(ui,"favorite").checked,true);
+  assert.match(node(ui,"count").textContent,/符合 0 筆/);
+  assert.deepEqual(await getLocal(db),keep);
+  search.value=""; search.listeners.input(); enable(ui,"favorite",false);
+
+  const offline=mount();
+  await panel(offline).activate(null,()=>"");
+  assert.equal(rows(offline)["雙條件"],"符合偏好：縣市 臺北市、類別 展覽");
+  await saved(["高雄市"],["展覽"]);
+  enable(ui,"match",true);
+  assert.match(node(ui,"match-help").textContent,/本機快照沒有符合已儲存偏好/);
+  enable(ui,"match",false);
+  await saved(["臺北市"],[]);
+  assert.equal(rows(ui)["缺少類別"],"符合偏好：縣市 臺北市","do not invent a category to explain a real region match");
+  assert.equal(rows(ui)["缺少縣市"],null);
+  await saved([],["展覽"]);
+  assert.equal(rows(ui)["缺少縣市"],"符合偏好：類別 展覽");
+  assert.equal(rows(ui)["缺少類別"],null);
+
+  // Previously saved placeholders stay stored on read but cannot match, broaden
+  // the region constraint, or create a preference-discovery notice.
+  const legacy=(await getLocal(db)).persona;
+  legacy.prefs={regions:["臺北市"],types:["未標示"],notices:true};
+  await new Promise(resolve=>{
+    const t=db.transaction("kv","readwrite");
+    t.objectStore("kv").put(legacy,"persona"); t.oncomplete=resolve;
+  });
+  const legacyUI=mount();
+  const legacyPanel=panel(legacyUI);
+  await legacyPanel.activate(null,()=>"");
+  assert.ok(Object.values(rows(legacyUI)).every(reason=>reason===null));
+  enable(legacyUI,"match",true);
+  assert.match(node(legacyUI,"match-help").textContent,/沒有可核對的名稱/);
+  assert.deepEqual((await getLocal(db)).persona.prefs,legacy.prefs,"read does not migrate legacy prefs");
+  const newer=sample("new","新的缺少類別","臺北市","");
+  await legacyPanel.observe([...items,newer].map(item=>({...item,scraped_at:"2026-12-15T00:00:00+08:00"})),
+    ()=>"",null,{epoch:1,wall:Date.now(),mono:0});
+  assert.deepEqual((await getLocal(db)).persona.notices,legacy.notices,"missing metadata is not a discovery reason");
+  console.log("PASS V3_G04_LOCAL_PREFERENCE_EXPLANATIONS_AND_EMPTY_FILTER_STATES");
+}
+
+
 async function testLocalDueReminders() {
   const {openDB,getLocal,commitVersion,savePersonal,scanReminders,projectFormalRows,bindLocalPanel}=
     require("../../docs/pwa-freshness.js").v3Local;
@@ -756,7 +853,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-7";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-8";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1144,6 +1241,7 @@ async function main() {
   await testOptionalNotificationIsolation(html);
   await testLocalV3();
   await testLocalSortControl(html);
+  await testLocalPreferenceReasons(html);
   await testLocalDueReminders();
   await testOfflineColdShell(html,js);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");

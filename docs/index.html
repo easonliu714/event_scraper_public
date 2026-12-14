@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-8">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-9">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -146,7 +146,9 @@
         <p id="v3-local-sort-help">按日期時，日期未明排在同組最後。排序只儲存在此瀏覽器。</p>
         <label><input id="v3-local-favorite" type="checkbox">只看收藏</label>
         <label><input id="v3-local-unread" type="checkbox">只看未讀</label>
-        <label><input id="v3-local-match" type="checkbox">只看符合偏好</label>
+        <label><input id="v3-local-match" type="checkbox" aria-describedby="v3-local-match-help">只看符合偏好</label>
+        <p id="v3-local-match-help" role="status"></p>
+        <button id="v3-local-clear-match" type="button" hidden>取消只看符合偏好</button>
         <form id="v3-local-preferences">
             <label>偏好縣市 <select id="v3-local-regions" multiple size="4"></select></label>
             <label>偏好類別 <select id="v3-local-types" multiple size="4"></select></label>
