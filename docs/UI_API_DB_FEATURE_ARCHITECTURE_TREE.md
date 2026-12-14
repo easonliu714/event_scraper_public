@@ -10532,3 +10532,8 @@ Opt-in is available after a verified local snapshot. CacheStorage keeps one SHA-
 
 - Draft #249 `56ff7394c24be4b77d99d65f0914df820ab0e51f`（父 `9ced8ec3482ac38ccb4d341bcd552a75e9f4b0eb`）：「查看活動詳情」可離線閱讀快照的期間、場地、票價及簡介；已核對的活動開始與售票開始分列，其餘「未標示」。未推算票況或完整場次，不另發請求或寫入。既有候選與正式活動快照保持隔離。
 - 兩個獨立任務閉環，驗證端為邏輯唯讀。自然 exact-head CI `49217027805`／job `151409735339` 成功，原始 artifact `16718977644` 經 CRC／七項雜湊核對。驗收限隔離 DOM／IndexedDB 模型與 Draft；[Checkpoint 7688292380](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7688292380)。既有 Android PARTIAL、來源與手機權威 HOLD、NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 不變；無官方 GET／Claim、正式資料／main、部署或發布。
+
+
+### V3-G04/G05｜一次性 Android 合成候選交付（自主試行第 16 槽）
+- [#249 CP 7689392010](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7689392010) 固定原 Draft `56ff7394c24be4b77d99d65f0914df820ab0e51f` v12 原件。私有候選工具包由操作人員明確開始售票計時，活動開始分開；獨立驗證為實際 loopback/模型與原件，未新增 Source commit 或 CI。舊 Android PARTIAL 保留，不將此候選交付算作實機通過。
+- Owner 實機只補「售票開始自動提醒、手動檢查不重複」及「伺服器停止後新分頁離線顯示相同已讀通知」兩項。不重跑既有驗收；正式手機權威 HOLD、Open Data 試行 NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION。
