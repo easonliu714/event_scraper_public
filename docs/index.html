@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-15">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-16">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -143,6 +143,9 @@
         </select></label>
         <button id="v3-local-clear-facets" type="button" hidden>清除縣市與類別篩選</button>
         <p id="v3-local-facet-help">僅篩選這個分頁，不修改已儲存的偏好。選擇「不限」會保留未標示的活動。</p>
+        <label>活動日期（台灣） <input type="date" id="v3-local-filter-day" aria-describedby="v3-local-filter-day-help"></label>
+        <button id="v3-local-clear-day" type="button" hidden>清除日期篩選</button>
+        <p id="v3-local-filter-day-help">依本機快照所載的日期或完整期間篩選；日期未明的活動只在未選日期時顯示。不代表當日有場次或餘票。</p>
         <label>票價 <select id="v3-local-price">
             <option value="">不限</option><option value="free">免費</option>
             <option value="paid">付費</option><option value="unknown">未標示</option>

@@ -301,10 +301,32 @@ function preferenceReason(row,prefs) {
   return '符合偏好：'+[prefs.regions.length ? '縣市 '+row.region : '',
     prefs.types.length ? '類別 '+row.type : ''].filter(Boolean).join('、');
 }
+function calendarDay(value) {
+  return typeof value==='string' && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) &&
+    dateKey(value)!==null ? value : '';
+}
+function matchesActivityDay(row,day) {
+  // A literal complete date interval can establish its inclusive calendar
+  // days, not that performances occur on every included day.
+  const single=calendarDay(row.date);
+  if (single) return single===day;
+  const span=/^(\d{4}-\d{2}-\d{2})\s*(?:~|〜|至|–|—)\s*(\d{4}-\d{2}-\d{2})$/.exec(row.date);
+  if (span) {
+    const first=calendarDay(span[1]), last=calendarDay(span[2]);
+    return Boolean(first && last && first<=last && first<=day && day<=last);
+  }
+  // When the source supplied timestamps, only use an already qualified
+  // show point; a sale point or arbitrary date-like string is not evidence.
+  const show=row.reminders?.find(point=>point.kind==='show');
+  if (!Number.isSafeInteger(show?.at)) return false;
+  const taiwanMidnight=dateKey(day);
+  return show.at>=taiwanMidnight && show.at<taiwanMidnight+24*60*60*1000;
+}
 function previewRows(rows,filters,persona) {
   const q=clean(filters.query,100).toLocaleLowerCase('zh-TW');
   return rows.filter(r=>
     (!filters.region||r.region===filters.region)&&(!filters.type||r.type===filters.type)&&
+    (!filters.day || matchesActivityDay(r,filters.day))&&
     (filters.price==='free' ? r.priceFrom===0 : filters.price==='paid' ? r.priceFrom>0 : filters.price==='unknown' ? r.priceFrom===null : true)&&
     (!filters.favorites||isOwn(persona.favorites,r.id))&&(!filters.unread||!isOwn(persona.read,r.id))&&
     (filters.onlyMatching!==true||preferred(r,persona.prefs))&&
@@ -517,7 +539,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   const node = id => document.getElementById('v3-local-'+id);
   let db, work = Promise.resolve(), opened = false, snapshot, dirty = false, bound=false;
   let observation=0, fencedThrough=0, proof, timer, clockBlocked=false;
-  const browseFacets={region:'',type:''};
+  const browseFacets={region:'',type:'',day:''};
   let facetVersion, availableFacets={region:[],type:[]};
   let missingFavoritesLimit=25;
   const bootWall=clock(),bootMono=mono();
@@ -592,6 +614,8 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     }
     for (const key of ['region','type']) node('filter-'+key).value=browseFacets[key];
     node('clear-facets').hidden=!(browseFacets.region||browseFacets.type);
+    node('filter-day').value=browseFacets.day;
+    node('clear-day').hidden=!browseFacets.day;
   }
   const selections = id => Array.from(node(id).selectedOptions, x=>x.value);
   const fmt = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'});
@@ -937,6 +961,16 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
             if (snapshot) render();
           });
         }
+        const day=node('filter-day');
+        day.addEventListener('change',()=>{
+          if (!day.value || calendarDay(day.value)) browseFacets.day=day.value;
+          if (snapshot) render();
+        });
+        node('clear-day').addEventListener('click',()=>{
+          browseFacets.day='';
+          if (snapshot) render();
+          day.focus?.();
+        });
         node('clear-facets').addEventListener('click',()=>{
           browseFacets.region=browseFacets.type='';
           if (snapshot) {
@@ -1028,9 +1062,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-15";
-  const htmlSha = "297609fa4fe0e8be606276e2f2fbbaddb47a6d96b41aa7342017ff50682a55b9";
-  const jsSha = "6764c0339696ff04990c2dd0c67eb151cb77176e4c4407f26093dad9cca9f637";
+  const version = "ER-V3-G04-16";
+  const htmlSha = "5541c3b29205216a0a34ad1a374f9fd3c5e04754172881a59ca91a6c6ee01608";
+  const jsSha = "1eaff8d5226cbced53577bbdc34790e3d76e53a760683fcd2422196e51483b3a";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1048,7 +1082,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11','pwa-freshness.js?v3_offline_worker=ER-V3-G04-12',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13','pwa-freshness.js?v3_offline_worker=ER-V3-G04-14'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13','pwa-freshness.js?v3_offline_worker=ER-V3-G04-14',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-15'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -1063,7 +1098,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
     "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-match-help",
     "v3-local-clear-match","v3-local-rows","v3-local-filter-region","v3-local-filter-type","v3-local-clear-facets",
-    "v3-local-facet-help","v3-local-missing-favorites","v3-local-missing-favorites-list",
+    "v3-local-facet-help","v3-local-filter-day","v3-local-clear-day","v3-local-filter-day-help","v3-local-missing-favorites","v3-local-missing-favorites-list",
     "v3-local-more-missing-favorites","v3-local-paused-reminders","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
   async function digest(text) {
     const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));

@@ -740,6 +740,68 @@ async function testLocalDiscoveryFacets(html) {
   console.log("PASS V3_G04_LOCAL_REGION_AND_CATEGORY_FACETS_NODE_MODEL");
 }
 
+async function testLocalCalendarDay(html) {
+  const {bindLocalPanel,openDB,getLocal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  assert.match(html,/<input type="date" id="v3-local-filter-day"/);
+  const row=(id,date,location="臺北市")=>({source_event_id:id,platform:"fixture",title:id,location,date,
+    url:"https://example.invalid/"+id,scraped_at:"2026-12-14T01:00:00+08:00"});
+  const exact=row("qualified-show","2027-01-06T16:00:00Z");
+  exact.published=true;exact.formal_field_pass=true;
+  exact._formal_field_evidence={date:{role:"EVENT_SHOW_START",decision:"ACCEPTED",source:exact.url,
+    source_url:exact.url,event_id:exact.source_event_id,value:exact.date,observed_at:exact.scraped_at}};
+  const sale=row("sale-only","2027-01-06T16:00:00Z");
+  sale.published=true;sale.formal_field_pass=true;sale.golden_accepted=true;
+  sale.detail_evidence=[{role:"SALE_START",decision:"GOLDEN_ACCEPTED",source:sale.url,
+    event_id:sale.source_event_id,value:sale.date,observed_at:sale.scraped_at}];
+  const data=[row("range","2027-01-06 至 2027-01-08"),row("date","2027-01-07"),
+    row("elsewhere","2027-01-07","新北市"),row("reversed","2027-01-08 ~ 2027-01-06"),
+    row("open-ended","2027-01-06 起"),row("invalid","2027-02-30"),row("unknown",""),
+    row("unqualified","2027-01-07T00:00:00+08:00"),exact,sale];
+  const deny=()=>assert.fail("calendar filtering must not trigger fetch or reminders");
+  const factory=testFactory(),db=await openDB(factory);
+  const mount=()=>{
+    const {context}=browserContext(makeClock(),deny);
+    return {node:id=>context.document.getElementById("v3-local-"+id),
+      panel:bindLocalPanel(context.document,{factory,crypto:webcrypto,arm:deny})};
+  };
+  const {node,panel}=mount();
+  const titles=(lookup=node)=>lookup("rows").children.map(article=>article.children[0].textContent).sort();
+  const choose=value=>{node("filter-day").value=value;node("filter-day").listeners.change();};
+  await panel.activate(data,()=>"",()=>true,{epoch:1,wall:Date.now(),mono:0});
+  const initial=await getLocal(db);
+  assert.equal(titles().length,data.length);
+  assert.equal(node("clear-day").hidden,true);
+  choose("2027-01-07");
+  assert.deepEqual(titles(),["date","elsewhere","qualified-show","range"]);
+  choose("2027-01-06");
+  assert.deepEqual(titles(),["range"],"UTC timestamp at Taiwan midnight does not match its UTC calendar date");
+  choose("2027-01-08");
+  assert.deepEqual(titles(),["range"],"complete range ends inclusively");
+  choose("2027-01-09");
+  assert.deepEqual(titles(),[]);
+  choose("2027-02-30");
+  assert.equal(node("filter-day").value,"2027-01-09","invalid filter must not silently broaden results");
+  choose("2027-01-07");
+  const region=node("filter-region");
+  region.value="臺北市";region.listeners.change();
+  assert.deepEqual(titles(),["date","qualified-show","range"]);
+  node("search").value="qualified";node("search").listeners.input();
+  let focused=false;node("filter-day").focus=()=>{focused=true;};
+  node("clear-day").listeners.click();
+  assert.equal(focused,true);
+  assert.equal(region.value,"臺北市");
+  assert.deepEqual(titles(),["qualified-show","unqualified"]);
+  assert.deepEqual(await getLocal(db),initial);
+  choose("2027-01-07");
+  const cold=mount();
+  await cold.panel.activate(null,()=>"");
+  assert.equal(cold.node("filter-day").value,"");
+  assert.equal(titles(cold.node).length,data.length);
+  assert.deepEqual(await getLocal(db),initial);
+  console.log("PASS V3_G04_TAIWAN_ACTIVITY_CALENDAR_DAY_NODE_MODEL");
+}
+
 async function testLocalPreferenceReasons(html) {
   const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
   const {webcrypto}=require("node:crypto");
@@ -1553,6 +1615,7 @@ async function main() {
   await testMissingFavoriteShelf(html);
   await testLocalPreferenceReasons(html);
   await testLocalDiscoveryFacets(html);
+  await testLocalCalendarDay(html);
   await testOfflineActivityDetails();
   await testUnreadNoticeInbox(html);
   await testLocalDueReminders();
