@@ -5288,20 +5288,35 @@ _MOBILE_LKG_PREVIEW_FILTER = r"""(() => {
     version: card.dataset.version,
     source: card.dataset.source,
     change: card.dataset.change,
+    event: card.dataset.event,
   }));
+  const delta = [...document.querySelectorAll("#review-delta tbody > tr")];
+  const table = get("review-delta"), deltaEmpty = get("review-delta-empty");
   const apply = () => {
     const words = normalize(query.value).split(/\s+/u).filter(Boolean);
     let shown = 0;
+    const visibleEvents = new Set();
     for (const row of rows) {
       const match = (!version.value || row.version === version.value)
         && (!source.value || row.source === source.value)
         && (!change.value || row.change === change.value)
         && words.every((word) => row.text.includes(word));
       row.card.hidden = !match;
-      if (match) shown++;
+      if (match) {
+        shown++;
+        visibleEvents.add(row.event);
+      }
     }
     count.textContent = `顯示 ${shown} / ${rows.length} 筆候選版本`;
     empty.hidden = shown !== 0;
+    let shownDifferences = 0;
+    for (const row of delta) {
+      row.hidden = !visibleEvents.has(row.dataset.event);
+      if (!row.hidden) shownDifferences++;
+    }
+    table.hidden = shownDifferences === 0;
+    deltaEmpty.hidden = shownDifferences !== 0;
+    deltaEmpty.textContent = shown ? "目前顯示的活動沒有欄位差異。" : "沒有符合篩選的活動可比較。";
   };
   query.addEventListener("input", apply);
   version.addEventListener("change", apply);
@@ -5334,19 +5349,20 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     delta=[]
     change_by_id={}
     change_labels={"added":"新增","removed":"移除","changed":"欄位變動","unchanged":"無欄位變動"}
-    for ident in sorted(left.keys() | right.keys()):
+    event_tokens={ident:str(index) for index,ident in enumerate(sorted(left.keys() | right.keys()),1)}
+    for ident,token in event_tokens.items():
         previous,latest=left.get(ident),right.get(ident)
         if previous is None or latest is None:
             kind="added" if previous is None else "removed"
             change_by_id[ident]=(kind,[])
-            delta.append(f'<tr><th scope="row">{esc(ident)} · {change_labels[kind]}</th>'
+            delta.append(f'<tr data-event="{token}"><th scope="row">{esc(ident)} · {change_labels[kind]}</th>'
                          f'<td>{esc(previous["title"]) if previous else "—"}</td>'
                          f'<td>{esc(latest["title"]) if latest else "—"}</td></tr>')
             continue
         changed_fields=[key for key in labels if previous[key]!=latest[key]]
         change_by_id[ident]=("changed" if changed_fields else "unchanged",changed_fields)
         prefix=f"{esc(ident)} · " if batch else ""
-        delta.extend(f'<tr><th scope="row">{prefix}{labels[k]}</th><td>{esc(previous[k])}</td>'
+        delta.extend(f'<tr data-event="{token}"><th scope="row">{prefix}{labels[k]}</th><td>{esc(previous[k])}</td>'
                      f'<td>{esc(latest[k])}</td></tr>'
                      for k in changed_fields)
     captions={"prior":"前版","current":"目前版"}
@@ -5360,7 +5376,8 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
         ribbon=captions[version]+(" · 輸出時選取" if logical_selection==version else "")
         kind,fields=change_by_id[item["source_event_id"]]
         change_caption=change_labels[kind]+("："+"、".join(labels[key] for key in fields) if fields else "")
-        cards.append(f'<article data-version="{version}" data-source="{sources[item["platform"]]}" data-change="{kind}">'
+        cards.append(f'<article data-version="{version}" data-source="{sources[item["platform"]]}" data-change="{kind}" '
+                     f'data-event="{event_tokens[item["source_event_id"]]}">'
                      f'<span class="tag">{ribbon}</span><h3>{esc(item["title"])}</h3>'
                      f'<p class="change-caption">{esc(change_caption)}</p>'
                      f'<dl><dt>來源</dt><dd>{esc(item["platform"])}（{esc(item["source_event_id"])}）</dd>'
@@ -5387,6 +5404,8 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     script_pin=base64.b64encode(hashlib.sha256(controller.encode("utf-8")).digest()).decode("ascii")
     policy=("default-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; "
             f"script-src 'sha256-{script_pin}'; form-action 'none'; base-uri 'none'")
+    table_hidden="" if delta else " hidden"
+    delta_empty_hidden=" hidden" if delta else ""
     return ('<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
@@ -5402,7 +5421,7 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
             '<p class="notice"><strong>合成資料・未發布（HOLD）。</strong>'
             '僅反映產生頁面時的本機選取，不是正式活動、票務或可執行回復介面。</p>'
             f'<section><h2>選取：{selected_caption}</h2>'
-            '<p>這是輸出時的 LKG 選取。篩選只改變下方可見的版本，不會回復或寫入資料。</p>'
+            '<p>這是輸出時的 LKG 選取。篩選只改變下方可見的活動與比較，不會回復或寫入資料。</p>'
             '<div id="review-filters" class="filter-grid" hidden>'
             '<label>搜尋活動名稱或場地<input id="review-query" type="search" autocomplete="off"></label>'
             '<label>版本<select id="review-version"><option value="">全部版本</option>'
@@ -5416,7 +5435,10 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
             '<p id="review-empty" hidden>找不到符合的候選版本。請更換關鍵字或清除篩選。</p>'
             '<noscript><p>未啟用本機篩選，仍可查看下方兩個版本和欄位差異。</p></noscript>'
             f'<div id="review-cards" class="cards">{"".join(cards)}</div></section>'
-            '<section><h2>前版與目前版的差異</h2><table><thead><tr><th scope="col">欄位</th>'
+            '<section><h2>前版與目前版的差異</h2>'
+            '<p>符合篩選的活動會保留前後兩版的比較，即使只顯示其中一版。</p>'
+            f'<p id="review-delta-empty" role="status"{delta_empty_hidden}>目前顯示的活動沒有欄位差異。</p>'
+            f'<table id="review-delta"{table_hidden}><thead><tr><th scope="col">欄位</th>'
             '<th scope="col">前版</th><th scope="col">目前版</th></tr></thead>'
             f'<tbody>{"".join(delta)}</tbody></table></section>'
             f'<details><summary>查看版本校驗值</summary><dl>{fingerprints}</dl></details>'

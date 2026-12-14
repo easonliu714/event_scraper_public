@@ -3604,8 +3604,57 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(report.count('class="change-caption">欄位變動：場地、起日、迄日'),2)
             self.assertEqual(report.count('data-change="changed"'),2)
             self.assertEqual(report.count('data-change="unchanged"'),2)
-            self.assertRegex(report,r'data-version="current" data-source="1" data-change="added">.*SYNTHETIC-3')
-            self.assertRegex(report,r'data-version="prior" data-source="1" data-change="removed">.*SYNTHETIC-2')
+            # Exercise the actual SQLite CLI preview controller and generated event bindings.
+            import re
+            import shutil
+            current_script=re.search(r"<script>(.*?)</script>",report,re.S).group(1)
+            cards=re.findall(r'<article data-version="([^"]+)" data-source="([^"]+)" data-change="([^"]+)" data-event="([^"]+)">',report)
+            differences=re.findall(r'<tr data-event="([^"]+)">',report)
+            self.assertEqual(differences,["1","1","1","2","3"])
+            if node:=shutil.which("node"):
+                model=r"""
+                const assert = require("node:assert/strict"), vm = require("node:vm");
+                const raw = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+                const el = () => ({value:"", hidden:true, listeners:{},
+                  addEventListener(name,callback){this.listeners[name]=callback;}, focus(){}});
+                const ids = {};
+                const get = (id) => ids[id] ||= el();
+                const cards = raw.cards.map(([version,source,change,event]) => ({
+                  hidden:false, dataset:{version,source,change,event},
+                  querySelector:() => ({textContent:"活動"}),
+                }));
+                const rows = raw.differences.map(event => ({hidden:false,dataset:{event}}));
+                const document = {getElementById:get,querySelectorAll:(name) => {
+                  assert.ok(["#review-cards > article","#review-delta tbody > tr"].includes(name));
+                  return name.startsWith("#review-cards") ? cards : rows;
+                }};
+                vm.runInNewContext(raw.script,{document,window:el()},{timeout:1000});
+                const visible = () => rows.filter(row => !row.hidden).map(row => row.dataset.event);
+                assert.deepEqual(visible(),["1","1","1","2","3"]);
+                get("review-version").value="prior";
+                get("review-version").listeners.change();
+                assert.deepEqual(visible(),["1","1","1","2"]);
+                get("review-change").value="changed";
+                get("review-change").listeners.change();
+                assert.deepEqual(visible(),["1","1","1"]);
+                get("review-change").value="unchanged";
+                get("review-change").listeners.change();
+                assert.deepEqual(visible(),[]);
+                assert.equal(get("review-delta").hidden,true);
+                assert.equal(get("review-delta-empty").textContent,"目前顯示的活動沒有欄位差異。");
+                get("review-change").value="added";
+                get("review-change").listeners.change();
+                assert.deepEqual(visible(),[]);
+                assert.equal(get("review-delta-empty").textContent,"沒有符合篩選的活動可比較。");
+                get("review-reset").listeners.click();
+                assert.deepEqual(visible(),["1","1","1","2","3"]);
+                """
+                checked=subprocess.run([node,"-e",model],input=json.dumps({
+                  "script":current_script,"cards":cards,"differences":differences
+                }),capture_output=True,text=True,timeout=8)
+                self.assertEqual(checked.returncode,0,checked.stderr)
+            self.assertRegex(report,r'data-version="current" data-source="1" data-change="added" data-event="3">.*SYNTHETIC-3')
+            self.assertRegex(report,r'data-version="prior" data-source="1" data-change="removed" data-event="2">.*SYNTHETIC-2')
             current_handoff=candidate.parent/"eventradar-v3-g03-pwa-handoff-current.zip"
             prior_handoff=candidate.parent/"eventradar-v3-g03-pwa-handoff-prior.zip"
             def handoff(state_pin,path,manifest_pin=mfpin):
@@ -4000,8 +4049,8 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertIn("<noscript>",html)
             self.assertIn('<p id="review-count" role="status" aria-atomic="true">顯示 2 / 2 筆候選版本',html)
             self.assertEqual(html.count('<article data-version='),2)
-            self.assertIn('<article data-version="current" data-source="1" data-change="changed">',html)
-            self.assertIn('<article data-version="prior" data-source="1" data-change="changed">',html)
+            self.assertIn('<article data-version="current" data-source="1" data-change="changed" data-event="1">',html)
+            self.assertIn('<article data-version="prior" data-source="1" data-change="changed" data-event="1">',html)
             self.assertEqual(html.count("未知／未知"),2)
             self.assertEqual(html.count("待驗（HOLD）"),2)
             self.assertIn(f'<option value="1">{new["platform"]}</option>',html)
@@ -4018,20 +4067,22 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
                   addEventListener(name, fn) { this.listeners[name] = fn; },
                   focus() { this.focused = true; },
                 });
-                const ids = Object.fromEntries(["filters","query","version","source","change","reset","count","empty"]
+                const ids = Object.fromEntries(["filters","query","version","source","change","reset","count","empty","delta","delta-empty"]
                   .map((key) => ["review-" + key, el()]));
                 const [query, version, source, change, reset, count, empty, controls] =
                   ["query","version","source","change","reset","count","empty","filters"].map((key) => ids["review-" + key]);
                 const rows = entries.map(([version, title, venue]) => ({
-                  hidden: false, dataset: {version, source:"1", change:"changed"},
+                  hidden: false, dataset: {version, source:"1", change:"changed", event:"1"},
                   querySelector(selector) {
                     assert.ok(["h3",".venue"].includes(selector));
                     return {textContent: selector === "h3" ? title : venue};
                   },
                 }));
+                const delta = [{hidden: false, dataset: {event:"1"}}];
                 const document = {
                   getElementById: (key) => ids[key],
                   querySelectorAll: (selector) => {
+                    if (selector === "#review-delta tbody > tr") return delta;
                     assert.equal(selector, "#review-cards > article");
                     return rows;
                   },
@@ -4043,6 +4094,10 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
                   const length = visible ? visible.split(",").length : 0;
                   assert.equal(count.textContent, `顯示 ${length} / 2 筆候選版本`);
                   assert.equal(empty.hidden, length !== 0);
+                  assert.equal(ids["review-delta"].hidden, length === 0);
+                  assert.equal(ids["review-delta-empty"].hidden, length !== 0);
+                  assert.equal(delta[0].hidden, length === 0);
+                  if (!length) assert.equal(ids["review-delta-empty"].textContent, "沒有符合篩選的活動可比較。");
                 };
                 assert.equal(controls.hidden, false);
                 expect("current,prior");
