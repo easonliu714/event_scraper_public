@@ -5802,3 +5802,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - 兩個既有 Core/Test 檔；136 項本機測試及自然 exact-head CI 49317066520／job 151749870899 成功。獨立以 GitHub 原件驗證 renderer/JavaScript 11/11（前版 2/11），並取得 Artifact 16767821790 原始 ZIP 4,491 B，核對 CRC 和兩個 manifest 雜湊。Artifact 僅證明歷史 REVIEW 離線重啟，非手機實機或新來源。
 - 雙 Agent 試行：2026-12-13 15:02:40 UTC 至 2026-12-14 15:02:40 UTC（不含結束邊界），24 個有紀錄時槽。22 次 Draft 持久交付均有獨立工程驗證，另有 1 套通過其隔離範圍的工具包（後續 Android 啟動實測失敗，另列），1 槽受阻未交付。實質推進 23/24，未達 100%；保留 8 個中途 HOLD 或失敗候選，無連續兩槽零施工。既有 Checkpoint 恢復與平台 Run ID／程序崩潰恢復不是同一證據；缺平台 Run ID 不補造。驗證者為邏輯唯讀，未證明帳戶權限隔離或持久雙 Agent；未新增費用或 Writer。
 - 唯一工程 Writer 原時槽繼續；試行分母不延長。實機與正式手機來源權威仍 HOLD；政府 Open Data 仍 `NOT_ACTIVE`。維持 `NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION`。
+
+
+### 2026-12-15 00:02（台北）｜V3-G04 本機收藏跨分頁一致性
+- #249 `cce7d559c4d0cf7b56be94a2da2f5595f95b5887`，CP 7705320292。舊分頁按「收藏」時，在同一 IndexedDB 交易核對活動是否仍在目前快照。若另一分頁已更新並移除該活動，不會留下未命名的收藏；改讀最新本機快照並顯示未加入。仍存在的活動可正常收藏，重新離線開啟仍保留；已收藏但後來離開快照的既有紀錄不受影響。
+- 三個既有 Source/Test 檔、21 個 Node 套件通過；自然 exact-head CI 49329697182／job 151795131300 成功。獨立回放 GitHub 精確版本，驗證舊分頁拒絕交易零寫入、成功收藏、重新開啟、v19/v18 離線相容。Artifact 16775757828 原始 ZIP 1,261 B 已核對 CRC、SHA-256 與七項清冊雜湊。僅候選模型，非原生瀏覽器／Android 驗收。
+- NEXT_ACTION：保持熟悉的唯一工程 Writer，續做允許的候選工作。Android 啟動修正版尚未經實際瀏覽器預驗，正式取證／發布未放行；`NOT_ACTIVE`、`NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION` 不變。
