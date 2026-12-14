@@ -506,6 +506,85 @@ async function testLocalSortControl(html) {
   console.log("PASS V3_G04_LOCAL_SORT_CHOOSER_PERSISTENCE_ABORT_AND_OFFLINE");
 }
 
+async function testLocalDiscoveryFacets(html) {
+  const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  assert.match(html,/<label>篩選縣市 <select id="v3-local-filter-region"/);
+  assert.match(html,/<label>篩選類別 <select id="v3-local-filter-type"/);
+  assert.match(html,/<button id="v3-local-clear-facets" type="button" hidden>清除縣市與類別篩選<\/button>/);
+  const factory=testFactory(), db=await openDB(factory);
+  await savePersonal(db,{type:"prefs",values:{regions:["新北市"],types:["展覽"],notices:false}});
+  await savePersonal(db,{type:"sort",value:"title"});
+  const row=(id,title,location,type,day="01")=>({source_event_id:id,platform:"fixture",
+    url:"https://example.invalid/"+id,title,location,type,
+    date:"2027-02-"+day,scraped_at:"2026-12-14T00:00:00+08:00"});
+  const items=[row("a","A 展覽","臺北市","展覽","03"),row("b","B 演出","臺北市","演出"),
+    row("c","C 展覽","新北市","展覽"),row("d","D 未知縣市","","展覽"),
+    row("e","E 未知類別","臺北市","未標示"),row("f","F 展覽講座","臺北市","展覽講座"),
+    row("g","G 展覽","台北市","展覽","02")];
+  const denied=()=>assert.fail("discovery facets may neither fetch nor arm a timer");
+  const mount=()=>{
+    const {context}=browserContext(makeClock(),denied);
+    return {node:id=>context.document.getElementById("v3-local-"+id),
+      panel:bindLocalPanel(context.document,{factory,crypto:webcrypto,arm:denied})};
+  };
+  const {node,panel}=mount();
+  const titles=(lookup=node)=>lookup("rows").children.map(article=>article.children[0].textContent);
+  const choose=(id,value)=>{
+    const facet=node("filter-"+id);
+    facet.value=value;
+    facet.listeners.change();
+  };
+  const values=id=>node("filter-"+id).children.map(option=>option.value);
+  const wall=Date.now();
+  await panel.activate(items,()=>"",null,{epoch:1,wall,mono:0});
+  const baseline=await getLocal(db);
+  assert.equal(titles().length,7,"unknown rows are visible by default");
+  assert.deepEqual(values("region"),["","臺北市","新北市"]);
+  assert.deepEqual(new Set(values("type")),new Set(["","展覽","演出","展覽講座"]));
+  assert.equal(node("clear-facets").hidden,true);
+  choose("region","臺北市");
+  assert.deepEqual(titles(),["A 展覽","B 演出","E 未知類別","F 展覽講座","G 展覽"]);
+  choose("type","展覽");
+  assert.deepEqual(titles(),["A 展覽","G 展覽"],"category is exact and saved title order applies");
+  choose("type","未標示");
+  assert.equal(node("filter-type").value,"展覽","reject unknown/injected change value");
+  const match=node("match");
+  match.checked=true; match.listeners.input();
+  assert.deepEqual(titles(),[],"temporary facets respect the separate stored-preference filter");
+  match.checked=false; match.listeners.input();
+  const search=node("search");
+  search.value="G"; search.listeners.input();
+  assert.deepEqual(titles(),["G 展覽"]);
+  let focused=false;
+  node("filter-region").focus=()=>{focused=true;};
+  node("clear-facets").listeners.click();
+  assert.equal(focused,true);
+  assert.equal(node("clear-facets").hidden,true);
+  assert.equal(search.value,"G");
+  assert.deepEqual(titles(),["G 展覽"]);
+  assert.deepEqual(await getLocal(db),baseline,"no catalog, preference, mark, or notice mutation");
+  search.value=""; search.listeners.input();
+  choose("region","臺北市"); choose("type","演出");
+  assert.deepEqual(titles(),["B 演出"]);
+  await panel.observe([{...items[2],scraped_at:"2026-12-14T00:00:01+08:00"}],()=>"",null,{epoch:2,wall:wall+1,mono:1});
+  assert.deepEqual(titles(),[],"refresh never silently clears a removed selection");
+  assert.equal(node("filter-region").value,"臺北市");
+  assert.equal(node("filter-type").children.find(option=>option.value==="演出").textContent,"演出（本版無資料）");
+  choose("type","");
+  assert.deepEqual(values("type"),["","展覽"],"changing away removes the stale option");
+  node("clear-facets").listeners.click();
+  assert.deepEqual(titles(),["C 展覽"]);
+  choose("region","新北市");
+  const cold=mount();
+  await cold.panel.activate(null,()=>"");
+  assert.equal(cold.node("filter-region").value,"");
+  assert.equal(cold.node("filter-type").value,"");
+  assert.deepEqual(titles(cold.node),["C 展覽"],"new offline panel uses stored snapshot, not prior tab filters");
+  assert.deepEqual((await getLocal(db)).persona,baseline.persona);
+  console.log("PASS V3_G04_LOCAL_REGION_AND_CATEGORY_FACETS_NODE_MODEL");
+}
+
 async function testLocalPreferenceReasons(html) {
   const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
   const {webcrypto}=require("node:crypto");
@@ -899,7 +978,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-9";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-10";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1288,6 +1367,7 @@ async function main() {
   await testLocalV3();
   await testLocalSortControl(html);
   await testLocalPreferenceReasons(html);
+  await testLocalDiscoveryFacets(html);
   await testUnreadNoticeInbox(html);
   await testLocalDueReminders();
   await testOfflineColdShell(html,js);

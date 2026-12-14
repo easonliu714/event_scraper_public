@@ -464,6 +464,8 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   const node = id => document.getElementById('v3-local-'+id);
   let db, work = Promise.resolve(), opened = false, snapshot, dirty = false, bound=false;
   let observation=0, fencedThrough=0, proof, timer, clockBlocked=false;
+  const browseFacets={region:'',type:''};
+  let facetVersion, availableFacets={region:[],type:[]};
   const bootWall=clock(),bootMono=mono();
   const status = message => { node('status').textContent = message; };
   // Serialize callback ordering within this tab, not at the cost of blocking
@@ -485,6 +487,34 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       option.selected=selected.includes(value);
       return option;
     }));
+  }
+  const facetLabels={region:'不限縣市',type:'不限類別'};
+  function renderFacets(catalog) {
+    const version=catalog?.version??null;
+    if (version!==facetVersion) {
+      facetVersion=version;
+      const regions=new Set(), types=new Set();
+      for (const row of catalog?.rows??[]) {
+        regions.add(row.region);
+        if (knownCategory(row.type)) types.add(row.type);
+      }
+      availableFacets={region:REGIONS.filter(city=>regions.has(city)),
+        type:[...types].sort((a,b)=>a.localeCompare(b,'zh-TW')||collate(a,b))};
+      for (const key of ['region','type']) {
+        const values=availableFacets[key], selected=browseFacets[key];
+        const entries=[['',facetLabels[key]],...values.map(value=>[value,value])];
+        // An atomic refresh may remove a selected label. Keep the filter active
+        // until the user clears it, rather than silently broadening results.
+        if (selected && !values.includes(selected)) entries.push([selected,selected+'（本版無資料）']);
+        node('filter-'+key).replaceChildren(...entries.map(([value,label])=>{
+          const option=element('option',label);
+          option.value=value;
+          return option;
+        }));
+      }
+    }
+    for (const key of ['region','type']) node('filter-'+key).value=browseFacets[key];
+    node('clear-facets').hidden=!(browseFacets.region||browseFacets.type);
   }
   const selections = id => Array.from(node(id).selectedOptions, x=>x.value);
   const fmt = new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',dateStyle:'medium',timeStyle:'short'});
@@ -608,10 +638,11 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     const sort=sortOrder(persona.prefs.sort);
     node('sort').value=sort;
     const rows=catalog?.rows??[];
+    renderFacets(catalog);
     const onlyMatching=node('match').checked;
     const list=previewRows(rows,{
       query:node('search').value,price:node('price').value,favorites:node('favorite').checked,
-      unread:node('unread').checked,onlyMatching,sort
+      unread:node('unread').checked,onlyMatching,sort,...browseFacets
     },persona);
     node('count').textContent=catalog ? `符合 ${list.length} 筆（最多顯示 50 筆）` : '尚未建立本機快照。';
     const saved=persona.prefs;
@@ -753,6 +784,26 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         bound=true;
         for (const id of ['search','price','favorite','unread','match'])
           node(id).addEventListener('input',()=>{ if (snapshot) render(); });
+        for (const key of ['region','type']) {
+          const select=node('filter-'+key);
+          select.addEventListener('change',()=>{
+            const value=select.value;
+            if (value!==browseFacets[key] && (!value || availableFacets[key].includes(value))) {
+              if (browseFacets[key] && !availableFacets[key].includes(browseFacets[key])) facetVersion=undefined;
+              browseFacets[key]=value;
+            }
+            if (snapshot) render();
+          });
+        }
+        node('clear-facets').addEventListener('click',()=>{
+          browseFacets.region=browseFacets.type='';
+          if (snapshot) {
+            // Drop any now-cleared stale option immediately.
+            facetVersion=undefined;
+            render();
+          }
+          node('filter-region').focus?.();
+        });
         node('sort').addEventListener('change',()=>saveOrder(node('sort').value));
         node('inbox-filter').addEventListener('change',()=>{
           if (snapshot) renderInbox(snapshot.persona);
@@ -827,9 +878,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-10";
-  const htmlSha = "faceecb556df9396d6ffddca4a54c9e78bd03532b8c2ffedc290ae9d8ab56a23";
-  const jsSha = "39738ba5a2b2eb9943dc39b050c5f8c5239e526445491e10746d951ee3d9da88";
+  const version = "ER-V3-G04-11";
+  const htmlSha = "25884b2a3b0c1d28acdf80d9ae9a76dc3bc8d1306e7be4ea8e2aa565a6049aee";
+  const jsSha = "7856049fb71c130de2fc4d69367ea2d390b3d6e204b1842051ccd36b9f99b02c";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -845,7 +896,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -859,7 +910,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const normalizedPin = 'const jsSha = "'+'0'.repeat(64)+'";';
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
     "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-match-help",
-    "v3-local-clear-match","v3-local-rows","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
+    "v3-local-clear-match","v3-local-rows","v3-local-filter-region","v3-local-filter-type","v3-local-clear-facets",
+    "v3-local-facet-help","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
   async function digest(text) {
     const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
     return Array.from(new Uint8Array(raw), x=>x.toString(16).padStart(2,"0")).join("");
