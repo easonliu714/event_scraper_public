@@ -802,6 +802,79 @@ async function testLocalCalendarDay(html) {
   console.log("PASS V3_G04_TAIWAN_ACTIVITY_CALENDAR_DAY_NODE_MODEL");
 }
 
+async function testLocalResultPages(html) {
+  const {bindLocalPanel,openDB,getLocal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  assert.match(html,/<nav id="v3-local-pages" aria-label="活動結果換頁" hidden>/);
+  assert.match(html,/<button id="v3-local-next-page" type="button" aria-controls="v3-local-rows" disabled>下一頁活動/);
+  const data=Array.from({length:101},(_,i)=>{
+    const id=String(i+1).padStart(3,"0");
+    return {source_event_id:id,platform:"fixture",title:"活動 "+id,location:"臺北市",date:"2027-01-07",
+      description:i>=99?"遠端頁面":"",scraped_at:"2026-12-14T00:00:00+08:00",url:"https://example.invalid/"+id};
+  });
+  const factory=testFactory(),db=await openDB(factory);
+  const deny=()=>assert.fail("results paging must not fetch or arm reminders");
+  const mount=()=>{
+    const {context}=browserContext(makeClock(),deny);
+    return {node:id=>context.document.getElementById("v3-local-"+id),
+      panel:bindLocalPanel(context.document,{factory,crypto:webcrypto,arm:deny})};
+  };
+  const ids=node=>node("rows").children.map(article=>article.children[0].textContent.split(" ")[1]);
+  const ends=node=>[ids(node).length,ids(node).at(0),ids(node).at(-1)];
+  const {node,panel}=mount();
+  const selectPage=(lookup,id)=>lookup(id).listeners.click();
+  let focused=0;
+  node("count").focus=()=>{focused++;};
+  await panel.activate(data,()=>"",()=>false,{epoch:1,wall:Date.now(),mono:0});
+  const baseline=await getLocal(db);
+  assert.deepEqual(ends(node),[50,"001","050"]);
+  assert.equal(node("count").textContent,"符合 101 筆｜顯示第 1–50 筆");
+  assert.equal(node("pages").hidden,false);
+  assert.equal(node("previous-page").disabled,true);
+  selectPage(node,"previous-page");
+  assert.equal(focused,0);
+  selectPage(node,"next-page");
+  assert.deepEqual(ends(node),[50,"051","100"]);
+  assert.equal(node("count").textContent,"符合 101 筆｜顯示第 51–100 筆");
+  selectPage(node,"next-page");
+  assert.deepEqual(ends(node),[1,"101","101"]);
+  assert.equal(node("next-page").disabled,true);
+  selectPage(node,"next-page");
+  assert.equal(focused,2);
+  assert.deepEqual(ends(node),[1,"101","101"]);
+  selectPage(node,"previous-page");
+  assert.deepEqual(ends(node),[50,"051","100"]);
+  node("search").value="遠端頁面";
+  node("search").listeners.input();
+  assert.deepEqual(ids(node),["100","101"]);
+  assert.equal(node("count").textContent,"符合 2 筆｜顯示第 1–2 筆");
+  assert.equal(node("pages").hidden,true);
+  node("search").value="無符合活動";
+  node("search").listeners.input();
+  assert.equal(node("count").textContent,"符合 0 筆");
+  assert.equal(node("pages").hidden,true);
+  node("search").value="";
+  node("search").listeners.input();
+  assert.deepEqual(ends(node),[50,"001","050"]);
+  selectPage(node,"next-page");
+  assert.deepEqual(await getLocal(db),baseline,"temporary browsing must not change durable data");
+  const cold=mount();
+  await cold.panel.activate(null,()=>"");
+  assert.deepEqual(ends(cold.node),[50,"001","050"],"new offline tab starts at the first page");
+  selectPage(cold.node,"next-page");
+  selectPage(cold.node,"next-page");
+  assert.deepEqual(ids(cold.node),["101"],"same stored snapshot exposes row 101 offline");
+  assert.deepEqual(await getLocal(db),baseline);
+  await panel.observe(data.slice(0,75).map(row=>({...row,scraped_at:"2026-12-14T00:00:01+08:00"})),()=>"",()=>false,{epoch:2,wall:Date.now(),mono:0});
+  assert.deepEqual(ends(node),[50,"001","050"],"new committed snapshot resets to page one");
+  selectPage(node,"next-page");
+  assert.deepEqual(ends(node),[25,"051","075"]);
+  await panel.observe([data[0],data[0]],()=>"",()=>false,{epoch:3,wall:Date.now(),mono:0});
+  assert.deepEqual(ends(node),[25,"051","075"],"rejected update leaves the current page and LKG intact");
+  assert.equal((await getLocal(db)).catalog.rows.length,75);
+  console.log("PASS V3_G04_LOCAL_RESULT_PAGINATION_OFFLINE_LKG");
+}
+
 async function testLocalPreferenceReasons(html) {
   const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
   const {webcrypto}=require("node:crypto");
@@ -1616,6 +1689,7 @@ async function main() {
   await testLocalPreferenceReasons(html);
   await testLocalDiscoveryFacets(html);
   await testLocalCalendarDay(html);
+  await testLocalResultPages(html);
   await testOfflineActivityDetails();
   await testUnreadNoticeInbox(html);
   await testLocalDueReminders();

@@ -542,6 +542,8 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   const browseFacets={region:'',type:'',day:''};
   let facetVersion, availableFacets={region:[],type:[]};
   let missingFavoritesLimit=25;
+  const pageSize=50;
+  let page=0, lastPage=0, pageContext;
   const bootWall=clock(),bootMono=mono();
   const status = message => { node('status').textContent = message; };
   // Serialize callback ordering within this tab, not at the cost of blocking
@@ -792,11 +794,23 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     renderFacets(catalog);
     renderMissingFavorites(catalog,persona);
     const onlyMatching=node('match').checked;
-    const list=previewRows(rows,{
+    const filters={
       query:node('search').value,price:node('price').value,favorites:node('favorite').checked,
       unread:node('unread').checked,onlyMatching,sort,...browseFacets
-    },persona);
-    node('count').textContent=catalog ? `符合 ${list.length} 筆（最多顯示 50 筆）` : '尚未建立本機快照。';
+    };
+    const context=JSON.stringify([catalog?.version??null,{...filters,
+      query:clean(filters.query,100).toLocaleLowerCase('zh-TW')}]);
+    if (pageContext!==context) page=0;
+    pageContext=context;
+    const list=previewRows(rows,filters,persona);
+    lastPage=Math.max(0, Math.ceil(list.length/pageSize)-1);
+    page=Math.min(page,lastPage); // Local marks may remove rows without changing the filters.
+    const first=page*pageSize, end=Math.min(first+pageSize,list.length);
+    node('count').textContent=catalog ? (list.length ?
+      `符合 ${list.length} 筆｜顯示第 ${first+1}–${end} 筆` : '符合 0 筆') : '尚未建立本機快照。';
+    node('pages').hidden=lastPage===0;
+    node('previous-page').disabled=page===0;
+    node('next-page').disabled=page===lastPage;
     const saved=persona.prefs;
     let guidance='';
     if (saved.types.length && !saved.types.some(knownCategory)) {
@@ -815,7 +829,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     const rowsNode=node('rows');
     const openDetails=new Set(Array.from(rowsNode.children,article=>activityDisclosures.get(article))
       .filter(prior=>prior?.details.open).map(prior=>prior.id));
-    rowsNode.replaceChildren(...list.slice(0,50).map(row => {
+    rowsNode.replaceChildren(...list.slice(first,end).map(row => {
       const article=document.createElement('article');
       article.append(element('strong',row.title),
         element('p',[row.date,row.location,row.type,row.price || '票價請見正式清單'].filter(Boolean).join('｜')));
@@ -988,6 +1002,14 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
             node('missing-favorites-list').children[offset]?.querySelector?.('button')?.focus();
           }
         });
+        for (const [id,step] of [['previous-page',-1],['next-page',1]]) {
+          node(id).addEventListener('click',()=>{
+            if (!snapshot || page+step<0 || page+step>lastPage) return;
+            page+=step;
+            render();
+            node('count').focus?.();
+          });
+        }
         node('sort').addEventListener('change',()=>saveOrder(node('sort').value));
         node('inbox-filter').addEventListener('change',()=>{
           if (snapshot) renderInbox(snapshot.persona);
@@ -1062,9 +1084,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-16";
-  const htmlSha = "5541c3b29205216a0a34ad1a374f9fd3c5e04754172881a59ca91a6c6ee01608";
-  const jsSha = "1eaff8d5226cbced53577bbdc34790e3d76e53a760683fcd2422196e51483b3a";
+  const version = "ER-V3-G04-17";
+  const htmlSha = "75965eec8ca10d7457978ec3f72b3235fbda0e4884b4cf700c03a393d70ed0d7";
+  const jsSha = "5b69a6618a51013ca7b88c44e2e6deae805be6c39b7c9446696d97a0277f3787";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1083,7 +1105,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11','pwa-freshness.js?v3_offline_worker=ER-V3-G04-12',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13','pwa-freshness.js?v3_offline_worker=ER-V3-G04-14',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-15'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-15','pwa-freshness.js?v3_offline_worker=ER-V3-G04-16'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -1097,7 +1119,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const normalizedPin = 'const jsSha = "'+'0'.repeat(64)+'";';
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
     "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-match-help",
-    "v3-local-clear-match","v3-local-rows","v3-local-filter-region","v3-local-filter-type","v3-local-clear-facets",
+    "v3-local-clear-match","v3-local-rows","v3-local-pages","v3-local-previous-page","v3-local-next-page","v3-local-filter-region","v3-local-filter-type","v3-local-clear-facets",
     "v3-local-facet-help","v3-local-filter-day","v3-local-clear-day","v3-local-filter-day-help","v3-local-missing-favorites","v3-local-missing-favorites-list",
     "v3-local-more-missing-favorites","v3-local-paused-reminders","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
   async function digest(text) {

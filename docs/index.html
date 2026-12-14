@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-16">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-17">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -169,8 +169,12 @@
             <button type="submit">儲存到此手機</button>
         </form>
     </fieldset>
-    <p id="v3-local-count" role="status"></p>
+    <p id="v3-local-count" role="status" tabindex="-1"></p>
     <div id="v3-local-rows"></div>
+    <nav id="v3-local-pages" aria-label="活動結果換頁" hidden>
+      <button id="v3-local-previous-page" type="button" aria-controls="v3-local-rows" disabled>上一頁活動</button>
+      <button id="v3-local-next-page" type="button" aria-controls="v3-local-rows" disabled>下一頁活動</button>
+    </nav>
     <details id="v3-local-missing-favorites" hidden>
       <summary id="v3-local-missing-favorites-heading">目前未收錄的收藏</summary>
       <p>這些收藏不在此瀏覽器目前保存的快照中，不代表活動取消。名稱、日期與縣市僅供辨識，來自先前保存的快照。無法分辨時不提供單筆取消；同一活動再出現仍保留收藏。</p>
