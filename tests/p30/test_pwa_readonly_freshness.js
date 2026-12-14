@@ -506,6 +506,58 @@ async function testLocalSortControl(html) {
   console.log("PASS V3_G04_LOCAL_SORT_CHOOSER_PERSISTENCE_ABORT_AND_OFFLINE");
 }
 
+async function testOfflineActivityDetails() {
+  const {bindLocalPanel,openDB,getLocal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  const factory=testFactory(), db=await openDB(factory);
+  const deny=()=>assert.fail("displaying saved details does not fetch or schedule anything");
+  const mount=()=>{
+    const {context}=browserContext(makeClock(),deny);
+    return {node:id=>context.document.getElementById("v3-local-"+id),
+      panel:bindLocalPanel(context.document,{factory,crypto:webcrypto,arm:deny})};
+  };
+  const a={source_event_id:"a",platform:"fixture",url:"https://example.invalid/a",title:"A event",
+    location:"臺北市測試場地",type:"展覽",date:"2027-01-02T19:30:00+08:00",scraped_at:"2026-12-14T00:00:00+08:00",
+    description:"<b>plain fixture</b>",price:"200",published:true,formal_field_pass:true,golden_accepted:true};
+  a._formal_field_evidence={date:{role:"EVENT_SHOW_START",decision:"ACCEPTED",source:a.url,source_url:a.url,
+    event_id:"a",value:a.date,observed_at:a.scraped_at}};
+  a.detail_evidence=[{role:"SALE_START",decision:"GOLDEN_ACCEPTED",source:a.url,event_id:"a",
+    value:"2027-01-01T12:00:00+08:00",observed_at:a.scraped_at}];
+  const b={source_event_id:"b",platform:"fixture",url:"https://example.invalid/b",title:"B event",date:"2027-01-03",
+    price:"免費",published:true,formal_field_pass:false,detail_evidence:a.detail_evidence};
+  const online=mount();
+  await online.panel.activate([a,b],r=>r===a?"NT$200（詳官方）":"票價詳官方資訊",s=>s===a.url,{epoch:1,wall:Date.now(),mono:0});
+  const initial=await getLocal(db);
+  const offline=mount();
+  await offline.panel.activate(null,()=>"");
+  const activity=title=>offline.node("rows").children.find(row=>row.children[0].textContent===title);
+  const disclosure=title=>activity(title).children.find(node=>node.className==="v3-activity-detail");
+  const details=disclosure("A event"), unknown=disclosure("B event");
+  const read=entry=>{
+    const fields=entry.children[1].children, values={};
+    for(let i=0;i<fields.length;i+=2) values[fields[i].textContent]=fields[i+1].children[0].textContent;
+    return values;
+  };
+  assert.equal(details.children[0].textContent,"查看活動詳情");
+  assert.equal(details.open,false,"initially collapsed");
+  assert.equal(read(details)["活動簡介"],"<b>plain fixture</b>");
+  assert.equal(read(details)["場地"],"臺北市測試場地");
+  assert.equal(read(details)["已核對票價"],"NT$200");
+  assert.match(read(details)["可核對的活動開始"],/(19:30|晚上7:30).*臺灣時間/);
+  assert.match(read(details)["可核對的售票開始"],/12:00.*臺灣時間/);
+  assert.equal(read(unknown)["活動日期／期間（快照所載）"],"2027-01-03");
+  for(const field of ["場地","縣市","類別","已核對票價","可核對的活動開始","可核對的售票開始","活動簡介"])
+    assert.equal(read(unknown)[field],"未標示","unknown must not imply a time, price or venue");
+  assert.match(unknown.children[2].textContent,/即時票況與完整場次未收錄/);
+  details.open=true; // Native <details> state is represented explicitly in this model.
+  const search=offline.node("search");
+  search.value="A"; search.listeners.input();
+  assert.equal(disclosure("A event").open,true,"visible disclosure remains open during a redraw");
+  assert.equal(activity("B event"),undefined);
+  assert.deepEqual(await getLocal(db),initial,"disclosure/search does not change persisted state");
+  console.log("PASS V3_G04_OFFLINE_ACTIVITY_DETAILS");
+}
+
 async function testLocalDiscoveryFacets(html) {
   const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
   const {webcrypto}=require("node:crypto");
@@ -978,7 +1030,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-10";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-11";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1368,6 +1420,7 @@ async function main() {
   await testLocalSortControl(html);
   await testLocalPreferenceReasons(html);
   await testLocalDiscoveryFacets(html);
+  await testOfflineActivityDetails();
   await testUnreadNoticeInbox(html);
   await testLocalDueReminders();
   await testOfflineColdShell(html,js);

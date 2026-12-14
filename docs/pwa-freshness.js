@@ -480,6 +480,29 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     el.textContent=text;
     return el;
   };
+  const activityDisclosures = new WeakMap();
+  function activityDetails(article,row,open) {
+    const details=document.createElement('details');
+    details.className='v3-activity-detail';
+    details.open=open;
+    details.append(element('summary','查看活動詳情'));
+    const fields=document.createElement('dl');
+    const show=row.reminders?.find(p=>p.kind==='show');
+    const sale=row.reminders?.find(p=>p.kind==='sale');
+    const point=p=>p ? fmt.format(p.at)+' 臺灣時間' : UNKNOWN;
+    for (const [label,value] of [
+      ['活動日期／期間（快照所載）',row.date], ['可核對的活動開始',point(show)],
+      ['場地',row.location], ['縣市',row.region], ['類別',row.type], ['來源',row.platform],
+      ['已核對票價',row.price], ['可核對的售票開始',point(sale)], ['活動簡介',row.description]
+    ]) {
+      const answer=document.createElement('dd');
+      answer.append(element('p',value||UNKNOWN));
+      fields.append(element('dt',label),answer);
+    }
+    details.append(fields,element('p','僅顯示此裝置保存的快照。未標示不代表免費、未開賣或活動取消；即時票況與完整場次未收錄。'));
+    activityDisclosures.set(article,{id:row.id,details});
+    return details;
+  }
   function choices(id, values, selected) {
     node(id).replaceChildren(...values.map(value => {
       const option=element('option',value);
@@ -660,12 +683,16 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     node('clear-match').hidden=!onlyMatching;
     const live=stillFresh(proof);
     const displayNow=clock();
-    node('rows').replaceChildren(...list.slice(0,50).map(row => {
+    const rowsNode=node('rows');
+    const openDetails=new Set(Array.from(rowsNode.children,article=>activityDisclosures.get(article))
+      .filter(prior=>prior?.details.open).map(prior=>prior.id));
+    rowsNode.replaceChildren(...list.slice(0,50).map(row => {
       const article=document.createElement('article');
       article.append(element('strong',row.title),
         element('p',[row.date,row.location,row.type,row.price || '票價請見正式清單'].filter(Boolean).join('｜')));
       const reason=preferenceReason(row,saved);
       if (reason) article.append(element('p',reason));
+      article.append(activityDetails(article,row,openDetails.has(row.id)));
       for (const [bucket, label, undo] of [['favorites','收藏','取消收藏'],['read','活動標為已讀','活動標為未讀']]) {
         const marked=isOwn(persona[bucket],row.id);
         const button=element('button',marked ? undo : label);
@@ -878,9 +905,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-11";
-  const htmlSha = "25884b2a3b0c1d28acdf80d9ae9a76dc3bc8d1306e7be4ea8e2aa565a6049aee";
-  const jsSha = "7856049fb71c130de2fc4d69367ea2d390b3d6e204b1842051ccd36b9f99b02c";
+  const version = "ER-V3-G04-12";
+  const htmlSha = "97799c17a612d11f550b31131fd520955acb71f26e6374669a9dd2578c0fece9";
+  const jsSha = "ebc4ac87e6d00d9cdeb035bba39a31cbca67248e72f45763679434ad8167bc6d";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -896,7 +923,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
