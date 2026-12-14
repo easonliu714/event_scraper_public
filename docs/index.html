@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-6">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-7">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -76,6 +76,11 @@
         .keyword-input { width: 100%; padding: 10px; border-radius: 8px; background: #121212; border: 1px solid #444; color: #fff; margin-bottom: 8px; }
         .tags-container { display: flex; flex-wrap: wrap; gap: 8px; }
         .tag { background: #444; padding: 4px 10px; border-radius: 16px; font-size: 0.85rem; display: flex; gap: 6px; }
+        #v3-local-rows article { padding:12px 0; border-bottom:1px solid #354151; }
+        .v3-reminder-options { display:grid; gap:8px; margin-top:12px; }
+        .v3-reminder-option { padding:10px; border:1px solid #496179; border-radius:8px; background:#16202c; }
+        .v3-reminder-option p { margin:6px 0; overflow-wrap:anywhere; }
+        .v3-reminder-option button { min-height:44px; padding:6px 12px; font:inherit; white-space:normal; }
         /* Make the native hidden attribute win over layout display rules. */
         [hidden] { display:none !important; }
     </style>
@@ -119,7 +124,8 @@
     <h2>本機個人化活動</h2>
     <p>收藏、已讀和偏好只存於這個瀏覽器。不登入、不上傳，不會更改正式清單。</p>
     <p id="v3-local-status" role="status"></p>
-    <p>只有來源明確標示時刻與時區的活動可設定提醒。提醒以此裝置時間為準，僅在開啟本頁、回到前景或手動檢查時記錄；不會背景推播。來源更改或超過一天的舊提醒不再觸發。</p>
+    <p>想搶票選「售票開始提醒」，想在活動開始時收到提示選「活動開始提醒」。兩種提醒分開設定；缺少可核對的時刻不會自動改用另一種。提醒只記錄在此瀏覽器的通知中心，不會背景推播。</p>
+    <p>提醒依此裝置時間及最近成功讀取的清單判斷。頁面需開在前景；來源更改或超過一天的舊提醒不再觸發。</p>
     <div id="v3-offline-controls" hidden>
         <button id="v3-offline-enable" type="button">準備離線開啟</button>
         <p id="v3-offline-status" role="status">先讀取本機活動快照。只保留啟動畫面，不快取正式資料或推播。</p>
@@ -145,8 +151,8 @@
     <div id="v3-local-rows"></div>
     <details><summary>本機通知中心（不推播）</summary>
       <button type="button" id="v3-local-check-reminders">檢查到期提醒</button>
-      <p>待提醒</p><div id="v3-local-reminders"></div>
-      <p>通知記錄</p><div id="v3-local-inbox"></div>
+      <h3>待提醒</h3><div id="v3-local-reminders"></div>
+      <h3>通知記錄（已讀／未讀）</h3><div id="v3-local-inbox"></div>
     </details>
 </section>
 

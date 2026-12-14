@@ -48,8 +48,10 @@ function browserContext(clock, fetch) {
     events.get(type).push(fn);
   };
   const createNode = () => ({
-    innerHTML: "", textContent: "", value: "", style: {},
-    append() {}, replaceChildren(...children) { this.children=children; }, addEventListener() {}, setAttribute() {}
+    innerHTML: "", textContent: "", value: "", style: {}, children: [], listeners: {},
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children=children; },
+    addEventListener(type, fn) { this.listeners[type]=fn; }, setAttribute() {}
   });
   const document = {
     visibilityState: "visible",
@@ -531,7 +533,25 @@ async function testLocalDueReminders() {
   await panel.foreground();
   assert.equal(local.opens(),0);
   await panel.activate([item],price,source,sample(1));
+  const getOptions=()=>ui.nodes.get("v3-local-rows").children[0].children
+    .find(box=>box.className==="v3-reminder-options").children;
+  const labels=option=>option.children.map(child=>child.textContent);
+  const [saleChoice,showChoice]=getOptions();
+  assert.deepEqual([saleChoice.children[0].textContent,showChoice.children[0].textContent],[
+    "售票開始提醒","活動開始提醒"]);
+  assert.match(labels(saleChoice)[1],/臺灣時間｜來源：fixture/);
+  assert.equal(labels(saleChoice)[2],"設定售票開始提醒");
+  assert.equal(labels(showChoice)[2],"設定活動開始提醒");
+  saleChoice.children[2].listeners.click();
+  await panel.foreground();
   const uiDB=await openDB(local);
+  assert.equal((await getLocal(uiDB)).persona.reminders[key(ticket)].kind,"sale",
+    "the sale control must not arm an activity-start reminder");
+  assert.equal((await getLocal(uiDB)).persona.reminders[key(show)],undefined);
+  assert.match(labels(getOptions()[0])[2],/待提醒（已設定）/);
+  getOptions()[0].children[3].listeners.click();
+  await panel.foreground();
+  assert.deepEqual((await getLocal(uiDB)).persona.reminders,{});
   await savePersonal(uiDB,mark(show),testNow);
   panel.suspend();
   move(60,60);
@@ -562,7 +582,15 @@ async function testLocalDueReminders() {
   fire();
   await reopened.foreground();
   assert.match(ui.nodes.get("v3-local-reminder-count").textContent,/1 筆未讀/);
-  assert.match(ui.nodes.get("v3-local-inbox").children[0].textContent,/售票開始提醒/);
+  const arrival=ui.nodes.get("v3-local-inbox").children[0];
+  assert.match(arrival.textContent,/售票開始提醒｜未讀/);
+  assert.match(labels(getOptions()[0]).join(" "),/已記錄（未讀）/);
+  assert.equal(arrival.children[0].textContent,"通知標為已讀");
+  assert.ok(ui.nodes.get("v3-local-rows").children[0].children.some(b=>b.textContent==="活動標為已讀"));
+  arrival.children[0].listeners.click();
+  await reopened.foreground();
+  assert.match(ui.nodes.get("v3-local-inbox").children[0].textContent,/售票開始提醒｜已讀/);
+  assert.match(labels(getOptions()[0]).join(" "),/已記錄（已讀）/);
   assert.equal(Object.keys((await getLocal(uiDB)).persona.notices).length,1);
 
   // Warm-to-offline must cancel an armed timer, including a callback that
@@ -620,6 +648,33 @@ async function testLocalDueReminders() {
   move(-20000,0);
   await reopened.foreground();
   assert.equal(pending,undefined,"rollback does not silently re-enable a drifted session");
+  assert.match(labels(getOptions()[0]).join(" "),/待提醒（需成功更新清單才會記錄）/);
+  assert.doesNotMatch(labels(getOptions()[1]).join(" "),/設定活動開始提醒/);
+
+  // Separate opt-in panel: an already-passed or missing sale must not vanish
+  // and make the future activity-start control look like a sale control.
+  const safeUI=browserContext(makeClock(),()=>assert.fail("status display must not fetch"));
+  let safeNow=ticket.at-1000, safeElapsed=0;
+  const safeApp=bindLocalPanel(safeUI.context.document,{factory:testFactory(),crypto:webcrypto,view,
+    clock:()=>safeNow,mono:()=>safeElapsed,arm:()=>assert.fail("no reminder is armed"),clear:()=>{}});
+  const optionsOf=()=>safeUI.nodes.get("v3-local-rows").children[0].children
+    .find(box=>box.className==="v3-reminder-options").children;
+  const readProof=epoch=>({epoch,wall:safeNow,mono:safeElapsed});
+  await safeApp.activate([item],price,source,readProof(1));
+  const saleBeforeDeadline=optionsOf()[0].children[2];
+  assert.equal(saleBeforeDeadline.textContent,"設定售票開始提醒");
+  safeNow+=2000; safeElapsed+=2000;
+  saleBeforeDeadline.listeners.click();
+  await safeApp.foreground();
+  assert.match(safeUI.nodes.get("v3-local-status").textContent,/售票開始時刻已過.*不代表已售完/);
+  assert.match(labels(optionsOf()[0]).join(" "),/售票開始時刻已過.*不代表已售完/);
+  assert.doesNotMatch(labels(optionsOf()[0]).join(" "),/設定售票開始提醒/);
+  assert.equal(labels(optionsOf()[1]).at(-1),"設定活動開始提醒");
+  safeNow+=1000; safeElapsed+=1000;
+  await safeApp.observe([{...item,detail_evidence:[],scraped_at:new Date(safeNow).toISOString()}],price,source,readProof(2));
+  assert.deepEqual(labels(optionsOf()[0]),["售票開始提醒","尚無可核對的售票開始時刻，不可設定。"]);
+  assert.equal(labels(optionsOf()[1]).at(-1),"設定活動開始提醒");
+  console.log("PASS V3_G05_DISTINCT_SALE_AND_ACTIVITY_CONTROLS");
   console.log("PASS V3_G05_EXACT_FOREGROUND_LOCAL_REMINDER_LIFECYCLE");
 }
 

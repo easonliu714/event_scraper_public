@@ -501,6 +501,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     if (!Number.isSafeInteger(epoch) || epoch<=observation) return;
     observation=epoch;
     invalidateProof();
+    if (opened && snapshot) render();
   }
   function knownOffline() {
     if (view?.navigator?.onLine!==false) return false;
@@ -539,9 +540,18 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   }
   function personally(change) {
     return queue(async () => {
-      if (change.type==='reminder' && change.enabled && !stillFresh(proof)) {
-        status('先成功更新公開清單，再設定本機提醒。');
-        return;
+      if (change.type==='reminder' && change.enabled) {
+        if (!stillFresh(proof)) {
+          if (opened && snapshot) render();
+          status('先成功更新公開清單，再設定本機提醒。');
+          return;
+        }
+        const point=reminderPoint(snapshot?.catalog,change.id,change.key)?.point;
+        if (point && point.at<=clock()) {
+          if (opened && snapshot) render();
+          status(pastReminderLabel(point.kind));
+          return;
+        }
       }
       await savePersonal(db,change,clock());
       if (change.type==='prefs') dirty=false;
@@ -550,6 +560,9 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       status('已儲存於此瀏覽器。');
     });
   }
+  const pastReminderLabel=kind=>kind==='sale'
+    ? '售票開始時刻已過，不可補設。不代表已售完。'
+    : '活動開始時刻已過，不可補設。';
   function render(preferences=false) {
     const {catalog,persona}=snapshot;
     badge();
@@ -564,46 +577,75 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       unread:node('unread').checked,onlyMatching:node('match').checked,sort:'preferred'
     },persona);
     node('count').textContent=catalog ? `符合 ${list.length} 筆（最多顯示 50 筆）` : '尚未建立本機快照。';
+    const live=stillFresh(proof);
+    const displayNow=clock();
     node('rows').replaceChildren(...list.slice(0,50).map(row => {
       const article=document.createElement('article');
       article.append(element('strong',row.title),
         element('p',[row.date,row.location,row.type,row.price || '票價請見正式清單'].filter(Boolean).join('｜')));
-      for (const [bucket, label, undo] of [['favorites','收藏','取消收藏'],['read','標為已讀','標為未讀']]) {
+      for (const [bucket, label, undo] of [['favorites','收藏','取消收藏'],['read','活動標為已讀','活動標為未讀']]) {
         const marked=isOwn(persona[bucket],row.id);
         const button=element('button',marked ? undo : label);
         button.type='button';
         button.addEventListener('click',()=>personally({type:'mark',bucket,id:row.id,enabled:!marked}));
         article.append(button);
       }
-      for (const point of row.reminders??[]) {
-        const key=reminderKey(row,point);
-        const armed=isOwn(persona.reminders??{},key);
-        if (armed || stillFresh(proof) && point.at>clock() && !isOwn(persona.notices,key)) {
-          const verb=armed ? '取消' : '設定';
-          article.append(buttons(`${verb}${KIND_LABEL[point.kind]}提醒（${fmt.format(point.at)} 臺灣時間）`,
-            ()=>personally({type:'reminder',id:row.id,source:row.url,key,enabled:!armed})));
+      const options=document.createElement('div');
+      options.className='v3-reminder-options';
+      // Keep both intents visible, even when one has no actionable time.
+      // Use only the role-qualified point from the existing projection.
+      for (const kind of ['sale','show']) {
+        const label=KIND_LABEL[kind];
+        const option=document.createElement('div');
+        option.className='v3-reminder-option';
+        option.append(element('strong',`${label}提醒`));
+        const point=row.reminders?.find(p=>p.kind===kind);
+        if (!point) {
+          option.append(element('p',`尚無可核對的${label}時刻，不可設定。`));
+        } else {
+          const key=reminderKey(row,point);
+          const armed=isOwn(persona.reminders??{},key);
+          const posted=isOwn(persona.notices,key) ? persona.notices[key] : null;
+          option.append(element('p',`${fmt.format(point.at)} 臺灣時間｜來源：${row.platform}`));
+          if (armed) {
+            option.append(element('p',live ? '待提醒（已設定）' : '待提醒（需成功更新清單才會記錄）'));
+            option.append(buttons(`取消${label}提醒`,
+              ()=>personally({type:'reminder',id:row.id,source:row.url,key,enabled:false})));
+          } else if (posted) {
+            option.append(element('p',posted.read ? '已記錄（已讀）' : '已記錄（未讀）'));
+          } else if (!live) {
+            option.append(element('p','需成功更新清單才能設定。'));
+          } else if (point.at<=displayNow) {
+            option.append(element('p',pastReminderLabel(kind)));
+          } else {
+            option.append(buttons(`設定${label}提醒`,
+              ()=>personally({type:'reminder',id:row.id,source:row.url,key,enabled:true})));
+          }
         }
+        options.append(option);
       }
+      article.append(options);
       return article;
     }));
-    node('reminders').replaceChildren(...Object.entries(persona.reminders??{}).sort((a,b)=>a[1].at-b[1].at)
+    const pending=Object.entries(persona.reminders??{}).sort((a,b)=>a[1].at-b[1].at)
       .map(([key,entry])=>{
         const row=catalog?.rows.find(r=>r.id===entry.rowId);
-        const p=element('p',`${KIND_LABEL[entry.kind]}｜${row?.title??'原活動'}｜${fmt.format(entry.at)} 臺灣時間`);
-        p.append(buttons('取消提醒',()=>personally({type:'reminder',id:entry.rowId,key,enabled:false})));
+        const label=KIND_LABEL[entry.kind];
+        const note=live ? '待提醒' : '待提醒（需成功更新清單）';
+        const p=element('p',`${label}提醒｜${note}｜${row?.title??'原活動'}｜${fmt.format(entry.at)} 臺灣時間`);
+        p.append(buttons(`取消${label}提醒`,()=>personally({type:'reminder',id:entry.rowId,key,enabled:false})));
         return p;
-      }));
-    node('inbox').replaceChildren(...Object.values(persona.notices).sort((a,b)=>b.created-a.created)
-      .slice(0,50).map(notice => {
-        const p=element('p',notice.kind
-          ? `${KIND_LABEL[notice.kind]}提醒｜${notice.title}｜${fmt.format(notice.at)} 臺灣時間` : notice.title);
-        if (!notice.read) {
-          const btn=element('button','標為已讀'); btn.type='button';
-          btn.addEventListener('click',()=>personally({type:'noticeRead',id:notice.id}));
-          p.append(btn);
-        }
-        return p;
-      }));
+      });
+    node('reminders').replaceChildren(...(pending.length ? pending : [element('p','沒有待提醒項目。')]));
+    const inbox=Object.values(persona.notices).sort((a,b)=>b.created-a.created).slice(0,50).map(notice => {
+      const state=notice.read ? '已讀' : '未讀';
+      const p=element('p',notice.kind
+        ? `${KIND_LABEL[notice.kind]}提醒｜${state}｜${notice.title}｜${fmt.format(notice.at)} 臺灣時間`
+        : `${state}｜${notice.title}`);
+      if (!notice.read) p.append(buttons('通知標為已讀',()=>personally({type:'noticeRead',id:notice.id})));
+      return p;
+    });
+    node('inbox').replaceChildren(...(inbox.length ? inbox : [element('p','沒有本機通知記錄。')]));
   }
   async function accept(raw,priceSummary,isOfficialUrl,receipt) {
     snapshot=await getLocal(db);
@@ -694,7 +736,10 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   }
   // No periodic background task, permission request, push or OS alarms.
   view?.addEventListener('pageshow',foreground);
-  view?.addEventListener('offline',fenceObservation);
+  view?.addEventListener('offline',()=>{
+    fenceObservation();
+    if (opened && snapshot) render();
+  });
   if (view) document.addEventListener('visibilitychange',foreground);
   return {activate,observe,suspend,foreground,beginObservation,hasSnapshot:()=>Boolean(snapshot?.catalog)};
 }
@@ -712,9 +757,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-6";
-  const htmlSha = "0667ec864bdc0444d7a8e04d4a50065aa3736137a2e17e3caf10f5d15dd5df06";
-  const jsSha = "5535ee940d914ed7f008ec230a9e207fd31683745bbcc3deac55a31de6071dd1";
+  const version = "ER-V3-G04-7";
+  const htmlSha = "8a59ad2b74545067fbb25b4d7f2362f560a668022e892f2553f988e58803c323";
+  const jsSha = "9f1f1970143aa2801ad7c74bbc5c00c583e42ae19d2b36baa456269da011fc5e";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -728,7 +773,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   // The only older registration actually built by the prior Drafts.
   const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
