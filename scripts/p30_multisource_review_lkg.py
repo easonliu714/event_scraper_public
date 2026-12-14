@@ -1406,6 +1406,11 @@ def _od_period_has_ended(end, precision, as_of):
     raise ValueError("OD_BOARD_PERIOD_PRECISION_HOLD")
 
 
+def _od_label_key(value):
+    from unicodedata import normalize
+    return " ".join(normalize("NFC", value).split()).casefold()
+
+
 def _od_board_row(row, source, as_of):
     code,catalogue,identity,attribution=source
     if not isinstance(row,dict) or not isinstance(row.get("_candidate"),dict):
@@ -1439,9 +1444,8 @@ def _od_board_row(row, source, as_of):
         return member,None,None
     # Normalize only Unicode composition, case and whitespace; don't drop symbols
     # or words, fuzzy-match, or equate date-only periods with exact timestamps.
-    from unicodedata import normalize
-    def label(x): return " ".join(normalize("NFC",x).split()).casefold()
-    key=(label(title),label(place),precision,start.isoformat(),end.isoformat())
+    member["observed_labels"]={"title":title,"location":place}
+    key=(_od_label_key(title),_od_label_key(place),precision,start.isoformat(),end.isoformat())
     return member,key,{"title":title,"location":place,"period_start":key[3],"period_end":key[4],
                        "period_precision":precision,"price":"UNKNOWN","showtimes":"UNKNOWN",
                        "detail":"HOLD","release_state":HOLD}
@@ -1540,6 +1544,13 @@ def _open_data_review_board_file(manifest, output, previous_sha256):
             raise ValueError("OD_BOARD_PRIOR_BINDING_HOLD")
         if result==prior:
             return result,previous_sha256
+        # Read the original pinned board on an identical V1 replay. New member
+        # labels appear only on a genuinely advancing snapshot, never retroactively.
+        legacy={**result,"cards":[{**card,"members":[
+            {k:v for k,v in member.items() if k!="observed_labels"} for member in card["members"]]}
+            for card in result["cards"]]}
+        if legacy==prior:
+            return prior,previous_sha256
         prior_source_ids={row["source_id"] for row in prior["inputs"]}
         new_source_ids={row["source_id"] for row in result["inputs"]}
         # Don't erase a missing source on refresh or accept a stale replay.
@@ -1608,6 +1619,9 @@ def _open_data_review_preview_components(raw, board_sha256):
             raise ValueError("OD_PREVIEW_CARD_SCHEMA_HOLD")
         rendered_sources=[]
         member_sources=set()
+        label_presence={"observed_labels" in val for val in members if isinstance(val,dict)}
+        if len(label_presence)>1:
+            raise ValueError("OD_PREVIEW_SOURCE_LABEL_BINDING_HOLD")
         for val in members:
             if not isinstance(val,dict) or not isinstance(val.get("source_id"),str):
                 raise ValueError("OD_PREVIEW_SOURCE_SCHEMA_HOLD")
@@ -1623,8 +1637,21 @@ def _open_data_review_preview_components(raw, board_sha256):
                 raise ValueError("OD_PREVIEW_SOURCE_BINDING_HOLD")
             member_sources.add(code)
             global_members.add(val["record_id"])
+            observed=""
+            if "observed_labels" in val:
+                fields=val["observed_labels"]
+                if (not isinstance(fields,dict) or set(fields)!={"title","location"}
+                        or any(not isinstance(fields[k],str) or _ce_safe_text(fields[k],240)!=fields[k]
+                               or not fields[k] or _od_label_key(fields[k])!=_od_label_key(expected)
+                               for k,expected in (("title",title),("location",location)))):
+                    raise ValueError("OD_PREVIEW_SOURCE_LABEL_BINDING_HOLD")
+                if decision=="POSSIBLE_DUPLICATE_REVIEW":
+                    observed=(f"<br>來源名稱：{escape(fields['title'])}"
+                              f"<br>來源場地：{escape(fields['location'])}")
+            elif decision=="POSSIBLE_DUPLICATE_REVIEW":
+                observed="<br>此舊版未保留各來源的原始名稱與場地寫法"
             rendered_sources.append(f"<li>{escape(attribution)}<br><small>{escape(catalogue)} · "
-                                    f"{escape(source_id)}</small></li>")
+                                    f"{escape(source_id)}</small>{observed}</li>")
         precision=card.get("period_precision")
         if precision=="LIST_CALENDAR_DAYS_ONLY":
             start,end=(_ce_day(card.get(k)) for k in ("period_start","period_end"))
@@ -1698,7 +1725,11 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
                 source=member["source_id"]
                 if source not in by_source:
                     raise ValueError("OD_DIFF_UNDECLARED_SOURCE_HOLD")
-                active[member["record_id"]]=(source, fields, group)
+                labels=member.get("observed_labels")
+                exact_labels=labels is not None or len(card["members"])==1
+                member_fields=((labels["title"],labels["location"],*fields[2:])
+                               if labels is not None else fields)
+                active[member["record_id"]]=(source, member_fields, group, exact_labels)
         return b,by_source,active
     old,old_sources,before=snapshot(prior_raw,prior_sha256)
     new,new_sources,after=snapshot(candidate_raw,candidate_sha256)
@@ -1709,6 +1740,7 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
         raise ValueError("OD_DIFF_STALE_OR_MISSING_SOURCE_RETAIN_LKG_HOLD")
     counts={k:0 for k in ("added","expired","not_observed","fields_changed","group_only_changed","unchanged")}
     changes=[]
+    normalized_legacy_label_comparisons=0
     for key in sorted(set(before)|set(after)):
         a,b=before.get(key),after.get(key)
         if a is None:
@@ -1722,7 +1754,14 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
             row={"record_id":key,"source_id":a[0],"state":
                  "EXPIRED_BY_PRIOR_PERIOD" if expired else "NOT_OBSERVED_RETAIN_LKG_REVIEW"}
         else:
-            fields=[k for k,x,y in zip(_OD_DIFF_FIELDS,a[1],b[1]) if x!=y]
+            left,right=a[1],b[1]
+            if not (a[3] and b[3]):
+                # A V1 clustered card preserves the shared normalized labels, not
+                # each member's formatting. Compare only what both frames know.
+                left=(_od_label_key(left[0]),_od_label_key(left[1]),*left[2:])
+                right=(_od_label_key(right[0]),_od_label_key(right[1]),*right[2:])
+                normalized_legacy_label_comparisons+=1
+            fields=[k for k,x,y in zip(_OD_DIFF_FIELDS,left,right) if x!=y]
             group=a[2]!=b[2]
             if fields or group:
                 row={"record_id":key,"source_id":b[0],
@@ -1740,6 +1779,7 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
             "lkg_action":"RETAIN_PINNED_PRIOR","prior_sha256":prior_sha256,
             "candidate_sha256":candidate_sha256,"prior_as_of":old["as_of"],"candidate_as_of":new["as_of"],
             "counts":counts,"changes":changes,
+            "normalized_legacy_label_comparisons":normalized_legacy_label_comparisons,
             "sources_with_changed_list_sha256":sorted(k for k,v in new_sources.items() if old_sources.get(k)!=v),
             "native_get":0,"published_delta":0,"identity_merges":0,
             "commit_permitted":False,"release_state":HOLD}
@@ -1789,8 +1829,11 @@ def _render_open_data_candidate_delta(result):
     details=(f'<details><summary>查看候選變動（{len(result["changes"])}）</summary>'
              f'<ul>{"".join(rows)}</ul>'+(f'<p>另有 {more} 筆，詳見離線差異報告。</p>' if more else '')
              +'</details>') if rows else '<p>沒有候選欄位或展示分組變動。</p>'
+    legacy=result.get("normalized_legacy_label_comparisons",0)
+    caveat=(f"<p>有 {legacy} 筆舊版來源只保留分組名稱與場地；僅比較標準化後的值。</p>"
+            if legacy else "")
     return ('<section class="delta" aria-labelledby="candidate-delta"><h2 id="candidate-delta">與前版比較</h2>'
-            f'<p>{totals}</p><p>保留上一個可用版本；本次未見不等於活動刪除。</p>{details}</section>')
+            f'<p>{totals}</p><p>保留上一個可用版本；本次未見不等於活動刪除。</p>{caveat}{details}</section>')
 
 
 def _open_data_preview_file(manifest, manifest_path, output):

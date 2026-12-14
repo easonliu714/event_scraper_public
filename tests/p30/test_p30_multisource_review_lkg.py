@@ -2658,6 +2658,84 @@ class OpenDataBoardDiffCLI(unittest.TestCase):
             self.assertIn("MISSING_SOURCE_RETAIN_LKG_HOLD",self.run_cli(root).stderr)
             self.assertEqual((iso/"diff.json").read_bytes(),baseline)
 
+    def test_cluster_preserves_each_publisher_labels_and_diffs_by_source_id(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        case=OpenDataReviewBoardCLI()
+        def packets(nt_title,ce_title,ce_venue):
+            nt=NTPC123038Candidate()._inputs()
+            raw=nt["listing"].replace("合成展覽".encode(),nt_title.encode()).replace(
+                "示範展覽室".encode(),b"DEMO HALL")
+            nt_doc=src._ntpc_candidate_review(**{
+                **{k:v for k,v in nt.items() if not k.startswith("detail")},
+                "listing":raw,"list_sha256":hashlib.sha256(raw).hexdigest()},
+                detail_hold="NOT_ATTEMPTED")
+            ce=CultureExpress151940FileOnlyTest()
+            raw=json.dumps([ce.row("board-1",Caption=ce_title,Venue=ce_venue,
+                StartDate="2026-12-01",EndDate="2026-12-30")],ensure_ascii=False).encode()
+            ce_doc=src.cultureexpress_151940_list_review(raw=raw,list_sha256=hashlib.sha256(raw).hexdigest(),
+                     catalogue=ce.catalogue,observed_at=src.utc(case.stamp),as_of=src.utc(case.stamp))
+            return nt_doc,ce_doc
+
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            initial=packets("DEMO SHOW","Demo Show","Demo Hall")
+            old_file,_=case.stage(root,initial)
+            process=case.run_board(root)
+            self.assertEqual(process.returncode,0,process.stderr)
+            prior=json.loads(old_file.read_bytes())
+            card,=prior["cards"]
+            self.assertEqual(card["group_decision"],"POSSIBLE_DUPLICATE_REVIEW")
+            self.assertEqual([m["observed_labels"] for m in card["members"]],[
+                {"title":"DEMO SHOW","location":"DEMO HALL"},
+                {"title":"Demo Show","location":"Demo Hall"}])
+            next_stamp="2026-12-12T10:04:00+00:00"
+            for label,edited,expected_source,field in (
+                    ("representative",packets("demo show","Demo Show","Demo Hall"),"NTPC123038","title"),
+                    ("other",packets("DEMO SHOW","Demo Show","demo hall"),"TAIPEI151940","location")):
+                candidate=self.board(edited,next_stamp)
+                self.assertEqual(candidate["cards"][0]["group_id"],card["group_id"])
+                self.stage(root,prior,candidate)
+                pinned=(root/"_isolated_review/prior.json").read_bytes()
+                process=self.run_cli(root,label+".json")
+                self.assertEqual(process.returncode,0,process.stderr)
+                report=json.loads((root/"_isolated_review"/(label+".json")).read_bytes())
+                change,=report["changes"]
+                self.assertEqual((change["source_id"],change["changed_fields"]),(expected_source,[field]))
+                self.assertFalse(change["display_group_changed"])
+                self.assertTrue(change["list_receipt_changed"])
+                self.assertEqual(report["normalized_legacy_label_comparisons"],0)
+                self.assertEqual((root/"_isolated_review/prior.json").read_bytes(),pinned)
+
+            prior_legacy=copy.deepcopy(prior)
+            for member in prior_legacy["cards"][0]["members"]:
+                del member["observed_labels"]
+            old_file.write_text(json.dumps(prior_legacy,ensure_ascii=False))
+            legacy_bytes=old_file.read_bytes()
+            legacy_digest=hashlib.sha256(legacy_bytes).hexdigest()
+            process=case.run_board(root,"--previous-sha256",legacy_digest)
+            self.assertEqual(process.returncode,0,process.stderr)
+            self.assertEqual(old_file.read_bytes(),legacy_bytes)
+            self.stage(root,prior_legacy,candidate)
+            process=self.run_cli(root,"legacy.json")
+            self.assertEqual(process.returncode,0,process.stderr)
+            report=json.loads((root/"_isolated_review/legacy.json").read_bytes())
+            self.assertEqual(report["changes"],[])
+            self.assertEqual(report["normalized_legacy_label_comparisons"],2)
+            new_raw=(root/"_isolated_review/candidate.json").read_bytes()
+            rendered=src.render_open_data_review_preview(new_raw,hashlib.sha256(new_raw).hexdigest(),
+                        prior_raw=legacy_bytes,prior_sha256=legacy_digest).decode()
+            self.assertIn("來源場地：demo hall",rendered)
+            self.assertIn("僅比較標準化後的值",rendered)
+
+            for corrupted in ("other legitimate-looking hall","<script>alert(1)</script>"):
+                bad=copy.deepcopy(candidate)
+                bad["cards"][0]["members"][1]["observed_labels"]["location"]=corrupted
+                self.stage(root,prior,bad)
+                process=self.run_cli(root,"bad.json")
+                self.assertIn("OD_PREVIEW_SOURCE_LABEL_BINDING_HOLD",process.stderr)
+                self.assertFalse((root/"_isolated_review/bad.json").exists())
+
     def test_disappeared_same_publisher_id_is_not_marked_expired_or_deleted(self):
         case=OpenDataReviewBoardCLI()
         old=self.board(case.packets(second=True),case.stamp)
