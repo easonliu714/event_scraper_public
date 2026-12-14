@@ -10563,3 +10563,11 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - #247 `5a1b28ce66852510dd0f6ddbc3b85e6023553356` `f9946f93524c5f94744302892293337169f227dc`；[Checkpoint 7696588903](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7696588903)。同一候選分組各保留來源原有的寫法，差異依穩定來源 ID 歸屬；對只保留分組資料的舊版，只比較雙方可驗證的標準化值並顯示範圍。各來源 ID 和「可能重複／待審閱」不變。
 - 136 項 Source/Test 隔離測試；邏輯唯讀 B 由 GitHub 原件執行獨立合成 CLI，驗證代表／非代表來源變更、分組一致性、舊版限制和無效值。自然 CI 49271642485/job 151591142840；實際原件 16743590402 通過 ZIP CRC 與內部清冊，歷史 REVIEW 四筆保留。非實機或正式來源交付。
 - NEXT_ACTION：承接獨立候選工作，不重跑舊來源；手機權威 HOLD、試行 NOT_ACTIVE、NEVER_RERUN 與 HARD_HOLD_NO_PUBLICATION 保留。
+
+
+### V3-G04 / R07 · 雙代理試行槽 22 · 台灣日期篩選（2026-12-14T12:02:40Z）
+
+- #249 `d88c40da6bce7adc1b712bc410e3937e9efc6175`，前提交 `6bc916d8fa046d60f9f9972bba7e6f620e570982`；[Checkpoint 7698208199](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7698208199)。僅更新既有三個 Source/Test 檔。
+- 本機快照可以依台灣活動日期篩選：完整日期區間含起迄日，時間值只採獨立核對的活動開始，不把售票時刻當成活動日。未知不推測；清除日期不變更關鍵字、縣市、偏好或提醒。結果不保證有場次或餘票。
+- 18 項 Node 隔離測試，邏輯唯讀 B 由原件獨立驗證舊快照、時區邊界、完整日期區間、離線冷啟和零寫入、連網或計時副作用。自然 CI 49281750687/job 151626094864，原件 16746589992 通過 ZIP CRC 與七個 SHA-256 核對；非手機或正式來源驗收。
+- NEXT_ACTION：獨立處理既有手機驗收包的啟動回報；本輪不計實機。手機權威 HOLD、試行 NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 保留。
