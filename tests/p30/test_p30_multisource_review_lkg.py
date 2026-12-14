@@ -3379,11 +3379,11 @@ class MobileLabCandidateExport(unittest.TestCase):
             return dict(activity_id=f"LAB-{n:03d}",title=title,location=venue,
                         start_date=day,end_date=day,price=None,showtimes=None,detail="HOLD")
         old=item(1,"合成舊活動","隔離舊館","2030-01-12")
-        updated=item(1,"合成新活動","隔離新館","2030-01-13")
+        updated=item(1,"合成舊活動","隔離新館","2030-01-13")
         removed=item(2,"合成已移除","隔離山館","2030-01-15")
         added=item(3,"合成新增活動","隔離海館","2030-01-16")
         steady=item(4,"合成保留活動","隔離展演場","2030-01-17")
-        delta={"changed":[{"id":"SYNTHETIC-1","fields":["title","location","date","period_end_date"]}],
+        delta={"changed":[{"id":"SYNTHETIC-1","fields":["location","date","period_end_date"]}],
                "added":["SYNTHETIC-3"],"removed":["SYNTHETIC-2"]}
         child="""import runpy,sys
 def fence(event,args):
@@ -3460,8 +3460,17 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(preview.returncode,0,preview.stderr)
             self.assertEqual(digest(state),cpin)
             report=html.read_text()
-            for value in ("顯示 6 / 6","SYNTHETIC-1 · 名稱","SYNTHETIC-2 · 移除","SYNTHETIC-3 · 新增","合成保留活動"):
+            for value in ("顯示 6 / 6","SYNTHETIC-1 · 場地","SYNTHETIC-2 · 移除","SYNTHETIC-3 · 新增","合成保留活動",
+                          'value="added">新增（1）','value="removed">移除（1）',
+                          'value="changed">欄位變動（1）','value="unchanged">無欄位變動（1）',
+                          "新增／移除僅指前後快照是否收錄。"):
                 self.assertIn(value,report)
+            self.assertNotIn("SYNTHETIC-1 · 名稱",report)
+            self.assertEqual(report.count('class="change-caption">欄位變動：場地、起日、迄日'),2)
+            self.assertEqual(report.count('data-change="changed"'),2)
+            self.assertEqual(report.count('data-change="unchanged"'),2)
+            self.assertRegex(report,r'data-version="current" data-source="1" data-change="added">.*SYNTHETIC-3')
+            self.assertRegex(report,r'data-version="prior" data-source="1" data-change="removed">.*SYNTHETIC-2')
             current_handoff=candidate.parent/"eventradar-v3-g03-pwa-handoff-current.zip"
             prior_handoff=candidate.parent/"eventradar-v3-g03-pwa-handoff-prior.zip"
             def handoff(state_pin,path,manifest_pin=mfpin):
@@ -3796,8 +3805,8 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertIn("<noscript>",html)
             self.assertIn('<p id="review-count" role="status" aria-atomic="true">顯示 2 / 2 筆候選版本',html)
             self.assertEqual(html.count('<article data-version='),2)
-            self.assertIn('<article data-version="current" data-source="1">',html)
-            self.assertIn('<article data-version="prior" data-source="1">',html)
+            self.assertIn('<article data-version="current" data-source="1" data-change="changed">',html)
+            self.assertIn('<article data-version="prior" data-source="1" data-change="changed">',html)
             self.assertEqual(html.count("未知／未知"),2)
             self.assertEqual(html.count("待驗（HOLD）"),2)
             self.assertIn(f'<option value="1">{new["platform"]}</option>',html)
@@ -3814,12 +3823,12 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
                   addEventListener(name, fn) { this.listeners[name] = fn; },
                   focus() { this.focused = true; },
                 });
-                const ids = Object.fromEntries(["filters","query","version","source","reset","count","empty"]
+                const ids = Object.fromEntries(["filters","query","version","source","change","reset","count","empty"]
                   .map((key) => ["review-" + key, el()]));
-                const [query, version, source, reset, count, empty, controls] =
-                  ["query","version","source","reset","count","empty","filters"].map((key) => ids["review-" + key]);
+                const [query, version, source, change, reset, count, empty, controls] =
+                  ["query","version","source","change","reset","count","empty","filters"].map((key) => ids["review-" + key]);
                 const rows = entries.map(([version, title, venue]) => ({
-                  hidden: false, dataset: {version, source:"1"},
+                  hidden: false, dataset: {version, source:"1", change:"changed"},
                   querySelector(selector) {
                     assert.ok(["h3",".venue"].includes(selector));
                     return {textContent: selector === "h3" ? title : venue};
@@ -3841,6 +3850,12 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
                   assert.equal(empty.hidden, length !== 0);
                 };
                 assert.equal(controls.hidden, false);
+                expect("current,prior");
+                change.value = "removed";
+                change.listeners.change();
+                expect("");
+                change.value = "changed";
+                change.listeners.change();
                 expect("current,prior");
                 query.value = "　" + entries[0][2] + "　　第二版　";
                 query.listeners.input();

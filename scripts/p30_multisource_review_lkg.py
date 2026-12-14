@@ -5214,13 +5214,14 @@ _MOBILE_LKG_PREVIEW_FILTER = r"""(() => {
   const get = (id) => document.getElementById(id);
   const controls = get("review-filters");
   const query = get("review-query"), version = get("review-version"), source = get("review-source");
-  const count = get("review-count"), empty = get("review-empty");
+  const change = get("review-change"), count = get("review-count"), empty = get("review-empty");
   const normalize = (value) => value.normalize("NFKC").toLocaleLowerCase("zh-TW").trim();
   const rows = [...document.querySelectorAll("#review-cards > article")].map((card) => ({
     card,
     text: normalize([card.querySelector("h3").textContent, card.querySelector(".venue").textContent].join(" ")),
     version: card.dataset.version,
     source: card.dataset.source,
+    change: card.dataset.change,
   }));
   const apply = () => {
     const words = normalize(query.value).split(/\s+/u).filter(Boolean);
@@ -5228,6 +5229,7 @@ _MOBILE_LKG_PREVIEW_FILTER = r"""(() => {
     for (const row of rows) {
       const match = (!version.value || row.version === version.value)
         && (!source.value || row.source === source.value)
+        && (!change.value || row.change === change.value)
         && words.every((word) => row.text.includes(word));
       row.card.hidden = !match;
       if (match) shown++;
@@ -5238,8 +5240,9 @@ _MOBILE_LKG_PREVIEW_FILTER = r"""(() => {
   query.addEventListener("input", apply);
   version.addEventListener("change", apply);
   source.addEventListener("change", apply);
+  change.addEventListener("change", apply);
   get("review-reset").addEventListener("click", () => {
-    query.value = version.value = source.value = "";
+    query.value = version.value = source.value = change.value = "";
     apply();
     query.focus();
   });
@@ -5261,17 +5264,23 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     left,right=({item["source_event_id"]:item for item in row["candidate_feed"]} for row in (before,current))
     batch=state["kind"]=="EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V2"
     delta=[]
+    change_by_id={}
+    change_labels={"added":"新增","removed":"移除","changed":"欄位變動","unchanged":"無欄位變動"}
     for ident in sorted(left.keys() | right.keys()):
         previous,latest=left.get(ident),right.get(ident)
         if previous is None or latest is None:
-            delta.append(f'<tr><th scope="row">{esc(ident)} · {("新增" if previous is None else "移除")}</th>'
+            kind="added" if previous is None else "removed"
+            change_by_id[ident]=(kind,[])
+            delta.append(f'<tr><th scope="row">{esc(ident)} · {change_labels[kind]}</th>'
                          f'<td>{esc(previous["title"]) if previous else "—"}</td>'
                          f'<td>{esc(latest["title"]) if latest else "—"}</td></tr>')
             continue
+        changed_fields=[key for key in labels if previous[key]!=latest[key]]
+        change_by_id[ident]=("changed" if changed_fields else "unchanged",changed_fields)
         prefix=f"{esc(ident)} · " if batch else ""
-        delta.extend(f'<tr><th scope="row">{prefix}{label}</th><td>{esc(previous[k])}</td>'
+        delta.extend(f'<tr><th scope="row">{prefix}{labels[k]}</th><td>{esc(previous[k])}</td>'
                      f'<td>{esc(latest[k])}</td></tr>'
-                     for k,label in labels.items() if previous[k]!=latest[k])
+                     for k in changed_fields)
     captions={"prior":"前版","current":"目前版"}
     entries=[(version,item) for version,row in (("current",current),("prior",before))
              for item in row["candidate_feed"]]
@@ -5281,12 +5290,21 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     for version,item in entries:
         period=f'{esc(item["date"])} 至 {esc(item["period_end_date"])}（日期範圍，非演出場次）'
         ribbon=captions[version]+(" · 輸出時選取" if selected==version else "")
-        cards.append(f'<article data-version="{version}" data-source="{sources[item["platform"]]}">'
+        kind,fields=change_by_id[item["source_event_id"]]
+        change_caption=change_labels[kind]+("："+"、".join(labels[key] for key in fields) if fields else "")
+        cards.append(f'<article data-version="{version}" data-source="{sources[item["platform"]]}" data-change="{kind}">'
                      f'<span class="tag">{ribbon}</span><h3>{esc(item["title"])}</h3>'
+                     f'<p class="change-caption">{esc(change_caption)}</p>'
                      f'<dl><dt>來源</dt><dd>{esc(item["platform"])}（{esc(item["source_event_id"])}）</dd>'
                      f'<dt>場地</dt><dd class="venue">{esc(item["location"])}</dd>'
                      f'<dt>活動期間</dt><dd>{period}</dd><dt>場次／票價</dt><dd>未知／未知</dd>'
                      '<dt>詳情</dt><dd>待驗（HOLD）</dd></dl></article>')
+    counts={kind:0 for kind in change_labels}
+    for kind,_ in change_by_id.values():
+        counts[kind]+=1
+    change_options="".join(f'<option value="{kind}">{label}（{counts[kind]}）</option>'
+                           for kind,label in change_labels.items())
+    change_summary="、".join(f"{label} {counts[kind]}" for kind,label in change_labels.items())
     proof=state["source_snapshot_proof"]
     hashes=(("選取狀態 SHA256",state_pin),("前版 SQLite 快照",proof["previous_snapshot"]),
             ("目前版 SQLite 快照",proof["current_snapshot"]),("來源備份清冊 SHA256",proof["manifest_sha256"]),
@@ -5317,7 +5335,10 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
             '<label>版本<select id="review-version"><option value="">全部版本</option>'
             '<option value="current">目前版</option><option value="prior">前版</option></select></label>'
             '<label>來源<select id="review-source"><option value="">全部來源</option>'
-            f'{options}</select></label><button id="review-reset" type="button">清除篩選</button></div>'
+            f'{options}</select></label><label>變動類別<select id="review-change">'
+            f'<option value="">全部變動類別</option>{change_options}</select></label>'
+            '<button id="review-reset" type="button">清除篩選</button></div>'
+            f'<p>按活動識別碼計數：{change_summary}。新增／移除僅指前後快照是否收錄。</p>'
             f'<p id="review-count" role="status" aria-atomic="true">顯示 {len(cards)} / {len(cards)} 筆候選版本</p>'
             '<p id="review-empty" hidden>找不到符合的候選版本。請更換關鍵字或清除篩選。</p>'
             '<noscript><p>未啟用本機篩選，仍可查看下方兩個版本和欄位差異。</p></noscript>'
