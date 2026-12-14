@@ -10542,3 +10542,8 @@ Opt-in is available after a verified local snapshot. CacheStorage keeps one SHA-
 
 - Draft #247 `a75c79816489e5d350da61f5dfb7a8e681954883` 新增「變動類別」：按已驗證的穩定 ID 分辨新增、移除、欄位變動與無欄位變動；活動名稱相同仍可看清場地或期間差異。篩選只改變本機 HTML 顯示，不動快照、LKG 或正式資料。新增／移除只代表快照收錄差異。
 - [Checkpoint 7690545845](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7690545845) · [exact CI 49232181979](https://github.com/easonliu714/event_scraper_public/actions/runs/49232181979)／job `151458443984`／artifact `16725379006`。獨立邏輯唯讀驗證通過合成 SQLite、離線選取及變動篩選；CI 原件僅歷史 REVIEW，未包含新 HTML。實機、正式來源與發布未驗，維持 HOLD、NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION。
+
+### V3-G02 / R03 · LIST_ONLY 期間到期一致性（自主試行第 18 槽）
+
+- Draft #247 `d5e4ba81236504ccb3e76bd694320fc16bfc142b`：以證據時間精度統一候選看板與差異。精確的結束時刻到期即不入候選，日期級證據保留至台灣當日結束；差異將因已知期間離開的活動列為到期，不混作未觀測。合成 CLI 負測、跨時區等值、原件與上一版保護均通過。
+- [Checkpoint 7691851545](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7691851545) · [exact CI 49240765012](https://github.com/easonliu714/event_scraper_public/actions/runs/49240765012)／job `151486464037`／artifact `16728767897`。獨立驗證僅限既有 Draft 與合成離線範圍；CI 保存歷史 REVIEW，不代表正式取證、FIELD、Android 或發布。既有 #7778 與其他拒絕及消耗不動；HOLD、NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 保留。
