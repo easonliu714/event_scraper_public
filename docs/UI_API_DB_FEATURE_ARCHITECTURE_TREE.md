@@ -10547,3 +10547,8 @@ Opt-in is available after a verified local snapshot. CacheStorage keeps one SHA-
 
 - Draft #247 `d5e4ba81236504ccb3e76bd694320fc16bfc142b`：以證據時間精度統一候選看板與差異。精確的結束時刻到期即不入候選，日期級證據保留至台灣當日結束；差異將因已知期間離開的活動列為到期，不混作未觀測。合成 CLI 負測、跨時區等值、原件與上一版保護均通過。
 - [Checkpoint 7691851545](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7691851545) · [exact CI 49240765012](https://github.com/easonliu714/event_scraper_public/actions/runs/49240765012)／job `151486464037`／artifact `16728767897`。獨立驗證僅限既有 Draft 與合成離線範圍；CI 保存歷史 REVIEW，不代表正式取證、FIELD、Android 或發布。既有 #7778 與其他拒絕及消耗不動；HOLD、NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 保留。
+
+
+### V3-G05 / R08 · Scheduled slot 19 · local paused reminders
+
+Draft #249 `c70d4d973930e028c20ec9c6b9b5b7545df5f21e` adds a separate bounded local record for paused reminders: changed time, missing corroboration or elapsed catch-up. This never posts a notice or reinstates an opt-in. Independent isolated Node/IndexedDB verification scoped PASS; natural exact-head CI `49250697329`, job `151519721663`, original artifact `16734360862`. [Checkpoint 7693286191](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7693286191). The frozen Android handoff remains `56ff739` and awaits physical evidence. Formal authority HOLD, pilot NOT_ACTIVE, NEVER_RERUN and HARD_HOLD_NO_PUBLICATION remain; no real source, claim or deployment.
