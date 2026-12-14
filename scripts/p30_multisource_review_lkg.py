@@ -2085,7 +2085,7 @@ def main():
     open_data.add_argument("--open-data-mobile-export", action="store_true",
                            help="Export the pinned synthetic Termux backup into an isolated candidate ZIP")
     open_data.add_argument("--open-data-mobile-lkg", action="store_true",
-                           help="Read back or roll back a synthetic LKG; add a pinned backup for SQLite provenance")
+                           help="Select, read back, roll back or reselect an isolated synthetic LKG")
     open_data.add_argument("--open-data-mobile-lkg-preview", action="store_true",
                            help="Render the pinned SQLite-bound selection as a static offline HTML review")
     open_data.add_argument("--open-data-mobile-pwa-handoff", action="store_true",
@@ -2095,7 +2095,7 @@ def main():
     ap.add_argument("--mobile-backup", type=Path, help="Independently pinned synthetic SQLite backup for LKG")
     ap.add_argument("--mobile-lkg-sha256", default=None,
                     help="Exact current candidate state SHA256, or EMPTY for first selection")
-    ap.add_argument("--mobile-lkg-action", choices=("current","prior","readback"))
+    ap.add_argument("--mobile-lkg-action", choices=("current","prior","reselect-current","readback"))
     ap.add_argument("--mobile-manifest-sha256", default=None)
     ap.add_argument("--mobile-readback-challenge", default=None)
     ap.add_argument("--registry-sha256", default=None, help="Independently supplied exact registry SHA256")
@@ -5238,6 +5238,28 @@ def _mobile_bundle_states(bundle,pin,origin=None):
     return states
 
 
+_MOBILE_LKG_RESELECTED="reselected-current"
+
+
+def _mobile_lkg_selectable_states(bundle, bundle_pin, origin):
+    """Keep immutable originals and derive a terminal, non-ABA candidate selection."""
+    states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin,origin)
+    if origin is not None:
+        original_current=states["current"]
+        transition={"kind":"SQLITE_BOUND_RESELECT_CURRENT_V1",
+                    "from_prior_state_sha256":_mobile_export_sha(states["prior"]),
+                    "original_current_state_sha256":_mobile_export_sha(original_current)}
+        states[_MOBILE_LKG_RESELECTED]=_mobile_export_json({
+            **_ce_json(original_current),"selection_transition":transition})
+    return states
+
+
+def _mobile_lkg_selection_details(state):
+    """Preserve the logical selection, with extra attribution only for reselection."""
+    return {"selected":state["selected"],**(
+        {"selection_transition":state["selection_transition"]} if "selection_transition" in state else {})}
+
+
 def _mobile_lkg_read(directory_fd,name,limit=16384):
     try:
         fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory_fd)
@@ -5301,7 +5323,9 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     from html import escape
 
     before,current=(_ce_json(states[name]) for name in ("prior","current"))
-    state={"prior":before,"current":current}[selected]
+    state=_ce_json(states[selected])
+    logical_selection=state["selected"]
+    reselected=selected==_MOBILE_LKG_RESELECTED
     labels={"title":"名稱","location":"場地","date":"起日","period_end_date":"迄日",
             "price":"票價","type":"類型"}
     esc=lambda value:escape(str(value))
@@ -5333,7 +5357,7 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     cards=[]
     for version,item in entries:
         period=f'{esc(item["date"])} 至 {esc(item["period_end_date"])}（日期範圍，非演出場次）'
-        ribbon=captions[version]+(" · 輸出時選取" if selected==version else "")
+        ribbon=captions[version]+(" · 輸出時選取" if logical_selection==version else "")
         kind,fields=change_by_id[item["source_event_id"]]
         change_caption=change_labels[kind]+("："+"、".join(labels[key] for key in fields) if fields else "")
         cards.append(f'<article data-version="{version}" data-source="{sources[item["platform"]]}" data-change="{kind}">'
@@ -5353,6 +5377,11 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     hashes=(("選取狀態 SHA256",state_pin),("前版 SQLite 快照",proof["previous_snapshot"]),
             ("目前版 SQLite 快照",proof["current_snapshot"]),("來源備份清冊 SHA256",proof["manifest_sha256"]),
             ("選取清單 SHA256",state["feed_sha256"]))
+    if reselected:
+        transition=state["selection_transition"]
+        hashes+=(("回復前版時的選取 SHA256",transition["from_prior_state_sha256"]),
+                 ("原目前版選取 SHA256",transition["original_current_state_sha256"]))
+    selected_caption=captions[logical_selection]+("（回復前版後重新選回）" if reselected else "")
     fingerprints="".join(f"<dt>{esc(label)}</dt><dd><code>{esc(value)}</code></dd>" for label,value in hashes)
     controller=_MOBILE_LKG_PREVIEW_FILTER
     script_pin=base64.b64encode(hashlib.sha256(controller.encode("utf-8")).digest()).decode("ascii")
@@ -5372,7 +5401,7 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
             '<p class="eyebrow">EventRadar · 離線快照</p><h1>SQLite 候選版本審閱</h1>'
             '<p class="notice"><strong>合成資料・未發布（HOLD）。</strong>'
             '僅反映產生頁面時的本機選取，不是正式活動、票務或可執行回復介面。</p>'
-            f'<section><h2>選取：{captions[selected]}</h2>'
+            f'<section><h2>選取：{selected_caption}</h2>'
             '<p>這是輸出時的 LKG 選取。篩選只改變下方可見的版本，不會回復或寫入資料。</p>'
             '<div id="review-filters" class="filter-grid" hidden>'
             '<label>搜尋活動名稱或場地<input id="review-query" type="search" autocomplete="off"></label>'
@@ -5404,7 +5433,7 @@ def _open_mobile_lkg_view(bundle,bundle_pin,output,repo_root,expected,backup,man
     _gov_od_require(target.parent==allowed and target.name in names.values() and Path(output).absolute()==target,
                     role+"_OUTPUT_HOLD")
     origin=_mobile_lab_backup_projection(backup,manifest_pin)
-    states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin,origin)
+    states=_mobile_lkg_selectable_states(bundle,bundle_pin,origin)
     folder=os.open(allowed,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
         st=os.fstat(folder)
@@ -5455,12 +5484,13 @@ def _write_mobile_lkg_view(folder,target,report,*,prefix,role):
 def preview_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,expected,*,backup,manifest_pin):
     """Render an immutable view of the current pinned selection, never roll it back."""
     role="MOBILE_LKG_PREVIEW"
-    names={key:f"eventradar-v3-g03-sqlite-lkg-{key}.html" for key in ("current","prior")}
+    names={key:f"eventradar-v3-g03-sqlite-lkg-{key}.html"
+           for key in ("current","prior",_MOBILE_LKG_RESELECTED)}
     with _open_mobile_lkg_view(bundle,bundle_pin,output,repo_root,expected,backup,manifest_pin,names,
                                role=role) as (folder,target,states,selected):
         html=_render_mobile_lkg_preview(states,selected,expected)
         _write_mobile_lkg_view(folder,target,html,prefix=".candidate-preview-",role=role)
-    return {"result":"SYNTHETIC_LKG_PREVIEW_PASS","selected":selected,
+    return {"result":"SYNTHETIC_LKG_PREVIEW_PASS",**_mobile_lkg_selection_details(_ce_json(states[selected])),
             "state_sha256":expected,"html_sha256":_mobile_export_sha(html),"source_gets":0,
             "real_activities":0,"publish_permitted":False,"release_state":HOLD}
 
@@ -5501,7 +5531,8 @@ def export_mobile_lab_pwa_handoff(bundle,bundle_pin,output,repo_root,expected,*,
     import io
     import zipfile
     role="MOBILE_PWA_HANDOFF"
-    names={key:f"eventradar-v3-g03-pwa-handoff-{key}.zip" for key in ("current","prior")}
+    names={key:f"eventradar-v3-g03-pwa-handoff-{key}.zip"
+           for key in ("current","prior",_MOBILE_LKG_RESELECTED)}
     with _open_mobile_lkg_view(bundle,bundle_pin,output,repo_root,expected,backup,manifest_pin,names,
                                role=role) as (folder,target,states,selected):
         state=_ce_json(states[selected])
@@ -5514,7 +5545,7 @@ def export_mobile_lab_pwa_handoff(bundle,bundle_pin,output,repo_root,expected,*,
                  "usage":"Unzip and select only eventradar-v3-pwa-local-candidates.json in the local candidate picker; never replace the formal feed.",
                  "scope":"CANDIDATE_PREVIEW_ONLY","release_state":HOLD,"pilot":"NOT_ACTIVE",
                  "publisher":"DISABLED","publish_permitted":False,"source_gets":0,"real_activities":0,
-                 "selected":selected,"rows":len(rows),"bundle_sha256":bundle_pin,
+                 **_mobile_lkg_selection_details(state),"rows":len(rows),"bundle_sha256":bundle_pin,
                  "state_sha256":expected,"source_manifest_sha256":manifest_pin,
                  "source_snapshot_sha256":state["snapshot_sha256"],"source_feed_sha256":state["feed_sha256"],
                  "files":{_MOBILE_PWA_PICKER_FILE:_mobile_export_sha(body)}}
@@ -5530,7 +5561,7 @@ def export_mobile_lab_pwa_handoff(bundle,bundle_pin,output,repo_root,expected,*,
             _gov_od_require(z.testzip() is None and z.namelist()==list(members)
                             and all(z.read(k)==v for k,v in members.items()),role+"_MEMBERS_HOLD")
         _write_mobile_lkg_view(folder,target,content,prefix=".candidate-pwa-",role=role)
-    return {"result":"SYNTHETIC_PWA_HANDOFF_PASS","selected":selected,"rows":len(rows),
+    return {"result":"SYNTHETIC_PWA_HANDOFF_PASS",**_mobile_lkg_selection_details(state),"rows":len(rows),
             "state_sha256":expected,"portable_sha256":_mobile_export_sha(content),
             "picker_sha256":_mobile_export_sha(body),"source_gets":0,"real_activities":0,
             "publish_permitted":False,"release_state":HOLD}
@@ -5545,16 +5576,17 @@ def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected,*,b
     """
     import fcntl
     _gov_od_require((action=="current" and expected=="EMPTY") or
-                    (action in ("prior","readback") and _gov_od_digest(expected)),
+                    (action in ("prior","reselect-current","readback") and _gov_od_digest(expected)),
                     "MOBILE_LKG_EXPECTED_STATE_HOLD")
     _gov_od_require((backup is None)==(manifest_pin is None),"MOBILE_LKG_BACKUP_PIN_REQUIRED_HOLD")
+    _gov_od_require(action!="reselect-current" or backup is not None,"MOBILE_LKG_RESELECT_PROVENANCE_HOLD")
     target=_isolated_snapshot_path(output,repo_root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
     allowed=Path(repo_root).resolve()/"_isolated_review"
     label="eventradar-v3-g03-sqlite-lkg.json" if backup is not None else "eventradar-v3-g03-lkg.json"
     _gov_od_require(target.parent==allowed and target.name==label
         and Path(output).absolute()==target,"MOBILE_LKG_OUTPUT_HOLD")
     origin=_mobile_lab_backup_projection(backup,manifest_pin) if backup is not None else None
-    states=_mobile_bundle_states(Path(bundle).absolute(),bundle_pin,origin)
+    states=_mobile_lkg_selectable_states(bundle,bundle_pin,origin)
     pending=None
     mutated=False
     if action=="current":
@@ -5578,7 +5610,12 @@ def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected,*,b
             selected=next((key for key,body in states.items() if body==live),None)
             _gov_od_require(selected is not None,"MOBILE_LKG_READBACK_HOLD")
         else:
-            _gov_od_require(action=="current" or live==states["current"],"MOBILE_LKG_CURRENT_REQUIRED_HOLD")
+            if action=="reselect-current":
+                _gov_od_require(live==states["prior"],"MOBILE_LKG_PRIOR_REQUIRED_HOLD")
+                selected=_MOBILE_LKG_RESELECTED
+            elif action=="prior":
+                _gov_od_require(live==states["current"],"MOBILE_LKG_CURRENT_REQUIRED_HOLD")
+            _gov_od_require(0<len(states[selected])<=16384,"MOBILE_LKG_PRIVATE_STATE_HOLD")
             name=".candidate-lkg-"+secrets.token_hex(16)
             part=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=folder)
             pending=name
@@ -5607,7 +5644,8 @@ def select_mobile_lab_lkg(bundle,bundle_pin,output,repo_root,action,expected,*,b
         finally:
             os.close(folder)
     result={"result":"SYNTHETIC_LKG_READBACK_PASS" if action=="readback" else "SYNTHETIC_LKG_SELECTION_PASS",
-            "selected":selected,"state_sha256":_mobile_export_sha(states[selected]),"bundle_sha256":bundle_pin,
+            **_mobile_lkg_selection_details(_ce_json(states[selected])),
+            "state_sha256":_mobile_export_sha(states[selected]),"bundle_sha256":bundle_pin,
             "source_gets":0,"real_activities":0,"publish_permitted":False,"release_state":HOLD}
     if origin is not None:
         result["source_snapshot_proof"]=origin[1]

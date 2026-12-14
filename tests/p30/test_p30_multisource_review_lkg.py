@@ -3661,6 +3661,8 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertEqual(handoff(cpin,current_handoff).returncode,2)
             self.assertEqual(digest(current_handoff),current_handoff_before)
             self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",select("prior","0"*64).stderr)
+            self.assertIn("MOBILE_LKG_PRIOR_REQUIRED_HOLD",select("reselect-current",cpin).stderr)
+            self.assertEqual(digest(state),cpin)
             rolled=select("prior",cpin)
             self.assertEqual(rolled.returncode,0,rolled.stderr)
             self.assertEqual(json.loads(state.read_bytes())["candidate_feed"],before)
@@ -3671,6 +3673,64 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertNotEqual(digest(prior_handoff),current_handoff_before)
             self.assertEqual(digest(current_handoff),current_handoff_before)
             self.assertEqual(select("readback",ppin).returncode,0)
+
+            # Explicit recovery of the SAME sealed pair after rollback. A
+            # distinct state digest prevents replay of the original current pin.
+            prior_bytes=state.read_bytes()
+            self.assertIn("MOBILE_LKG_RESELECT_PROVENANCE_HOLD",
+                          select("reselect-current",ppin,proof=False).stderr)
+            self.assertIn("MOBILE_LKG_EXPECTED_STATE_HOLD",select("reselect-current","EMPTY").stderr)
+            self.assertIn("MOBILE_LKG_PREDECESSOR_HOLD",select("reselect-current",cpin).stderr)
+            altered=json.loads(prior_bytes)
+            altered["candidate_feed"][0]["location"]="隔離仿冒地點"
+            state.write_text(canonical(altered))
+            self.assertIn("MOBILE_LKG_PRIOR_REQUIRED_HOLD",
+                          select("reselect-current",digest(state)).stderr)
+            self.assertEqual(json.loads(state.read_bytes()),altered)
+            state.write_bytes(prior_bytes)
+
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                attempts=list(pool.map(lambda _:select("reselect-current",ppin),range(2)))
+            self.assertEqual(sorted(x.returncode for x in attempts),[0,2],attempts)
+            status=json.loads(next(x.stdout for x in attempts if x.returncode==0))
+            final_pin=digest(state)
+            self.assertNotIn(final_pin,(cpin,ppin))
+            transition={"kind":"SQLITE_BOUND_RESELECT_CURRENT_V1",
+                        "from_prior_state_sha256":ppin,"original_current_state_sha256":cpin}
+            self.assertEqual(status["state_sha256"],final_pin)
+            self.assertEqual((status["selected"],status["selection_transition"],status["release_state"],
+                              status["publish_permitted"],status["source_gets"]),
+                             ("current",transition,"HARD_HOLD_NO_PUBLICATION",False,0))
+            data=json.loads(state.read_bytes())
+            self.assertEqual(data["candidate_feed"],after)
+            self.assertEqual(data["selection_transition"],transition)
+            self.assertEqual(json.loads(select("readback",final_pin).stdout)["selection_transition"],transition)
+            for action,pred,reason in (
+                    ("prior",cpin,"MOBILE_LKG_PREDECESSOR_HOLD"),
+                    ("prior",final_pin,"MOBILE_LKG_CURRENT_REQUIRED_HOLD"),
+                    ("reselect-current",ppin,"MOBILE_LKG_PREDECESSOR_HOLD"),
+                    ("reselect-current",final_pin,"MOBILE_LKG_PRIOR_REQUIRED_HOLD")):
+                self.assertIn(reason,select(action,pred).stderr)
+            new_html=candidate.parent/"eventradar-v3-g03-sqlite-lkg-reselected-current.html"
+            self.assertIn("MOBILE_LKG_PREVIEW_SELECTION_NAME_HOLD",
+                cli("--open-data-mobile-lkg-preview","--input",str(candidate),"--mobile-bundle-sha256",zpin,
+                    "--mobile-lkg-sha256",final_pin,"--output",str(html),"--mobile-backup",str(backup),
+                    "--mobile-manifest-sha256",mfpin).stderr)
+            new_view=cli("--open-data-mobile-lkg-preview","--input",str(candidate),"--mobile-bundle-sha256",zpin,
+                         "--mobile-lkg-sha256",final_pin,"--output",str(new_html),"--mobile-backup",str(backup),
+                         "--mobile-manifest-sha256",mfpin)
+            self.assertEqual(new_view.returncode,0,new_view.stderr)
+            self.assertIn("回復前版後重新選回",new_html.read_text())
+            self.assertEqual(json.loads(new_view.stdout)["selection_transition"],transition)
+            new_handoff=candidate.parent/"eventradar-v3-g03-pwa-handoff-reselected-current.zip"
+            inspect_handoff(new_handoff,handoff(final_pin,new_handoff),"current",after,pair[1],final_pin)
+            with zipfile.ZipFile(new_handoff) as portable:
+                receipt=json.loads(portable.read("eventradar-v3-pwa-local-receipt.json"))
+                self.assertEqual(receipt["selection_transition"],transition)
+            self.assertEqual(html.read_text(),report)
+            self.assertEqual(digest(current_handoff),current_handoff_before)
+            self.assertEqual(digest(state),final_pin)
             self.assertEqual(digest(candidate),zpin)
             self.assertEqual({p.name:digest(p) for p in backup.iterdir()},hashes)
 
