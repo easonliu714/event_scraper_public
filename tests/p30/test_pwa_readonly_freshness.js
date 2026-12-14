@@ -465,7 +465,7 @@ async function testMissingFavoriteShelf(html) {
   const find=(ctx,label)=>shelf(ctx).find(row=>row.children[0].textContent===label);
   await click(currentRows(ui)[0],"收藏");
   await flush();
-  assert.equal((await getLocal(db)).persona.favoriteTitles[id("one")],first.title);
+  assert.equal((await getLocal(db)).persona.favoriteTitles[id("one")].title,first.title);
   assert.deepEqual(names(ui),["未保存活動名稱"],"a present favorite is not in the missing shelf");
   const before=await getLocal(db);
   await panel.observe([item("two",first.title,"2026-12-14T09:00:00+08:00")],price,undefined,receipt(2));
@@ -479,7 +479,8 @@ async function testMissingFavoriteShelf(html) {
   assert.equal(currentRows(ui).length,0);
   assert.equal(shelf(ui).length,2,"normal browse filters never hide the missing shelf");
   const saved=await getLocal(db);
-  assert.deepEqual(saved.persona.favoriteTitles,{[id("one")]:first.title},"persist a title only, not a row/link");
+  assert.deepEqual(saved.persona.favoriteTitles,{[id("one")]:{title:first.title,date:first.date,region:"臺北市"}},
+    "persist just a last-seen label, not a row/link");
   assert.ok(!JSON.stringify(saved.persona).includes("Do not copy this detail"));
   const cold=makeUI(), coldPanel=makePanel(cold);
   await coldPanel.activate(null,price);
@@ -506,6 +507,36 @@ async function testMissingFavoriteShelf(html) {
   assert.equal(afterRemoval.persona.favorites[id("one")],undefined);
   assert.equal(afterRemoval.persona.favoriteTitles[id("one")],undefined);
   assert.deepEqual(names(cold),["未保存活動名稱"]);
+  assert.ok(shelf(cold)[0].children.every(el=>!el.listeners.click),"unknown legacy entry does not offer ambiguous delete");
+  const cross=makeUI();
+  const onlyEarlier=[item("a","同名收藏",older),
+    {...item("b","同名收藏",older), date:"2027-01-03",location:"新北市"},
+    item("c","無法   辨識",older),item("d","無法 \u200b辨識",older)];
+  // Independent DB for a same-title, multi-ID case.
+  const isolated=testFactory(), separate=openDB(isolated);
+  const overlap=bindLocalPanel(cross.context.document,{factory:isolated,crypto:webcrypto,
+    clock:()=>at,mono:()=>0,arm:()=>assert.fail("favorite shell must not arm")});
+  await overlap.activate(onlyEarlier,price,undefined,receipt(1));
+  for (let i=0;i<4;i++) await click(currentRows(cross)[i],"收藏");
+  await overlap.observe([item("z","新版其他活動",newer)],price,undefined,receipt(2));
+  const known=shelf(cross).filter(row=>row.children[0].textContent==="同名收藏");
+  assert.equal(known.length,2);
+  assert.ok(known.some(row=>row.children[1].textContent.includes("2027-01-02｜先前縣市：臺北市")));
+  assert.ok(known.some(row=>row.children[1].textContent.includes("2027-01-03｜先前縣市：新北市")));
+  const ambiguous=find(cross,"無法 辨識");
+  assert.match(ambiguous.children[2].textContent,/2 筆收藏無法個別辨識/);
+  assert.ok(ambiguous.children.every(el=>!el.listeners.click),"opaque IDs must not allow indistinguishable single deletion");
+  const overlapDB=await separate;
+  const beforeStale=await getLocal(overlapDB);
+  for (const [target,label] of [["b",["同名收藏","2027-01-02","臺北市"]],
+      ["c",["無法 辨識","2027-01-02","臺北市"]]]) {
+    await assert.rejects(savePersonal(overlapDB,{type:"mark",bucket:"favorites",id:id(target),
+      enabled:false,fromShelf:true,labelKey:JSON.stringify(label)}),/收藏狀態已變更/);
+  }
+  assert.deepEqual(await getLocal(overlapDB),beforeStale,"write-side check rejects stale labels and indistinguishable targets");
+  await click(known.find(row=>row.children[1].textContent.includes("新北市")),"取消這筆收藏");
+  const remaining=(await getLocal(await separate)).persona.favorites;
+  assert.deepEqual(remaining,{[id("a")]:true,[id("c")]:true,[id("d")]:true});
   console.log("PASS V3_G04_LOCAL_MISSING_FAVORITE_SHELF_ROLLOVER_AND_COLD_REOPEN");
 }
 

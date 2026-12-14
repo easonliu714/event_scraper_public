@@ -316,6 +316,21 @@ function previewRows(rows,filters,persona) {
     return date||collate(a.id,b.id);
   });
 }
+function favoriteLabel(value) {
+  if (typeof value==='string') value={title:value};
+  const date=clean(value?.date,80);
+  // Archive label and collision key share exactly the displayed spelling.
+  const title=clean(value?.title).replace(/\s+/gu,' ').replace(/[\p{Cc}\p{Cf}]/gu,'')
+    .replace(/ +/g,' ').trim();
+  return {title,date:dateKey(date)===null ? '' : date,
+    region:REGIONS.includes(value?.region) ? value.region : ''};
+}
+const favoriteLabelKey=({title,date,region})=>JSON.stringify([title,date,region]);
+function missingFavoriteEntries(catalog,persona) {
+  const known=new Set((catalog?.rows??[]).map(row=>row.id));
+  return (catalog ? Object.keys(persona.favorites) : []).filter(id=>!known.has(id))
+    .map(id=>({id,...favoriteLabel(persona.favoriteTitles?.[id])}));
+}
 function applyCatalog(local, persona, incoming, expectedVersion, observedAt) {
   if ((local?.version??null)!==expectedVersion) return {status:'conflict',catalog:local,persona};
   if (local?.version===incoming.version) return {status:'unchanged',catalog:local,persona};
@@ -331,7 +346,7 @@ function applyCatalog(local, persona, incoming, expectedVersion, observedAt) {
   // replaced; the incoming title wins when the exact same ID is observed.
   for (const version of [local,incoming]) {
     for (const row of version?.rows??[]) {
-      if (isOwn(persona.favorites,row.id)) (persona.favoriteTitles??={})[row.id]=clean(row.title);
+      if (isOwn(persona.favorites,row.id)) (persona.favoriteTitles??={})[row.id]=favoriteLabel(row);
     }
   }
   return {status:'applied',catalog:{...incoming,observedAt},persona};
@@ -433,10 +448,19 @@ function savePersonal(db,change,now=Date.now()) {
       persona.prefs={...persona.prefs,sort:change.value};
     }
     else if (change.type==='mark') {
+      if (change.fromShelf) {
+        // A different tab may have refreshed or added an identical label.
+        const entries=missingFavoriteEntries(catalog,persona);
+        const target=entries.find(record=>record.id===change.id);
+        if (change.enabled||change.bucket!=='favorites'||!target?.title||
+            favoriteLabelKey(target)!==change.labelKey||
+            entries.filter(record=>favoriteLabelKey(record)===change.labelKey).length!==1)
+          throw new Error('收藏狀態已變更，請先重新讀取。');
+      }
       setMark(persona,change.bucket,change.id,change.enabled);
       if (change.bucket==='favorites') {
         const row=change.enabled && catalog?.rows.find(row=>row.id===change.id);
-        if (row) (persona.favoriteTitles??={})[change.id]=clean(row.title);
+        if (row) (persona.favoriteTitles??={})[change.id]=favoriteLabel(row);
         else if (!change.enabled && persona.favoriteTitles) delete persona.favoriteTitles[change.id];
       }
     }
@@ -697,23 +721,37 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     ? '售票開始時刻已過，不可補設。不代表已售完。'
     : '活動開始時刻已過，不可補設。';
   function renderMissingFavorites(catalog,persona) {
-    const visibleIDs=new Set((catalog?.rows??[]).map(row=>row.id));
-    const missing=(catalog ? Object.keys(persona.favorites) : []).filter(id=>!visibleIDs.has(id))
-      .map(id=>({id,title:clean(persona.favoriteTitles?.[id])}))
-      .sort((a,b)=>a.title.localeCompare(b.title,'zh-TW')||collate(a.id,b.id));
+    const missing=missingFavoriteEntries(catalog,persona);
+    const byLabel=new Map();
+    for (const favorite of missing) {
+      const key=favoriteLabelKey(favorite);
+      const group=byLabel.get(key);
+      if (group) group.count++;
+      else byLabel.set(key,{...favorite,count:1});
+    }
+    const groups=[...byLabel.values()].sort((a,b)=>a.title.localeCompare(b.title,'zh-TW')||
+      collate(a.date,b.date)||collate(a.region,b.region));
     const area=node('missing-favorites');
     area.hidden=!missing.length;
     if (area.hidden) { area.open=false; missingFavoritesLimit=25; }
     node('missing-favorites-heading').textContent='目前未收錄的收藏（'+missing.length+' 筆）';
-    node('missing-favorites-list').replaceChildren(...missing.slice(0,missingFavoritesLimit).map(({id,title})=>{
-      const name=title||'未保存活動名稱';
-      const item=element('li','');
-      const remove=buttons('取消這筆收藏',()=>personally({type:'mark',bucket:'favorites',id,enabled:false,fromShelf:true}));
-      remove.setAttribute('aria-label','取消收藏：'+name);
-      item.append(element('span',name),remove);
-      return item;
-    }));
-    node('more-missing-favorites').hidden=missing.length<=missingFavoritesLimit;
+    node('missing-favorites-list').replaceChildren(...groups.slice(0,missingFavoritesLimit)
+      .map(({id,title,date,region,count})=>{
+        const name=title||'未保存活動名稱';
+        const info='先前日期：'+(date||UNKNOWN)+'｜先前縣市：'+(region||UNKNOWN);
+        const item=element('li','');
+        item.append(element('span',name),element('p',info));
+        if (!title || count>1) {
+          item.append(element('p',count+' 筆收藏無法個別辨識，暫不提供單筆取消。'));
+        } else {
+          const remove=buttons('取消這筆收藏',()=>personally({type:'mark',bucket:'favorites',id,enabled:false,
+            fromShelf:true,labelKey:favoriteLabelKey({title,date,region})}));
+          remove.setAttribute('aria-label','取消收藏：'+name+'｜'+info);
+          item.append(remove);
+        }
+        return item;
+      }));
+    node('more-missing-favorites').hidden=groups.length<=missingFavoritesLimit;
   }
   function render(preferences=false) {
     const {catalog,persona}=snapshot;
@@ -913,7 +951,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
             const offset=missingFavoritesLimit;
             missingFavoritesLimit+=25;
             renderMissingFavorites(snapshot.catalog,snapshot.persona);
-            node('missing-favorites-list').children[offset]?.lastElementChild?.focus?.();
+            node('missing-favorites-list').children[offset]?.querySelector?.('button')?.focus();
           }
         });
         node('sort').addEventListener('change',()=>saveOrder(node('sort').value));
@@ -990,9 +1028,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-14";
-  const htmlSha = "38ed4fc5dfcf07943fd76ca6bbda0ac2f032505cecd67aa7203272293e623a15";
-  const jsSha = "aedd7a84fcdec276b0fa87add99a56168b2dbc6ffbdc272b36ab865362e62278";
+  const version = "ER-V3-G04-15";
+  const htmlSha = "297609fa4fe0e8be606276e2f2fbbaddb47a6d96b41aa7342017ff50682a55b9";
+  const jsSha = "6764c0339696ff04990c2dd0c67eb151cb77176e4c4407f26093dad9cca9f637";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1010,7 +1048,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11','pwa-freshness.js?v3_offline_worker=ER-V3-G04-12',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13','pwa-freshness.js?v3_offline_worker=ER-V3-G04-14'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
