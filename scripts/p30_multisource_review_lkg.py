@@ -1398,6 +1398,14 @@ def _od_board_catalogues():
     }
 
 
+def _od_period_has_ended(end, precision, as_of):
+    if precision == "LIST_CALENDAR_DAYS_ONLY":
+        return end < as_of.astimezone(_TOURISM_TZ).date()
+    if precision == "LIST_TIMESTAMP_PERIOD_ONLY":
+        return end <= as_of
+    raise ValueError("OD_BOARD_PERIOD_PRECISION_HOLD")
+
+
 def _od_board_row(row, source, as_of):
     code,catalogue,identity,attribution=source
     if not isinstance(row,dict) or not isinstance(row.get("_candidate"),dict):
@@ -1419,19 +1427,15 @@ def _od_board_row(row, source, as_of):
     precision=rc.get("period_precision")
     if precision=="LIST_CALENDAR_DAYS_ONLY" and code!="TOURISM7778":
         start,end=(_ce_day(rc.get(k)) for k in ("period_start_date","period_end_date"))
-        end_local=end
     elif precision=="LIST_TIMESTAMP_PERIOD_ONLY" and code in {"TOURISM7778","TAIPEI121340"}:
         start,end=(utc(rc.get(k)) for k in ("period_start_at","period_end_at"))
-        end_local=end.astimezone(_TOURISM_TZ).date()
     else:
         raise ValueError("OD_BOARD_PERIOD_PRECISION_HOLD")
     if end<start:
         raise ValueError("OD_BOARD_PERIOD_ORDER_HOLD")
     member={"record_id":rc["record_id"],"source_event_id":source_id,"source_id":code,
             "catalogue":catalogue,"attribution":attribution,"license":_TOURISM_LICENSE}
-    expired=(end<=as_of if code=="TAIPEI121340" and precision=="LIST_TIMESTAMP_PERIOD_ONLY"
-             else end_local<as_of.astimezone(_TOURISM_TZ).date())
-    if expired:
+    if _od_period_has_ended(end,precision,as_of):
         return member,None,None
     # Normalize only Unicode composition, case and whitespace; don't drop symbols
     # or words, fuzzy-match, or equate date-only periods with exact timestamps.
@@ -1703,7 +1707,6 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
             or now<utc(old["as_of"])
             or (now==utc(old["as_of"]) and prior_sha256!=candidate_sha256)):
         raise ValueError("OD_DIFF_STALE_OR_MISSING_SOURCE_RETAIN_LKG_HOLD")
-    day=now.astimezone(_TOURISM_TZ).date()
     counts={k:0 for k in ("added","expired","not_observed","fields_changed","group_only_changed","unchanged")}
     changes=[]
     for key in sorted(set(before)|set(after)):
@@ -1712,11 +1715,9 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
             state="added"
             row={"record_id":key,"source_id":b[0],"state":"ADDED_REVIEW_ONLY"}
         elif b is None:
-            period_end=a[1][3]
-            expired=(_ce_day(period_end) if a[1][-1]=="LIST_CALENDAR_DAYS_ONLY"
-                     else utc(period_end).astimezone(_TOURISM_TZ).date())<day
-            if a[0]=="TAIPEI121340" and a[1][-1]=="LIST_TIMESTAMP_PERIOD_ONLY":
-                expired=utc(period_end)<=now
+            precision=a[1][-1]
+            period_end=(_ce_day(a[1][3]) if precision=="LIST_CALENDAR_DAYS_ONLY" else utc(a[1][3]))
+            expired=_od_period_has_ended(period_end,precision,now)
             state="expired" if expired else "not_observed"
             row={"record_id":key,"source_id":a[0],"state":
                  "EXPIRED_BY_PRIOR_PERIOD" if expired else "NOT_OBSERVED_RETAIN_LKG_REVIEW"}

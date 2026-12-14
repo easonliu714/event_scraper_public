@@ -2515,6 +2515,63 @@ class OpenDataReviewBoardCLI(unittest.TestCase):
                 self.assertEqual({c["group_decision"] for c in board["cards"]},{expected})
                 self.assertEqual(board["coverage"]["retained_source_rows"],count)
 
+    def test_timed_list_end_is_not_rounded_to_taiwan_midnight_in_board_or_diff(self):
+        from scripts import p30_multisource_review_lkg as src
+
+        fixture = Tourism7778Candidate()
+        # Synthetic preserved XML; no source access. Add a date-only peer of
+        # the same end day to distinguish precise expiry from date expiry.
+        before = "2026-12-13T07:44:59Z"
+        at_end = "2026-12-13T15:45:00+08:00"
+        after = "2026-12-13T07:45:01+00:00"
+        listing = src.tourism_7778_review(
+            listing=fixture.LIST, event_id=fixture.EVENT_ID, as_of=src.utc(before),
+            list_sha256=hashlib.sha256(fixture.LIST).hexdigest(), detail_hold="NOT_ATTEMPTED")
+        ce = CultureExpress151940FileOnlyTest()
+        raw = json.dumps([ce.row("whole-day", EndDate="2026-12-13")], ensure_ascii=False).encode()
+        date_only = src.cultureexpress_151940_list_review(
+            raw=raw, list_sha256=hashlib.sha256(raw).hexdigest(), catalogue=ce.catalogue,
+            observed_at=src.utc(before), as_of=src.utc(before))
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            path, entries = self.stage(root, [listing, date_only], before)
+            source_bytes = [(path.parent / x["file"]).read_bytes() for x in entries]
+            result = self.run_board(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            old_digest = json.loads(result.stdout)["isolated_sha256"]
+            prior = json.loads(path.read_bytes())
+            self.assertEqual(prior["coverage"]["retained_source_rows"], 2)
+            self.assertEqual(prior["coverage"]["expired_rows"], 0)
+            for stamp in (at_end, after):
+                self.stage(root, [listing, date_only], stamp)
+                result = self.run_board(root, "--previous-sha256", old_digest)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                old_digest = json.loads(result.stdout)["isolated_sha256"]
+                final = json.loads(path.read_bytes())
+                self.assertEqual(final["coverage"]["expired_rows"], 1)
+                card, = final["cards"]
+                self.assertEqual([m["source_event_id"] for m in card["members"]], ["whole-day"])
+                self.assertEqual((card["price"], card["showtimes"], card["detail"]),
+                                 ("UNKNOWN", "UNKNOWN", "HOLD"))
+                self.assertEqual((final["native_get"], final["published_delta"],
+                                  final["independently_accepted_fields"]), (0, 0, 0))
+            diff = OpenDataBoardDiffCLI()
+            diff.stage(root, prior, final)
+            result = diff.run_cli(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            delta = json.loads((path.parent / "diff.json").read_bytes())
+            self.assertEqual((delta["counts"]["expired"], delta["counts"]["not_observed"]), (1, 0))
+            change, = delta["changes"]
+            self.assertEqual(change["record_id"], "TOURISM7778:" + fixture.EVENT_ID)
+            self.assertEqual(change["state"], "EXPIRED_BY_PRIOR_PERIOD")
+            self.assertEqual(delta["lkg_action"], "RETAIN_PINNED_PRIOR")
+            self.assertEqual([(path.parent / x["file"]).read_bytes() for x in entries], source_bytes)
+            final_bytes = path.read_bytes()
+            self.stage(root, [listing, date_only], "2026-12-13T16:00:00Z")
+            result = self.run_board(root, "--previous-sha256", old_digest)
+            self.assertIn("NO_CURRENT_ROWS_RETAIN_LKG", result.stderr)
+            self.assertEqual(path.read_bytes(), final_bytes)
+
     def test_tampered_snapshot_and_missing_source_leave_board_lkg_alone(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
