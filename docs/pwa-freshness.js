@@ -689,7 +689,15 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         return p;
       });
     node('reminders').replaceChildren(...(pending.length ? pending : [element('p','沒有待提醒項目。')]));
-    const inbox=Object.values(persona.notices).sort((a,b)=>b.created-a.created).slice(0,50).map(notice => {
+    renderInbox(persona);
+  }
+  function renderInbox(persona) {
+    const all=Object.values(persona.notices);
+    const unread=all.filter(notice=>!notice.read);
+    const unreadOnly=node('inbox-filter').value==='unread';
+    const selected=unreadOnly ? unread : all;
+    node('inbox-count').textContent=`未讀 ${unread.length} 筆｜本機共 ${all.length} 筆｜顯示 ${Math.min(selected.length,50)} 筆（最多 50 筆）`;
+    const inbox=selected.sort((a,b)=>b.created-a.created).slice(0,50).map(notice => {
       const state=notice.read ? '已讀' : '未讀';
       const p=element('p',notice.kind
         ? `${KIND_LABEL[notice.kind]}提醒｜${state}｜${notice.title}｜${fmt.format(notice.at)} 臺灣時間`
@@ -697,7 +705,8 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       if (!notice.read) p.append(buttons('通知標為已讀',()=>personally({type:'noticeRead',id:notice.id})));
       return p;
     });
-    node('inbox').replaceChildren(...(inbox.length ? inbox : [element('p','沒有本機通知記錄。')]));
+    const empty=unreadOnly && all.length ? '沒有未讀通知。' : '沒有本機通知記錄。';
+    node('inbox').replaceChildren(...(inbox.length ? inbox : [element('p',empty)]));
   }
   async function accept(raw,priceSummary,isOfficialUrl,receipt) {
     snapshot=await getLocal(db);
@@ -745,6 +754,9 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         for (const id of ['search','price','favorite','unread','match'])
           node(id).addEventListener('input',()=>{ if (snapshot) render(); });
         node('sort').addEventListener('change',()=>saveOrder(node('sort').value));
+        node('inbox-filter').addEventListener('change',()=>{
+          if (snapshot) renderInbox(snapshot.persona);
+        });
         node('clear-match').addEventListener('click',()=>{
           node('match').checked=false;
           if (snapshot) render();
@@ -815,9 +827,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-9";
-  const htmlSha = "6a2fd6b48bfd6759419d37c3b2ed3265f2c08e92b4dea6106ec8cb1ebac9d966";
-  const jsSha = "a537b035e5bda82aa2159d52a4618ce3c0a523d46691e781bf42f5aff871069c";
+  const version = "ER-V3-G04-10";
+  const htmlSha = "faceecb556df9396d6ffddca4a54c9e78bd03532b8c2ffedc290ae9d8ab56a23";
+  const jsSha = "39738ba5a2b2eb9943dc39b050c5f8c5239e526445491e10746d951ee3d9da88";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -832,7 +844,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -846,7 +859,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const normalizedPin = 'const jsSha = "'+'0'.repeat(64)+'";';
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
     "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-match-help",
-    "v3-local-clear-match","v3-local-rows","pwa-freshness-detail"];
+    "v3-local-clear-match","v3-local-rows","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
   async function digest(text) {
     const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
     return Array.from(new Uint8Array(raw), x=>x.toString(16).padStart(2,"0")).join("");

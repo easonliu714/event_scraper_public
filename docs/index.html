@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-9">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-10">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -161,7 +161,14 @@
     <details><summary>本機通知中心（不推播）</summary>
       <button type="button" id="v3-local-check-reminders">檢查到期提醒</button>
       <h3>待提醒</h3><div id="v3-local-reminders"></div>
-      <h3>通知記錄（已讀／未讀）</h3><div id="v3-local-inbox"></div>
+      <h3>通知記錄（已讀／未讀）</h3>
+      <label for="v3-local-inbox-filter">通知篩選</label>
+      <select id="v3-local-inbox-filter" aria-describedby="v3-local-inbox-count">
+        <option value="all">全部</option>
+        <option value="unread">未讀</option>
+      </select>
+      <p id="v3-local-inbox-count" role="status"></p>
+      <div id="v3-local-inbox"></div>
     </details>
 </section>
 

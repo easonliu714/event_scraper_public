@@ -603,6 +603,52 @@ async function testLocalPreferenceReasons(html) {
 }
 
 
+
+async function testUnreadNoticeInbox(html) {
+  const {bindLocalPanel,openDB,getLocal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  assert.match(html,/<label for="v3-local-inbox-filter">通知篩選<\/label>[\s\S]*?<option value="unread">未讀<\/option>/);
+  assert.match(html,/<p id="v3-local-inbox-count" role="status">/);
+  const f=testFactory(), db=await openDB(f);
+  const persona=(await getLocal(db)).persona;
+  persona.notices.old={id:"old",title:"較早售票",read:false,created:1,kind:"sale",at:1};
+  for(let i=0;i<51;i++)
+    persona.notices["read-"+i]={id:"read-"+i,title:"較新已讀 "+i,read:true,created:i+2};
+  await new Promise(resolve=>{
+    const t=db.transaction("kv","readwrite");
+    t.objectStore("kv").put(persona,"persona"); t.oncomplete=resolve;
+  });
+  const mount=()=>browserContext(makeClock(),()=>assert.fail("inbox filtering must not fetch"));
+  const ui=mount(), panel=bindLocalPanel(ui.context.document,{factory:f,crypto:webcrypto});
+  const n=(id,u=ui)=>u.context.document.getElementById("v3-local-"+id);
+  await panel.activate(null,()=>"");
+  assert.equal(n("inbox").children.length,50);
+  assert.ok(n("inbox").children.every(row=>!row.textContent.includes("較早售票")));
+  assert.match(n("inbox-count").textContent,/未讀 1 筆｜本機共 52 筆｜顯示 50 筆/);
+  assert.match(n("reminders").children[0].textContent,/沒有待提醒/);
+  const before=await getLocal(db);
+  n("inbox-filter").value="unread";
+  n("inbox-filter").listeners.change();
+  assert.equal(n("inbox").children.length,1);
+  const notice=n("inbox").children[0];
+  assert.match(notice.textContent,/售票開始提醒｜未讀｜較早售票/);
+  assert.match(n("inbox-count").textContent,/未讀 1 筆｜本機共 52 筆｜顯示 1 筆/);
+  assert.deepEqual(await getLocal(db),before,"the filter only changes this view");
+  notice.children[0].listeners.click();
+  await panel.foreground();
+  assert.match(n("inbox").children[0].textContent,/沒有未讀通知/);
+  assert.match(n("inbox-count").textContent,/未讀 0 筆｜本機共 52 筆｜顯示 0 筆/);
+  const after=await getLocal(db);
+  assert.equal(after.persona.notices.old.read,true);
+  assert.equal(Object.keys(after.persona.notices).length,52);
+  assert.deepEqual(after.persona.reminders,before.persona.reminders);
+  assert.deepEqual(after.persona.read,before.persona.read,"reading a notice does not mark the activity");
+  const offline=mount();
+  await bindLocalPanel(offline.context.document,{factory:f,crypto:webcrypto}).activate(null,()=>"");
+  assert.match(n("inbox-count",offline).textContent,/未讀 0 筆｜本機共 52 筆｜顯示 50 筆/);
+  console.log("PASS V3_G05_INBOX_UNREAD_BEFORE_DISPLAY_CAP");
+}
+
 async function testLocalDueReminders() {
   const {openDB,getLocal,commitVersion,savePersonal,scanReminders,projectFormalRows,bindLocalPanel}=
     require("../../docs/pwa-freshness.js").v3Local;
@@ -853,7 +899,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-8";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-9";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1242,6 +1288,7 @@ async function main() {
   await testLocalV3();
   await testLocalSortControl(html);
   await testLocalPreferenceReasons(html);
+  await testUnreadNoticeInbox(html);
   await testLocalDueReminders();
   await testOfflineColdShell(html,js);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
