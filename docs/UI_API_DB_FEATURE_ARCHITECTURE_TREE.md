@@ -10537,3 +10537,8 @@ Opt-in is available after a verified local snapshot. CacheStorage keeps one SHA-
 ### V3-G04/G05｜一次性 Android 合成候選交付（自主試行第 16 槽）
 - [#249 CP 7689392010](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7689392010) 固定原 Draft `56ff7394c24be4b77d99d65f0914df820ab0e51f` v12 原件。私有候選工具包由操作人員明確開始售票計時，活動開始分開；獨立驗證為實際 loopback/模型與原件，未新增 Source commit 或 CI。舊 Android PARTIAL 保留，不將此候選交付算作實機通過。
 - Owner 實機只補「售票開始自動提醒、手動檢查不重複」及「伺服器停止後新分頁離線顯示相同已讀通知」兩項。不重跑既有驗收；正式手機權威 HOLD、Open Data 試行 NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION。
+
+### V3-G03 / R05 · SQLite 候選版本變動審閱（自主試行第 17 槽）
+
+- Draft #247 `a75c79816489e5d350da61f5dfb7a8e681954883` 新增「變動類別」：按已驗證的穩定 ID 分辨新增、移除、欄位變動與無欄位變動；活動名稱相同仍可看清場地或期間差異。篩選只改變本機 HTML 顯示，不動快照、LKG 或正式資料。新增／移除只代表快照收錄差異。
+- [Checkpoint 7690545845](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7690545845) · [exact CI 49232181979](https://github.com/easonliu714/event_scraper_public/actions/runs/49232181979)／job `151458443984`／artifact `16725379006`。獨立邏輯唯讀驗證通過合成 SQLite、離線選取及變動篩選；CI 原件僅歷史 REVIEW，未包含新 HTML。實機、正式來源與發布未驗，維持 HOLD、NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION。
