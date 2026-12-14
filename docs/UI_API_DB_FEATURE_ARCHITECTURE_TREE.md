@@ -10571,3 +10571,7 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - 本機快照可以依台灣活動日期篩選：完整日期區間含起迄日，時間值只採獨立核對的活動開始，不把售票時刻當成活動日。未知不推測；清除日期不變更關鍵字、縣市、偏好或提醒。結果不保證有場次或餘票。
 - 18 項 Node 隔離測試，邏輯唯讀 B 由原件獨立驗證舊快照、時區邊界、完整日期區間、離線冷啟和零寫入、連網或計時副作用。自然 CI 49281750687/job 151626094864，原件 16746589992 通過 ZIP CRC 與七個 SHA-256 核對；非手機或正式來源驗收。
 - NEXT_ACTION：獨立處理既有手機驗收包的啟動回報；本輪不計實機。手機權威 HOLD、試行 NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 保留。
+
+### 2026-12-14｜V3-G03／R05 候選回復後重新選回 · scheduled slot 23
+- Draft #247 `3009235b750f58264df3949525b7fbb8efcb6b44`／[Checkpoint 7700004908](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7700004908)。隔離候選可在回復前版後，以同一封存 SQLite 備份及精確前版選取雜湊，一次重新選回；新狀態雜湊防止舊選取在受支援的指令上重送，獨立輸出不覆蓋舊副本。
+- 136 項測試及獨立實際 CLI 通過；自然 CI `49293664353`／Artifact `16753919990` 原件 CRC／SHA-256 readback PASS。Artifact 只證明歷史 REVIEW 恢復，不是正式來源、Android 或發布憑據。正式手機權威 HOLD、試行 NOT_ACTIVE，NEVER_RERUN／HARD_HOLD_NO_PUBLICATION 保留。
