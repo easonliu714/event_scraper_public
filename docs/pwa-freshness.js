@@ -462,6 +462,7 @@ function scanReminders(db,now,proof,stillCurrent=()=>true) {
     return {catalog,persona};
   });
 }
+class FavoriteNotInCurrentCatalog extends Error {}
 function savePersonal(db,change,now=Date.now()) {
   return transact(db,true,(catalog,persona,s)=>{
     if (change.type==='prefs') persona.prefs=sanitizePreferences(change.values,persona.prefs);
@@ -479,9 +480,13 @@ function savePersonal(db,change,now=Date.now()) {
             entries.filter(record=>favoriteLabelKey(record)===change.labelKey).length!==1)
           throw new Error('收藏狀態已變更，請先重新讀取。');
       }
+      // Validate against the same transaction that will save the mark. An older
+      // tab must not create an unlabeled favorite for an ID already removed.
+      const addingFavorite=change.bucket==='favorites' && change.enabled;
+      const row=addingFavorite && catalog?.rows.find(row=>row.id===change.id);
+      if (addingFavorite && !row) throw new FavoriteNotInCurrentCatalog();
       setMark(persona,change.bucket,change.id,change.enabled);
       if (change.bucket==='favorites') {
-        const row=change.enabled && catalog?.rows.find(row=>row.id===change.id);
         if (row) (persona.favoriteTitles??={})[change.id]=favoriteLabel(row);
         else if (!change.enabled && persona.favoriteTitles) delete persona.favoriteTitles[change.id];
       }
@@ -703,7 +708,20 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
           return;
         }
       }
-      const persona=await savePersonal(db,change,clock());
+      let persona;
+      try { persona=await savePersonal(db,change,clock()); }
+      catch (error) {
+        if (!(error instanceof FavoriteNotInCurrentCatalog)) throw error;
+        snapshot=await getLocal(db);
+        if (proof && (proof.version!==snapshot.catalog?.version || proof.feedStamp!==snapshot.catalog?.feedStamp))
+          invalidateProof();
+        if (opened) {
+          render(true);
+          node('count').focus?.();
+        }
+        status('最新本機清單已不含這筆活動，未加入收藏。');
+        return;
+      }
       if (change.type==='pauseDismiss') {
         // Dismissing a history record is not an occasion to scan or notify.
         snapshot={...snapshot,persona};
@@ -1088,9 +1106,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-18";
-  const htmlSha = "404f753275bc6052dbe5274be78f3f9bb896ae0ee283a8cdd8145e8145c14d1b";
-  const jsSha = "678fdf765d16b8d842b5ba201bed97cb3322598a1bc5528b1e39eade3290e728";
+  const version = "ER-V3-G04-19";
+  const htmlSha = "f6f2dd26d9f51125776814dfd16d7a4ae4ef9ed33a6c5d10ad8b14caeb1f1670";
+  const jsSha = "b561d90d4e78d7f0ae2477b4fd1ee8378c7802a9ad975c2a75b49f5f62e36727";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1110,7 +1128,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11','pwa-freshness.js?v3_offline_worker=ER-V3-G04-12',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13','pwa-freshness.js?v3_offline_worker=ER-V3-G04-14',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-15','pwa-freshness.js?v3_offline_worker=ER-V3-G04-16',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-17'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-17',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-18'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;

@@ -367,6 +367,8 @@ function testFactory() {
   };
   return {
     opens:()=>opens, rejectNextWrite:()=>{ rejectWrite=true; },
+    // Simulate state written by an older deployed shell without reusing its write path.
+    setLegacyPersona:value=>objects.set("persona",structuredClone(value)),
     databases:async()=>opens ? [{name:"eventradar-pwa-v3-draft-local-v1",version:1}] : [],
     open(name,version) {
       opens++;
@@ -451,7 +453,8 @@ async function testMissingFavoriteShelf(html) {
   const first=item("one","<img src=invalid> 同名",older);
   const second=item("two",first.title,newer);
   const id=identity=>JSON.stringify(["source","fixture",identity]);
-  await savePersonal(db,{type:"mark",bucket:"favorites",id:id("legacy"),enabled:true});
+  factory.setLegacyPersona({prefs:{regions:[],types:[],notices:false},
+    favorites:{[id("legacy")]:true},read:{},notices:{},reminders:{}});
   const makeUI=()=>browserContext(makeClock(),()=>assert.fail("favorite shelf must not fetch"));
   const makePanel=ui=>bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,
     clock:()=>at,mono:()=>0,arm:()=>assert.fail("favorite shelf must not arm")});
@@ -538,6 +541,51 @@ async function testMissingFavoriteShelf(html) {
   const remaining=(await getLocal(await separate)).persona.favorites;
   assert.deepEqual(remaining,{[id("a")]:true,[id("c")]:true,[id("d")]:true});
   console.log("PASS V3_G04_LOCAL_MISSING_FAVORITE_SHELF_ROLLOVER_AND_COLD_REOPEN");
+}
+
+async function testStaleFavoriteCardDoesNotCreateGhost() {
+  const {bindLocalPanel,openDB,getLocal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  const factory=testFactory(), db=await openDB(factory);
+  const wall=Date.parse("2026-12-14T12:00:00+08:00");
+  const item=(id,title,stamp)=>({source_event_id:id,platform:"fixture",title,
+    url:"https://example.invalid/"+id,date:"2027-01-02",location:"臺北市",scraped_at:stamp});
+  const first="2026-12-14T10:00:00+08:00", second="2026-12-14T11:00:00+08:00";
+  const removed=item("gone","舊分頁活動",first), retained=item("kept","保留活動",first);
+  const mount=()=>{
+    const ui=browserContext(makeClock(),()=>assert.fail("本機收藏不應發送網路請求"));
+    return {node:id=>ui.nodes.get("v3-local-"+id),
+      panel:bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,clock:()=>wall,mono:()=>0,
+        arm:()=>assert.fail("本機收藏不應啟動提醒")})};
+  };
+  const a=mount(), b=mount(), noPrice=()=>"";
+  const receipt=epoch=>({epoch,wall,mono:0});
+  const card=(ctx,title)=>ctx.node("rows").children.find(row=>row.children[0].textContent===title);
+  const favorite=article=>article.children.find(el=>el.textContent==="收藏");
+  await a.panel.activate([removed,retained],noPrice,undefined,receipt(1));
+  const staleButton=favorite(card(a,removed.title));
+  await b.panel.activate(undefined,noPrice);
+  const newest={...retained,title:"更新後的保留活動",scraped_at:second};
+  await b.panel.observe([newest],noPrice,undefined,receipt(1));
+  assert.ok(card(a,removed.title),"older tab still shows the removed card");
+  assert.ok(!card(b,removed.title));
+  const before=await getLocal(db);
+  await staleButton.listeners.click();
+  assert.deepEqual(await getLocal(db),before,"stale add cannot write a ghost favorite or mutate the current snapshot");
+  assert.match(a.node("status").textContent,/最新本機清單已不含這筆活動，未加入收藏/);
+  assert.ok(!card(a,removed.title),"retry view loads current stored snapshot");
+  assert.ok(a.node("missing-favorites").hidden,"no anonymous shelf entry");
+  await favorite(card(a,newest.title)).listeners.click();
+  const after=await getLocal(db);
+  assert.deepEqual(after.catalog,before.catalog);
+  const keptId=JSON.stringify(["source","fixture","kept"]);
+  assert.deepEqual(Object.keys(after.persona.favorites),[keptId]);
+  assert.equal(after.persona.favoriteTitles[keptId].title,newest.title);
+  const cold=mount();
+  await cold.panel.activate(undefined,noPrice);
+  assert.ok(card(cold,newest.title).children.some(el=>el.textContent==="取消收藏"));
+  assert.ok(cold.node("missing-favorites").hidden);
+  console.log("PASS V3_G04_STALE_TAB_FAVORITE_NO_GHOST");
 }
 
 async function testLocalSortControl(html) {
@@ -1345,7 +1393,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-11";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-18";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1734,6 +1782,7 @@ async function main() {
   await testLocalV3();
   await testLocalSortControl(html);
   await testMissingFavoriteShelf(html);
+  await testStaleFavoriteCardDoesNotCreateGhost();
   await testLocalPreferenceReasons(html);
   await testLocalDiscoveryFacets(html);
   await testLocalCalendarDay(html);
