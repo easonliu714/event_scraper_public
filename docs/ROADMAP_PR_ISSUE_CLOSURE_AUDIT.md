@@ -5772,3 +5772,9 @@ Draft #249 `c70d4d973930e028c20ec9c6b9b5b7545df5f21e` adds a separate bounded lo
 ### V3-G04 / R07 · Scheduled slot 20 · local missing favorites
 
 Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorites locally by stable ID and shows only last observed name, date and county where known. It neither infers cancellation nor permits individual removal of indistinguishable entries; the local transaction confirms the current unique label. Isolated independent verification PASS, natural CI `49262535994` / job `151559896950` / original artifact `16739461162`. [Checkpoint 7695092896](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7695092896); prior same-name [HOLD 7694977551](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7694977551) retained. Frozen Android kit `56ff739` remains awaiting physical evidence. No formal source, Claim, release or deployment; formal authority HOLD, pilot NOT_ACTIVE, NEVER_RERUN and HARD_HOLD_NO_PUBLICATION retained.
+
+### V3-G02 / R04 — 各來源名稱與場地審閱（2026-12-14 UTC slot 21）
+
+- #247 `5a1b28ce66852510dd0f6ddbc3b85e6023553356` `f9946f93524c5f94744302892293337169f227dc`；[Checkpoint 7696588903](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7696588903)。同一候選分組各保留來源原有的寫法，差異依穩定來源 ID 歸屬；對只保留分組資料的舊版，只比較雙方可驗證的標準化值並顯示範圍。各來源 ID 和「可能重複／待審閱」不變。
+- 136 項 Source/Test 隔離測試；邏輯唯讀 B 由 GitHub 原件執行獨立合成 CLI，驗證代表／非代表來源變更、分組一致性、舊版限制和無效值。自然 CI 49271642485/job 151591142840；實際原件 16743590402 通過 ZIP CRC 與內部清冊，歷史 REVIEW 四筆保留。非實機或正式來源交付。
+- NEXT_ACTION：承接獨立候選工作，不重跑舊來源；手機權威 HOLD、試行 NOT_ACTIVE、NEVER_RERUN 與 HARD_HOLD_NO_PUBLICATION 保留。
