@@ -844,6 +844,7 @@ async function testLocalDueReminders() {
   await assert.rejects(scanReminders(d2,ticket.at,initialProof),/quota/);
   assert.ok((await getLocal(db)).persona.reminders[key(ticket)],"abort cannot spend a due reminder");
   const due=await scanReminders(d2,ticket.at,initialProof);
+  assert.equal(due.persona.pausedReminders,undefined,"normal due reminder is not a pause");
   assert.equal(due.persona.notices[key(ticket)].kind,"sale");
   assert.equal(due.persona.reminders[key(ticket)],undefined);
   await savePersonal(db,{type:"noticeRead",id:key(ticket)},ticket.at);
@@ -854,12 +855,33 @@ async function testLocalDueReminders() {
     scraped_at:"2030-01-05T13:00:00+08:00",_formal_field_evidence:{date:{...showReceipt,value:changed}}});
   await commitVersion(db,{...edited,version:"changed"},"original",ticket.at);
   assert.equal(Object.keys((await scanReminders(d2,show.at,{version:"changed",feedStamp:edited.feedStamp})).persona.reminders).length,0,"revised time cancels older intent");
+  let paused=(await getLocal(db)).persona.pausedReminders;
+  assert.deepEqual(paused.map(p=>[p.kind,p.at,p.reason]),[["show",show.at,"changed"]]);
   assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1,"no inferred replacement reminder");
   const editPoint={kind:"show",at:Date.parse(changed)};
   await savePersonal(db,mark(editPoint),show.at);
   assert.equal(Object.keys((await scanReminders(db,editPoint.at+86400001,{version:"changed",feedStamp:edited.feedStamp})).persona.reminders).length,0);
+  paused=(await getLocal(db)).persona.pausedReminders;
+  assert.deepEqual(paused.map(p=>p.reason),["elapsed","changed"]);
   assert.equal(Object.keys((await getLocal(db)).persona.notices).length,1,"old reminders expire, don't fire");
   assert.equal((await getLocal(db)).catalog.version,"changed","reminders do not write catalog");
+
+  const missingDB=await openDB(testFactory());
+  await commitVersion(missingDB,initial,null,now);
+  await savePersonal(missingDB,mark(show),ticket.at);
+  const other=projection({...item,source_event_id:"2",title:"其他活動",location:"其他場地"});
+  assert.notEqual(other.rows[0].id,row.id,"fixture uses a distinct stable ID");
+  const removal={...other,feedStamp:initial.feedStamp+1,version:"removed"};
+  await commitVersion(missingDB,removal,"original",ticket.at);
+  assert.ok((await scanReminders(missingDB,show.at,initialProof)).persona.reminders[key(show)],
+    "old proof must not pause the saved intention");
+  const removed=await scanReminders(missingDB,show.at,{version:"removed",feedStamp:removal.feedStamp});
+  assert.deepEqual(removed.persona.reminders,{});
+  assert.deepEqual(removed.persona.notices,{});
+  assert.deepEqual(removed.persona.pausedReminders.map(p=>[p.reason,p.title]),[["missing",row.title]]);
+  await savePersonal(missingDB,{type:"pauseDismiss",key:key(show)},show.at);
+  assert.deepEqual((await getLocal(missingDB)).persona.pausedReminders,[]);
+  assert.equal((await getLocal(missingDB)).catalog.version,"removed");
 
   // Actual DOM/IndexedDB binding. A closed/cold panel must never fire a
   // cached old schedule when a later successful reschedule was delivered.
@@ -917,6 +939,13 @@ async function testLocalDueReminders() {
   const nearItem={...updated,scraped_at:wallISO(),
     detail_evidence:[{...saleReceipt,value:near,observed_at:wallISO()}]};
   await reopened.activate([nearItem],price,source,sample(3));
+  const pausedNode=ui.nodes.get("v3-local-paused-reminders");
+  assert.match(pausedNode.children[0].textContent,/已核對的時間已變更；請到活動重新設定/);
+  assert.equal(pausedNode.children[0].children[0].textContent,"移除這筆紀錄");
+  pausedNode.children[0].children[0].listeners.click();
+  await reopened.foreground();
+  assert.match(pausedNode.children[0].textContent,/沒有暫停的提醒/);
+  assert.deepEqual((await getLocal(uiDB)).persona.notices,{});
   const point={kind:"sale",at:nearAt};
   await savePersonal(uiDB,mark(point),testNow);
   await reopened.foreground();

@@ -216,6 +216,7 @@ function exactReminderTime(value) {
 }
 const KIND_LABEL={show:'活動開始',sale:'售票開始'};
 const REMINDER_LIMIT=100;
+const PAUSED_REMINDER_LIMIT=100;
 const CATCHUP_MS=24*60*60*1000;
 const FRESH_OBSERVATION_MS=5*60*1000;
 const CLOCK_DRIFT_MS=5000;
@@ -396,8 +397,15 @@ function scanReminders(db,now,proof,stillCurrent=()=>true) {
     for (const [key, entry] of Object.entries(persona.reminders ?? {})) {
       const source=reminderPoint(catalog,entry.rowId,key);
       if (!source || source.row.url!==entry.source || now-entry.at>CATCHUP_MS) {
-        // The former source/time is no longer visible in the latest known
-        // catalog, or the catch-up window expired. Do not resurrect it.
+        // Keep a bounded local explanation, never a deliverable reminder.
+        const row=catalog.rows.find(r=>r.id===entry.rowId && r.url===entry.source);
+        const reason=source && source.row.url===entry.source ? 'elapsed'
+          : row?.reminders?.some(p=>p.kind===entry.kind && p.at!==entry.at) ? 'changed' : 'missing';
+        persona.pausedReminders=[
+          {key,rowId:entry.rowId,kind:entry.kind,at:entry.at,reason,
+            title:entry.title ?? row?.title ?? '原活動'},
+          ...(persona.pausedReminders??[]).filter(record=>record.key!==key)
+        ].slice(0,PAUSED_REMINDER_LIMIT);
         delete persona.reminders[key]; changed=true;
       } else if (now>=entry.at) {
         if (!isOwn(persona.notices,key)) persona.notices[key]={
@@ -419,6 +427,11 @@ function savePersonal(db,change,now=Date.now()) {
     }
     else if (change.type==='mark') setMark(persona,change.bucket,change.id,change.enabled);
     else if (change.type==='noticeRead'&&Object.hasOwn(persona.notices,change.id)) persona.notices[change.id].read=true;
+    else if (change.type==='pauseDismiss') {
+      if (!(persona.pausedReminders??[]).some(record=>record.key===change.key))
+        throw new Error('找不到此暫停提醒紀錄');
+      persona.pausedReminders=persona.pausedReminders.filter(record=>record.key!==change.key);
+    }
     else if (change.type==='reminder') {
       persona.reminders ??= {};
       if (change.enabled) {
@@ -428,8 +441,10 @@ function savePersonal(db,change,now=Date.now()) {
             (!isOwn(persona.reminders,change.key) && Object.keys(persona.reminders).length>=REMINDER_LIMIT))
           throw new Error('提醒已到期、來源時間已變更或本機提醒已滿');
         persona.reminders[change.key]={
-          rowId:source.row.id,source:source.row.url,kind:source.point.kind,at:source.point.at
+          rowId:source.row.id,source:source.row.url,kind:source.point.kind,at:source.point.at,title:source.row.title
         };
+        if (persona.pausedReminders?.some(record=>record.key===change.key))
+          persona.pausedReminders=persona.pausedReminders.filter(record=>record.key!==change.key);
       } else if (isOwn(persona.reminders,change.key)) delete persona.reminders[change.key];
       else throw new Error('找不到要取消的提醒');
     }
@@ -623,7 +638,14 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
           return;
         }
       }
-      await savePersonal(db,change,clock());
+      const persona=await savePersonal(db,change,clock());
+      if (change.type==='pauseDismiss') {
+        // Dismissing a history record is not an occasion to scan or notify.
+        snapshot={...snapshot,persona};
+        render();
+        status('已移除此暫停提醒紀錄。');
+        return;
+      }
       if (change.type==='prefs') dirty=false;
       await refreshDue();
       render(true);
@@ -747,6 +769,16 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         return p;
       });
     node('reminders').replaceChildren(...(pending.length ? pending : [element('p','沒有待提醒項目。')]));
+    const paused=(persona.pausedReminders??[]).map(entry=>{
+      const label=KIND_LABEL[entry.kind];
+      const reason=entry.reason==='changed' ? '已核對的時間已變更；請到活動重新設定。'
+        : entry.reason==='elapsed' ? '已超過補提醒時間；未發送通知。'
+        : '最新清單未提供原活動或原時間的可核對資料；不代表取消。';
+      const p=element('p',`${label}提醒｜${entry.title}｜原時間：${fmt.format(entry.at)} 臺灣時間｜${reason}`);
+      p.append(buttons('移除這筆紀錄',()=>personally({type:'pauseDismiss',key:entry.key})));
+      return p;
+    });
+    node('paused-reminders').replaceChildren(...(paused.length ? paused : [element('p','沒有暫停的提醒。')]));
     renderInbox(persona);
   }
   function renderInbox(persona) {
@@ -905,9 +937,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-12";
-  const htmlSha = "97799c17a612d11f550b31131fd520955acb71f26e6374669a9dd2578c0fece9";
-  const jsSha = "ebc4ac87e6d00d9cdeb035bba39a31cbca67248e72f45763679434ad8167bc6d";
+  const version = "ER-V3-G04-13";
+  const htmlSha = "14ed3caaacc7677403a9c3339853a9b7ea25df066ecff1304379b041cdbd4fef";
+  const jsSha = "f02ab4037a75745d787a4c22ce51b526c21d2626bd818bf878782368d0092618";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -924,7 +956,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11','pwa-freshness.js?v3_offline_worker=ER-V3-G04-12'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -939,7 +971,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
     "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-match-help",
     "v3-local-clear-match","v3-local-rows","v3-local-filter-region","v3-local-filter-type","v3-local-clear-facets",
-    "v3-local-facet-help","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
+    "v3-local-facet-help","v3-local-paused-reminders","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
   async function digest(text) {
     const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
     return Array.from(new Uint8Array(raw), x=>x.toString(16).padStart(2,"0")).join("");
