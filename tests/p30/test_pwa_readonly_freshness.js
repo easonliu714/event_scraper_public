@@ -875,6 +875,54 @@ async function testLocalResultPages(html) {
   console.log("PASS V3_G04_LOCAL_RESULT_PAGINATION_OFFLINE_LKG");
 }
 
+async function testPaginationTracksResultPreferences() {
+  const {bindLocalPanel,openDB,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  const factory=testFactory(), db=await openDB(factory);
+  const deny=()=>assert.fail("changing test preference inputs must not trigger fetch or timers");
+  const {context}=browserContext(makeClock(),deny);
+  const node=id=>context.document.getElementById("v3-local-"+id);
+  const panel=bindLocalPanel(context.document,{factory,crypto:webcrypto,arm:deny});
+  const data=Array.from({length:120},(_,i)=>{
+    const id=String(i+1).padStart(3,"0");
+    return {source_event_id:id,platform:"fixture",title:"活動 "+id,location:i<60?"臺北市":"新北市",
+      date:"2027-01-07",scraped_at:"2026-12-14T00:00:00+08:00",url:"https://example.invalid/"+id};
+  });
+  const prefs=(region,notices=false)=>savePersonal(db,{type:"prefs",values:{regions:[region],types:[],notices}});
+  const first=()=>node("rows").children[0]?.children[0]?.textContent;
+  const available=()=>panel.foreground({type:"focus"});
+  const next=()=>node("next-page").listeners.click();
+  await prefs("臺北市");
+  await panel.activate(data,()=>"",()=>false,{epoch:1,wall:Date.now(),mono:0});
+  node("match").checked=true;
+  node("match").listeners.input();
+  next();
+  assert.equal(first(),"活動 051");
+  assert.equal(node("count").textContent,"符合 60 筆｜顯示第 51–60 筆");
+  await prefs("臺北市",true);
+  await available();
+  assert.equal(first(),"活動 051","notice-only edits must not change the result page");
+  await prefs("新北市",true);
+  await available();
+  assert.equal(first(),"活動 061","equally sized replacement of matching results must start on page one");
+  assert.equal(node("count").textContent,"符合 60 筆｜顯示第 1–50 筆");
+  node("match").checked=false;
+  node("match").listeners.input();
+  next();
+  assert.equal(first(),"活動 111","matching activities are sorted first");
+  await prefs("臺北市",true);
+  await available();
+  assert.equal(first(),"活動 001","preference ranking changes also reset paging");
+  await savePersonal(db,{type:"sort",value:"date"});
+  await available();
+  next();
+  assert.equal(first(),"活動 051");
+  await prefs("新北市");
+  await available();
+  assert.equal(first(),"活動 051","date sort without matching filter does not use preferences");
+  console.log("PASS V3_G04_PAGINATION_FOLLOWS_EFFECTIVE_MATCH_AND_ORDER");
+}
+
 async function testLocalPreferenceReasons(html) {
   const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
   const {webcrypto}=require("node:crypto");
@@ -1690,6 +1738,7 @@ async function main() {
   await testLocalDiscoveryFacets(html);
   await testLocalCalendarDay(html);
   await testLocalResultPages(html);
+  await testPaginationTracksResultPreferences();
   await testOfflineActivityDetails();
   await testUnreadNoticeInbox(html);
   await testLocalDueReminders();
