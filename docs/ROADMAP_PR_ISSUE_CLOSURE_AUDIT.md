@@ -5795,3 +5795,10 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - Draft #249 `6a2e864000205aa2cc7b85c7c8a08a99a2246489`／[Checkpoint 7701746717](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7701746717)。本機搜尋結果每頁最多 50 筆，完整結果可離線換頁；實質篩選、相關儲存偏好、排序或快照版本變動時回第一頁。讀取失敗保留有效快照；頁次不寫入偏好或變更通知。
 - 20 項 Node 驗證 PASS；獨立邏輯唯讀驗證以原件驗證分頁、相關偏好變更、無關偏好不重置及離線快照。自然 CI `49305354685`／Artifact `16760716500` 原件 ZIP CRC／七項清冊雜湊讀回 PASS。非正式來源、Android 或發布驗收。
 - NEXT_ACTION：先用真正的瀏覽器預驗獨立 Android 交付包，再安排剩餘實機驗收；繼續合法候選施工。正式手機權威 HOLD、試行 NOT_ACTIVE、NEVER_RERUN／HARD_HOLD_NO_PUBLICATION 保留。
+
+
+### 2026-12-14 23:02（台北）｜V3-G03 離線候選比較、雙 Agent 工程試行結算
+- V3-G03/R05（本輪不計入已結束試行）：#247 `aba0a29c06e901451e033e4f9137b358e9642c01`，CP 7703512739。SQLite 綁定之離線預覽現在依可見活動識別碼篩選比較；即使只顯示活動的一個版本，仍可對照完整前版及目前版。明確區分沒有符合篩選與符合活動無欄位差異；停用 JavaScript 仍可讀完整比較。不改選取、匯出或正式資料。
+- 兩個既有 Core/Test 檔；136 項本機測試及自然 exact-head CI 49317066520／job 151749870899 成功。獨立以 GitHub 原件驗證 renderer/JavaScript 11/11（前版 2/11），並取得 Artifact 16767821790 原始 ZIP 4,491 B，核對 CRC 和兩個 manifest 雜湊。Artifact 僅證明歷史 REVIEW 離線重啟，非手機實機或新來源。
+- 雙 Agent 試行：2026-12-13 15:02:40 UTC 至 2026-12-14 15:02:40 UTC（不含結束邊界），24 個有紀錄時槽。22 次 Draft 持久交付均有獨立工程驗證，另有 1 套通過其隔離範圍的工具包（後續 Android 啟動實測失敗，另列），1 槽受阻未交付。實質推進 23/24，未達 100%；保留 8 個中途 HOLD 或失敗候選，無連續兩槽零施工。既有 Checkpoint 恢復與平台 Run ID／程序崩潰恢復不是同一證據；缺平台 Run ID 不補造。驗證者為邏輯唯讀，未證明帳戶權限隔離或持久雙 Agent；未新增費用或 Writer。
+- 唯一工程 Writer 原時槽繼續；試行分母不延長。實機與正式手機來源權威仍 HOLD；政府 Open Data 仍 `NOT_ACTIVE`。維持 `NEVER_RERUN`、`HARD_HOLD_NO_PUBLICATION`。
