@@ -5790,3 +5790,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### 2026-12-14｜V3-G03／R05 候選回復後重新選回 · scheduled slot 23
 - Draft #247 `3009235b750f58264df3949525b7fbb8efcb6b44`／[Checkpoint 7700004908](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7700004908)。隔離候選可在回復前版後，以同一封存 SQLite 備份及精確前版選取雜湊，一次重新選回；新狀態雜湊防止舊選取在受支援的指令上重送，獨立輸出不覆蓋舊副本。
 - 136 項測試及獨立實際 CLI 通過；自然 CI `49293664353`／Artifact `16753919990` 原件 CRC／SHA-256 readback PASS。Artifact 只證明歷史 REVIEW 恢復，不是正式來源、Android 或發布憑據。正式手機權威 HOLD、試行 NOT_ACTIVE，NEVER_RERUN／HARD_HOLD_NO_PUBLICATION 保留。
+
+### 2026-12-14｜V3-G04／R07 本機活動結果換頁 · scheduled slot 24
+- Draft #249 `6a2e864000205aa2cc7b85c7c8a08a99a2246489`／[Checkpoint 7701746717](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7701746717)。本機搜尋結果每頁最多 50 筆，完整結果可離線換頁；實質篩選、相關儲存偏好、排序或快照版本變動時回第一頁。讀取失敗保留有效快照；頁次不寫入偏好或變更通知。
+- 20 項 Node 驗證 PASS；獨立邏輯唯讀驗證以原件驗證分頁、相關偏好變更、無關偏好不重置及離線快照。自然 CI `49305354685`／Artifact `16760716500` 原件 ZIP CRC／七項清冊雜湊讀回 PASS。非正式來源、Android 或發布驗收。
+- NEXT_ACTION：先用真正的瀏覽器預驗獨立 Android 交付包，再安排剩餘實機驗收；繼續合法候選施工。正式手機權威 HOLD、試行 NOT_ACTIVE、NEVER_RERUN／HARD_HOLD_NO_PUBLICATION 保留。
