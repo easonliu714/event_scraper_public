@@ -437,6 +437,78 @@ async function testLocalV3() {
 
 
 
+
+async function testMissingFavoriteShelf(html) {
+  const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  assert.match(html,/<details id="v3-local-missing-favorites" hidden>/);
+  const factory=testFactory(), db=await openDB(factory);
+  const at=Date.parse("2026-12-14T12:00:00+08:00");
+  const newer="2026-12-14T11:00:00+08:00", older="2026-12-14T10:00:00+08:00";
+  const item=(id,title,stamp)=>({source_event_id:id,platform:"fixture",title,
+    url:"https://example.invalid/"+id,date:"2027-01-02",location:"臺北市",
+    description:"Do not copy this detail",scraped_at:stamp});
+  const first=item("one","<img src=invalid> 同名",older);
+  const second=item("two",first.title,newer);
+  const id=identity=>JSON.stringify(["source","fixture",identity]);
+  await savePersonal(db,{type:"mark",bucket:"favorites",id:id("legacy"),enabled:true});
+  const makeUI=()=>browserContext(makeClock(),()=>assert.fail("favorite shelf must not fetch"));
+  const makePanel=ui=>bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,
+    clock:()=>at,mono:()=>0,arm:()=>assert.fail("favorite shelf must not arm")});
+  const price=()=>"", receipt=epoch=>({epoch,wall:at,mono:0});
+  const ui=makeUI(), panel=makePanel(ui);
+  await panel.activate([first],price,undefined,receipt(1));
+  const click=(node,label)=>node.children.find(el=>el.textContent===label).listeners.click();
+  const currentRows=ctx=>ctx.nodes.get("v3-local-rows").children;
+  const shelf=ctx=>ctx.nodes.get("v3-local-missing-favorites-list").children;
+  const names=ctx=>shelf(ctx).map(row=>row.children[0].textContent);
+  const find=(ctx,label)=>shelf(ctx).find(row=>row.children[0].textContent===label);
+  await click(currentRows(ui)[0],"收藏");
+  await flush();
+  assert.equal((await getLocal(db)).persona.favoriteTitles[id("one")],first.title);
+  assert.deepEqual(names(ui),["未保存活動名稱"],"a present favorite is not in the missing shelf");
+  const before=await getLocal(db);
+  await panel.observe([item("two",first.title,"2026-12-14T09:00:00+08:00")],price,undefined,receipt(2));
+  await panel.observe([],price,undefined,receipt(3));
+  assert.deepEqual(await getLocal(db),before,"stale and invalid observations cannot manufacture absence");
+  await panel.observe([second],price,undefined,receipt(4));
+  assert.ok(names(ui).includes(first.title),"stamped newer snapshot without the exact ID surfaces the favorite");
+  assert.ok(currentRows(ui)[0].children.some(el=>el.textContent==="收藏"),"same title does not inherit another activity's favorite");
+  ui.nodes.get("v3-local-search").value="not present";
+  ui.nodes.get("v3-local-search").listeners.input();
+  assert.equal(currentRows(ui).length,0);
+  assert.equal(shelf(ui).length,2,"normal browse filters never hide the missing shelf");
+  const saved=await getLocal(db);
+  assert.deepEqual(saved.persona.favoriteTitles,{[id("one")]:first.title},"persist a title only, not a row/link");
+  assert.ok(!JSON.stringify(saved.persona).includes("Do not copy this detail"));
+  const cold=makeUI(), coldPanel=makePanel(cold);
+  await coldPanel.activate(null,price);
+  assert.ok(names(cold).includes(first.title));
+  assert.deepEqual(await getLocal(db),saved,"cold shelf rendering is read-only");
+  const returned=item("one","回到快照","2026-12-14T11:20:00+08:00");
+  await coldPanel.observe([returned],price,undefined,receipt(1));
+  assert.deepEqual(names(cold),["未保存活動名稱"]);
+  assert.ok(currentRows(cold)[0].children.some(el=>el.textContent==="取消收藏"),"same stable ID reappears still favorited");
+  await coldPanel.observe([item("two",first.title,"2026-12-14T11:30:00+08:00")],price,undefined,receipt(2));
+  assert.ok(names(cold).includes(returned.title),"use last verified title after a rename");
+  const beforeRemoval=await getLocal(db);
+  factory.rejectNextWrite();
+  await click(find(cold,returned.title),"取消這筆收藏");
+  await flush();
+  assert.deepEqual(await getLocal(db),beforeRemoval,"failed favorite removal is atomic");
+  await click(find(cold,returned.title),"取消這筆收藏");
+  await flush();
+  const afterRemoval=await getLocal(db);
+  assert.deepEqual(afterRemoval.catalog,beforeRemoval.catalog);
+  assert.deepEqual(afterRemoval.persona.notices,beforeRemoval.persona.notices);
+  assert.deepEqual(afterRemoval.persona.reminders,beforeRemoval.persona.reminders);
+  assert.deepEqual(afterRemoval.persona.read,beforeRemoval.persona.read);
+  assert.equal(afterRemoval.persona.favorites[id("one")],undefined);
+  assert.equal(afterRemoval.persona.favoriteTitles[id("one")],undefined);
+  assert.deepEqual(names(cold),["未保存活動名稱"]);
+  console.log("PASS V3_G04_LOCAL_MISSING_FAVORITE_SHELF_ROLLOVER_AND_COLD_REOPEN");
+}
+
 async function testLocalSortControl(html) {
   const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
   const {webcrypto}=require("node:crypto");
@@ -1447,6 +1519,7 @@ async function main() {
   await testOptionalNotificationIsolation(html);
   await testLocalV3();
   await testLocalSortControl(html);
+  await testMissingFavoriteShelf(html);
   await testLocalPreferenceReasons(html);
   await testLocalDiscoveryFacets(html);
   await testOfflineActivityDetails();

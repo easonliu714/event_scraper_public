@@ -327,6 +327,13 @@ function applyCatalog(local, persona, incoming, expectedVersion, observedAt) {
       }
     }
   }
+  // Backfill old boolean-only favorites before their last known row is
+  // replaced; the incoming title wins when the exact same ID is observed.
+  for (const version of [local,incoming]) {
+    for (const row of version?.rows??[]) {
+      if (isOwn(persona.favorites,row.id)) (persona.favoriteTitles??={})[row.id]=clean(row.title);
+    }
+  }
   return {status:'applied',catalog:{...incoming,observedAt},persona};
 }
 function setMark(persona, bucket, id, enabled) {
@@ -425,7 +432,14 @@ function savePersonal(db,change,now=Date.now()) {
       if (!SORT_ORDERS.includes(change.value)) throw new Error('不支援的排序方式');
       persona.prefs={...persona.prefs,sort:change.value};
     }
-    else if (change.type==='mark') setMark(persona,change.bucket,change.id,change.enabled);
+    else if (change.type==='mark') {
+      setMark(persona,change.bucket,change.id,change.enabled);
+      if (change.bucket==='favorites') {
+        const row=change.enabled && catalog?.rows.find(row=>row.id===change.id);
+        if (row) (persona.favoriteTitles??={})[change.id]=clean(row.title);
+        else if (!change.enabled && persona.favoriteTitles) delete persona.favoriteTitles[change.id];
+      }
+    }
     else if (change.type==='noticeRead'&&Object.hasOwn(persona.notices,change.id)) persona.notices[change.id].read=true;
     else if (change.type==='pauseDismiss') {
       if (!(persona.pausedReminders??[]).some(record=>record.key===change.key))
@@ -481,6 +495,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   let observation=0, fencedThrough=0, proof, timer, clockBlocked=false;
   const browseFacets={region:'',type:''};
   let facetVersion, availableFacets={region:[],type:[]};
+  let missingFavoritesLimit=25;
   const bootWall=clock(),bootMono=mono();
   const status = message => { node('status').textContent = message; };
   // Serialize callback ordering within this tab, not at the cost of blocking
@@ -646,6 +661,16 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         status('已移除此暫停提醒紀錄。');
         return;
       }
+      if (change.type==='mark' && change.bucket==='favorites') {
+        // An explicit local collection edit is not a reason to scan timers.
+        snapshot=await getLocal(db);
+        render();
+        status(change.enabled ? '已收藏於此瀏覽器。' : '已取消這筆本機收藏。');
+        if (change.fromShelf && !node('missing-favorites').hidden)
+          node('missing-favorites-heading').focus?.();
+        else if (change.fromShelf) node('favorite').focus?.();
+        return;
+      }
       if (change.type==='prefs') dirty=false;
       await refreshDue();
       render(true);
@@ -671,6 +696,25 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   const pastReminderLabel=kind=>kind==='sale'
     ? '售票開始時刻已過，不可補設。不代表已售完。'
     : '活動開始時刻已過，不可補設。';
+  function renderMissingFavorites(catalog,persona) {
+    const visibleIDs=new Set((catalog?.rows??[]).map(row=>row.id));
+    const missing=(catalog ? Object.keys(persona.favorites) : []).filter(id=>!visibleIDs.has(id))
+      .map(id=>({id,title:clean(persona.favoriteTitles?.[id])}))
+      .sort((a,b)=>a.title.localeCompare(b.title,'zh-TW')||collate(a.id,b.id));
+    const area=node('missing-favorites');
+    area.hidden=!missing.length;
+    if (area.hidden) { area.open=false; missingFavoritesLimit=25; }
+    node('missing-favorites-heading').textContent='目前未收錄的收藏（'+missing.length+' 筆）';
+    node('missing-favorites-list').replaceChildren(...missing.slice(0,missingFavoritesLimit).map(({id,title})=>{
+      const name=title||'未保存活動名稱';
+      const item=element('li','');
+      const remove=buttons('取消這筆收藏',()=>personally({type:'mark',bucket:'favorites',id,enabled:false,fromShelf:true}));
+      remove.setAttribute('aria-label','取消收藏：'+name);
+      item.append(element('span',name),remove);
+      return item;
+    }));
+    node('more-missing-favorites').hidden=missing.length<=missingFavoritesLimit;
+  }
   function render(preferences=false) {
     const {catalog,persona}=snapshot;
     badge();
@@ -684,6 +728,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     node('sort').value=sort;
     const rows=catalog?.rows??[];
     renderFacets(catalog);
+    renderMissingFavorites(catalog,persona);
     const onlyMatching=node('match').checked;
     const list=previewRows(rows,{
       query:node('search').value,price:node('price').value,favorites:node('favorite').checked,
@@ -863,6 +908,14 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
           }
           node('filter-region').focus?.();
         });
+        node('more-missing-favorites').addEventListener('click',()=>{
+          if (snapshot) {
+            const offset=missingFavoritesLimit;
+            missingFavoritesLimit+=25;
+            renderMissingFavorites(snapshot.catalog,snapshot.persona);
+            node('missing-favorites-list').children[offset]?.lastElementChild?.focus?.();
+          }
+        });
         node('sort').addEventListener('change',()=>saveOrder(node('sort').value));
         node('inbox-filter').addEventListener('change',()=>{
           if (snapshot) renderInbox(snapshot.persona);
@@ -937,9 +990,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-13";
-  const htmlSha = "14ed3caaacc7677403a9c3339853a9b7ea25df066ecff1304379b041cdbd4fef";
-  const jsSha = "f02ab4037a75745d787a4c22ce51b526c21d2626bd818bf878782368d0092618";
+  const version = "ER-V3-G04-14";
+  const htmlSha = "38ed4fc5dfcf07943fd76ca6bbda0ac2f032505cecd67aa7203272293e623a15";
+  const jsSha = "aedd7a84fcdec276b0fa87add99a56168b2dbc6ffbdc272b36ab865362e62278";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -956,7 +1009,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7','pwa-freshness.js?v3_offline_worker=ER-V3-G04-8',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-9','pwa-freshness.js?v3_offline_worker=ER-V3-G04-10',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11','pwa-freshness.js?v3_offline_worker=ER-V3-G04-12'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-11','pwa-freshness.js?v3_offline_worker=ER-V3-G04-12',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -971,7 +1025,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
     "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-match-help",
     "v3-local-clear-match","v3-local-rows","v3-local-filter-region","v3-local-filter-type","v3-local-clear-facets",
-    "v3-local-facet-help","v3-local-paused-reminders","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
+    "v3-local-facet-help","v3-local-missing-favorites","v3-local-missing-favorites-list",
+    "v3-local-more-missing-favorites","v3-local-paused-reminders","v3-local-inbox-filter","v3-local-inbox-count","pwa-freshness-detail"];
   async function digest(text) {
     const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
     return Array.from(new Uint8Array(raw), x=>x.toString(16).padStart(2,"0")).join("");
