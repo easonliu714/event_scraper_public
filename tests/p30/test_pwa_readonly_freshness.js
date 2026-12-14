@@ -436,6 +436,76 @@ async function testLocalV3() {
 }
 
 
+
+async function testLocalSortControl(html) {
+  const {bindLocalPanel,openDB,getLocal,savePersonal}=require("../../docs/pwa-freshness.js").v3Local;
+  const {webcrypto}=require("node:crypto");
+  assert.match(html,/<label for="v3-local-sort">排序<\/label>[\s\S]*?<select id="v3-local-sort" aria-describedby="v3-local-sort-help">/);
+  assert.match(html,/<option value="date">活動日期（早到晚）<\/option>/);
+  const factory=testFactory();
+  const db=await openDB(factory);
+  // Populate preferences as a prior version would: no persisted sort or version upgrade.
+  await savePersonal(db,{type:"prefs",values:{regions:["臺北市"],types:["展覽"],notices:true}});
+  assert.deepEqual((await getLocal(db)).persona.prefs,{regions:["臺北市"],types:["展覽"],notices:true});
+  const sample=(id,title,date,location="新北市")=>({source_event_id:id,platform:"fixture",
+    url:"https://example.invalid/"+id,title,date,location,type:"展覽",scraped_at:"2026-12-14T00:00:00+08:00"});
+  const items=[sample("prefer","Zulu","2027-02-03","臺北市"),sample("date","Bravo","2027-01-02"),
+    sample("time","Delta","2027-01-02T09:00:00+08:00"),sample("bad","Alpha","2027-02-30")];
+  const noFetch=()=>assert.fail("ordering the local view must not fetch");
+  const noTimer=()=>assert.fail("sorting the local view must not arm a timer");
+  const mount=ui=>bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,arm:noTimer});
+  const titles=ui=>ui.nodes.get("v3-local-rows").children.map(article=>article.children[0].textContent);
+  const choose=(ui,value)=>{
+    const select=ui.nodes.get("v3-local-sort");
+    select.value=value;
+    return select.listeners.change();
+  };
+  const ui=browserContext(makeClock(),noFetch);
+  await mount(ui).activate(items,()=>"",null,{epoch:1,wall:Date.now(),mono:0});
+  assert.equal(ui.nodes.get("v3-local-sort").value,"preferred");
+  assert.deepEqual(titles(ui),["Zulu","Bravo","Delta","Alpha"],"old defaults and date-only display preserved");
+  const before=await getLocal(db);
+  const retainedId=before.catalog.rows.find(row=>row.title==="Zulu").id;
+  await savePersonal(db,{type:"mark",bucket:"favorites",id:retainedId,enabled:true});
+  await choose(ui,"date");
+  assert.deepEqual(titles(ui),["Bravo","Delta","Zulu","Alpha"],"known early dates first; invalid date remains unknown");
+  assert.equal(ui.nodes.get("v3-local-rows").children[0].children[1].textContent.split("｜")[0],"2027-01-02",
+    "date-only source label gains no fabricated hour");
+  assert.match(ui.nodes.get("v3-local-status").textContent,/排序已儲存/);
+  const ordered=await getLocal(db);
+  assert.deepEqual(ordered.catalog,before.catalog);
+  assert.deepEqual(ordered.persona.prefs,{...before.persona.prefs,sort:"date"});
+  assert.equal(ordered.persona.favorites[retainedId],true,"latest independent personal mark survives a sort write");
+  for (const key of ["read","reminders","notices"])
+    assert.deepEqual(ordered.persona[key],before.persona[key],key+" unchanged by sorting");
+  factory.rejectNextWrite();
+  await choose(ui,"title");
+  assert.match(ui.nodes.get("v3-local-status").textContent,/無法儲存排序/);
+  assert.equal(ui.nodes.get("v3-local-sort").value,"date","failed save restores last selection and list");
+  assert.deepEqual(titles(ui),["Bravo","Delta","Zulu","Alpha"]);
+  assert.deepEqual(await getLocal(db),ordered);
+  await choose(ui,"malformed");
+  assert.equal(ui.nodes.get("v3-local-sort").value,"date");
+  assert.deepEqual(await getLocal(db),ordered);
+  const offline=browserContext(makeClock(),noFetch);
+  await mount(offline).activate(null,()=>"");
+  assert.equal(offline.nodes.get("v3-local-sort").value,"date","fresh offline panel restores committed order");
+  assert.deepEqual(titles(offline),titles(ui));
+  await choose(offline,"title");
+  assert.deepEqual(titles(offline),["Alpha","Bravo","Delta","Zulu"],"title mode is distinct");
+  assert.deepEqual((await getLocal(db)).persona.prefs,{...before.persona.prefs,sort:"title"});
+  const persisted=await getLocal(db);
+  offline.nodes.get("v3-local-regions").selectedOptions=[{value:"新北市"}];
+  offline.nodes.get("v3-local-types").selectedOptions=[{value:"展覽"}];
+  offline.nodes.get("v3-local-notices").checked=false;
+  offline.nodes.get("v3-local-preferences").listeners.submit({preventDefault(){}});
+  await flush(); await flush();
+  assert.deepEqual((await getLocal(db)).persona.prefs,{regions:["新北市"],types:["展覽"],notices:false,sort:"title"},
+    "editing region/category/notice preferences never resets order");
+  assert.deepEqual((await getLocal(db)).catalog,persisted.catalog);
+  console.log("PASS V3_G04_LOCAL_SORT_CHOOSER_PERSISTENCE_ABORT_AND_OFFLINE");
+}
+
 async function testLocalDueReminders() {
   const {openDB,getLocal,commitVersion,savePersonal,scanReminders,projectFormalRows,bindLocalPanel}=
     require("../../docs/pwa-freshness.js").v3Local;
@@ -686,7 +756,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=1";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-7";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1073,6 +1143,7 @@ async function main() {
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);
   await testLocalV3();
+  await testLocalSortControl(html);
   await testLocalDueReminders();
   await testOfflineColdShell(html,js);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");

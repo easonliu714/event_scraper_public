@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-7">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-8">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -137,6 +137,13 @@
             <option value="">不限</option><option value="free">免費</option>
             <option value="paid">付費</option><option value="unknown">未標示</option>
         </select></label>
+        <label for="v3-local-sort">排序</label>
+        <select id="v3-local-sort" aria-describedby="v3-local-sort-help">
+            <option value="preferred">符合偏好優先</option>
+            <option value="date">活動日期（早到晚）</option>
+            <option value="title">活動名稱</option>
+        </select>
+        <p id="v3-local-sort-help">按日期時，日期未明排在同組最後。排序只儲存在此瀏覽器。</p>
         <label><input id="v3-local-favorite" type="checkbox">只看收藏</label>
         <label><input id="v3-local-unread" type="checkbox">只看未讀</label>
         <label><input id="v3-local-match" type="checkbox">只看符合偏好</label>

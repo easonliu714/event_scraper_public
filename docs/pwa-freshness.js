@@ -280,10 +280,14 @@ async function catalogVersion(rows, crypto=globalThis.crypto) {
 function newPersona() {
   return {prefs:{regions:[],types:[],notices:false},favorites:{},read:{},notices:{},reminders:{}};
 }
-function sanitizePreferences(input) {
+const SORT_ORDERS=['preferred','date','title'];
+const sortOrder=value=>SORT_ORDERS.includes(value) ? value : 'preferred';
+function sanitizePreferences(input, previous) {
   const regions=Array.isArray(input?.regions) ? [...new Set(input.regions.filter(x=>REGIONS.includes(x)))] : [];
   const types=Array.isArray(input?.types) ? [...new Set(input.types.map(v=>clean(v,60)).filter(Boolean))].slice(0,60) : [];
-  return {regions,types,notices:input?.notices===true};
+  // Saving the separate preference form cannot reset the stored list order.
+  const sort=previous?.sort;
+  return {regions,types,notices:input?.notices===true,...(SORT_ORDERS.includes(sort) ? {sort} : {})};
 }
 const preferred=(r,prefs)=> (prefs.regions.length>0 || prefs.types.length>0) &&
   (!prefs.regions.length||prefs.regions.includes(r.region)) && (!prefs.types.length||prefs.types.includes(r.type));
@@ -399,7 +403,11 @@ function scanReminders(db,now,proof,stillCurrent=()=>true) {
 }
 function savePersonal(db,change,now=Date.now()) {
   return transact(db,true,(catalog,persona,s)=>{
-    if (change.type==='prefs') persona.prefs=sanitizePreferences(change.values);
+    if (change.type==='prefs') persona.prefs=sanitizePreferences(change.values,persona.prefs);
+    else if (change.type==='sort') {
+      if (!SORT_ORDERS.includes(change.value)) throw new Error('不支援的排序方式');
+      persona.prefs={...persona.prefs,sort:change.value};
+    }
     else if (change.type==='mark') setMark(persona,change.bucket,change.id,change.enabled);
     else if (change.type==='noticeRead'&&Object.hasOwn(persona.notices,change.id)) persona.notices[change.id].read=true;
     else if (change.type==='reminder') {
@@ -560,6 +568,22 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       status('已儲存於此瀏覽器。');
     });
   }
+  function saveOrder(value) {
+    return queue(async () => {
+      if (!snapshot) return;
+      try {
+        // Only the personal preference transaction: changing the order must
+        // not run a reminder scan or read the network.
+        const persona=await savePersonal(db,{type:'sort',value});
+        snapshot={...snapshot,persona};
+        render();
+        status('排序已儲存於此瀏覽器。');
+      } catch {
+        render();
+        status('無法儲存排序，已保留上次設定。');
+      }
+    });
+  }
   const pastReminderLabel=kind=>kind==='sale'
     ? '售票開始時刻已過，不可補設。不代表已售完。'
     : '活動開始時刻已過，不可補設。';
@@ -572,9 +596,11 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       choices('types',types,persona.prefs.types);
       node('notices').checked=persona.prefs.notices;
     }
+    const sort=sortOrder(persona.prefs.sort);
+    node('sort').value=sort;
     const list=previewRows(catalog?.rows??[],{
       query:node('search').value,price:node('price').value,favorites:node('favorite').checked,
-      unread:node('unread').checked,onlyMatching:node('match').checked,sort:'preferred'
+      unread:node('unread').checked,onlyMatching:node('match').checked,sort
     },persona);
     node('count').textContent=catalog ? `符合 ${list.length} 筆（最多顯示 50 筆）` : '尚未建立本機快照。';
     const live=stillFresh(proof);
@@ -692,6 +718,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         bound=true;
         for (const id of ['search','price','favorite','unread','match'])
           node(id).addEventListener('input',()=>{ if (snapshot) render(); });
+        node('sort').addEventListener('change',()=>saveOrder(node('sort').value));
         node('check-reminders').addEventListener('click',()=>{
           // This is the existing static refresh, not another feed or periodic fetch.
           if (typeof view?.init==='function') void view.init();
@@ -757,9 +784,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-7";
-  const htmlSha = "8a59ad2b74545067fbb25b4d7f2362f560a668022e892f2553f988e58803c323";
-  const jsSha = "9f1f1970143aa2801ad7c74bbc5c00c583e42ae19d2b36baa456269da011fc5e";
+  const version = "ER-V3-G04-8";
+  const htmlSha = "5fa85d00a22360f025dcf30a913be58577243abfa240905f6993db71c716e280";
+  const jsSha = "d0d98615450aed56cf4ffd9728038b98067503c8df546e6a6cea2de7cbca23c3";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -773,7 +800,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   // The only older registration actually built by the prior Drafts.
   const legacyWorkerNames = ['pwa-freshness.js?v3_offline_worker=1',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-3','pwa-freshness.js?v3_offline_worker=ER-V3-G04-4',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-5','pwa-freshness.js?v3_offline_worker=ER-V3-G04-6',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-7'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -786,7 +814,7 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
   const jsPinMarker = 'const jsSha = "'+jsSha+'";';
   const normalizedPin = 'const jsSha = "'+'0'.repeat(64)+'";';
   const requiredIds = ["v3-offline-banner","v3-offline-reload","v3-offline-enable","v3-local-open",
-    "v3-local-panel","v3-local-controls","v3-local-preferences","v3-local-rows","pwa-freshness-detail"];
+    "v3-local-panel","v3-local-controls","v3-local-sort","v3-local-preferences","v3-local-rows","pwa-freshness-detail"];
   async function digest(text) {
     const raw=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
     return Array.from(new Uint8Array(raw), x=>x.toString(16).padStart(2,"0")).join("");
