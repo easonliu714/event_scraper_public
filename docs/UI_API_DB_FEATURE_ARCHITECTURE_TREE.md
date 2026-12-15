@@ -10612,3 +10612,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 
 - V3-G02：#247 `47d050fbf2ef49dd6bec07e2d70d67a78aadc616`，父 `8945312276a8ed99d1435900f034b20276b035b7`，[Checkpoint 7720835908](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7720835908)。#121340 離線 LIST_ONLY 匯入原先把 `+08:60`／`-00:61` 當成合法時間，修補後先驗偏移再轉 UTC；合法正負時區、Z 與純日期保留。獨立以不同樣本走實際匯入、清單、預覽；錯列不進清單，同 ID 歧義不放行，全數無效不覆寫前版。
 - 自然 exact-head CI `49444677842`／job `152202635291` PASS（139+3+6+18）。原始 ZIP `16834513575` 共 4,491 B，SHA-256、CRC、內檔清冊獨立核對；僅歷史 REVIEW LKG 4→4，另有獨立 CLI 證明本次修補。P29 native 自然 SKIPPED，未重跑。新增實際活動、正式 GET／FIELD、Android 與發布均為 0；活動解析與清單更新優先，NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變。
+
+### 2026-12-15 臺北｜候選清單：避免晚於清單時間的來源快照
+
+- V3-G02/G03：#247 `cb9080cc84f142089a1735266ab1e891fffd588f`，父 `47d050fbf2ef49dd6bec07e2d70d67a78aadc616`，[Checkpoint 7722048941](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7722048941)。#121340／#151940 候選快照只能用於同時或較晚的清單；拒絕無效時區、時間逆序及較晚快照，保留固定前版。舊式 Tourism／NTPC 的來源修改日不當作觀測時間；本機聲明也不當成可信取證 UTC。
+- 隔離 CLI 本機 140 項回歸通過，獨立驗證 37 次離線匯入、清單與預覽操作。自然 CI `49452981454`／job `152230807610` exact-head PASS，原始 ZIP `16839101123` 雜湊、CRC 和清冊已獨立核對，僅歷史 REVIEW 保留；native `49452981409` SKIPPED，未重跑。正式來源、Android、正式資料和發布未變動；NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變。
