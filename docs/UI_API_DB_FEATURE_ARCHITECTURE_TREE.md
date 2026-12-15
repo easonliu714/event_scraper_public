@@ -10601,3 +10601,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - V3-G02/G03：#247 `0066cf7050f92e09797c845266094d82beb90e05`，父 `aba0a29c06e901451e033e4f9137b358e9642c01`，CheckPoint [7719267762](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7719267762)。共同清單解析入口拒絕評估時間倒退，保留前版；同時涵蓋 121340 精確結束時間和 151940 臺灣日期邊界，不更改來源、欄位等級或發布權限。
 - 137 項本機測試 PASS。獨立驗證實際 CLI：修補前兩種時序出錯；修補後保留原本位元組，正常前進、相同評估時間、重放和時區等價正常，拒絕不正確 PIN 或時鐘。自然 CI 49433162024/job 152163190038 SUCCESS；獨立驗證原始 ZIP 16830232978，僅為歷史操作結果，不是新取證。
 - Owner 指派獨列；本次以合成樣本測試。正式來源取證仍 HOLD，NEVER_RERUN、NOT_ACTIVE 與 HARD_HOLD_NO_PUBLICATION 不變。
+
+### 2026-12-15 臺北｜活動清單：最後一筆到期後的候選空狀態
+
+- V3-G02/G03：#247 `8945312276a8ed99d1435900f034b20276b035b7`，父 `d7efeadb2c1b0508271e476619458f694044e827`；[Checkpoint 7719889045](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7719889045)。初版獨立驗證 [7719818172](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7719818172) HOLD 留存，同一 Writer 修補兩份獨立候選快照的差異／預覽未能保護未到期前版的缺漏。
+- 138 項本機測試與獨立實際 CLI 驗證通過：精確時間及台北日期樣本依期間剩 2→1→0；零卡片只說此快照中可核對的候選活動期間均已結束；差異到期 2、本次未見 0。輸入缺失／假造或還有未到期的前版時停止，保留原板與 HTML；合法前版差異及前版原始雜湊 仍保留。
+- 自然 CI `49437742686`／job `152178973047` PASS；artifact `16832690603` 4,491 B 的原始 SHA-256、CRC、清冊獨立驗過。原檔只屬歷史 REVIEW 恢復 4→4，非合成到期案例或新原件。本輪唯一 Writer 維持，獨立驗證為邏輯唯讀；新增真實活動、正式 GET／FIELD、Android 與發布均為 0。持續解析與清單更新，NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變。
