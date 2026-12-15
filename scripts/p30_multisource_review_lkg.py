@@ -1277,6 +1277,14 @@ def _city121340_period(start,end):
     return "LIST_TIMESTAMP_PERIOD_ONLY",utc(start),utc(end)
 
 
+def _city121340_required_text(value, cap):
+    # Canonical Unicode spellings of the same source title/venue identify
+    # the same event. Do not compatibility-fold, casefold or change IDs.
+    from unicodedata import normalize
+    safe = _ce_safe_text(value, cap)
+    return _ce_safe_text(normalize("NFC", safe), cap) if safe is not None else None
+
+
 def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of):
     """Map catalogue fields from a SHA-pinned local file; no native authority."""
     if (catalogue!=_CITY121340_CATALOGUE or not isinstance(raw,bytes) or not 0<len(raw)<=_CE_CAP
@@ -1302,8 +1310,8 @@ def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of
         if type(key) is int and 0<key<10**30:
             key=str(key)
         valid=isinstance(key,str) and _CE_ID.fullmatch(key) is not None and _ce_safe_text(key,96)==key
-        title=_ce_safe_text(row.get("title"),160)
-        location=_ce_safe_text(row.get("地點"),160)
+        title=_city121340_required_text(row.get("title"),160)
+        location=_city121340_required_text(row.get("地點"),160)
         try:
             precision,start,end=_city121340_period(row.get("活動開始時間"),row.get("活動結束時間"))
             if end<start:

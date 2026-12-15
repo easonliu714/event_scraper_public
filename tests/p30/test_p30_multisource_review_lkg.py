@@ -2548,6 +2548,42 @@ class TaipeiCity121340FileOnlyTest(unittest.TestCase):
             self.assertIn("未知／未知",html)
             self.assertIn("待驗（HOLD）",html)
 
+    def test_cli_keeps_city_list_id_with_canonically_equivalent_title_and_venue(self):
+        # The input stays byte-exact; title and venue representations alone
+        # must not make a stable, active event disappear.
+        composed = self.row("same", title="Café 城市展", 地點="Café 展演館")
+        decomposed = self.row("same", title="Cafe\u0301 城市展", 地點="Cafe\u0301 展演館")
+        target = Path("_isolated_review/taipei-portal.json")
+        for pair in ((composed, decomposed), (decomposed, composed)):
+            for extra in ([], [
+                self.row("ordinary"),
+                self.row("case"), self.row("Case"),
+                self.row("conflict", title="Ａ展"), self.row("conflict", title="A展"),
+                self.row("different"), self.row("different", 地點="另一場館"),
+                self.row("unsafe"), self.row("unsafe", 地點="<unsafe>"),
+                self.row("period"), self.row("period", 活動結束時間="2026-12-13T16:00:00+08:00"),
+            ]):
+                with self.subTest(order=pair[0]["title"], mixed=bool(extra)):
+                    with tempfile.TemporaryDirectory() as d:
+                        root = Path(d)
+                        rows = [*pair, *extra]
+                        raw = json.dumps(rows, ensure_ascii=False).encode()
+                        cmd = self.run_file(root, rows)
+                        self.assertEqual(cmd.returncode, 0, cmd.stderr)
+                        snap = json.loads((root/target).read_bytes())
+                        ids = {r["_candidate"]["source_event_id"]: r for r in snap["review_rows"]}
+                        self.assertEqual(set(ids), {"same", "ordinary", "case", "Case"} if extra else {"same"})
+                        self.assertEqual(ids["same"]["title"], "Café 城市展")
+                        self.assertEqual(ids["same"]["location"], "Café 展演館")
+                        self.assertEqual(snap["coverage"]["duplicate_identical_rows"], 1)
+                        self.assertEqual(snap["coverage"]["ambiguous_ids"], 4 if extra else 0)
+                        self.assertEqual(snap["list_sha256"], hashlib.sha256(raw).hexdigest())
+                        self.assertEqual((root/"preserved.json").read_bytes(), raw)
+                        self.assertEqual(snap["detail_decision"], "HOLD")
+                        self.assertEqual(snap["native_get"], 0)
+                        self.assertEqual(ids["same"]["_candidate"]["field_evidence"]["Price"], "UNKNOWN")
+                        self.assertEqual(ids["same"]["_candidate"]["field_evidence"]["Showtimes"], "UNKNOWN")
+
     def test_cli_rejects_invalid_numeric_offsets_without_replacing_pinned_candidate(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
