@@ -10607,3 +10607,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - V3-G02/G03：#247 `8945312276a8ed99d1435900f034b20276b035b7`，父 `d7efeadb2c1b0508271e476619458f694044e827`；[Checkpoint 7719889045](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7719889045)。初版獨立驗證 [7719818172](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7719818172) HOLD 留存，同一 Writer 修補兩份獨立候選快照的差異／預覽未能保護未到期前版的缺漏。
 - 138 項本機測試與獨立實際 CLI 驗證通過：精確時間及台北日期樣本依期間剩 2→1→0；零卡片只說此快照中可核對的候選活動期間均已結束；差異到期 2、本次未見 0。輸入缺失／假造或還有未到期的前版時停止，保留原板與 HTML；合法前版差異及前版原始雜湊 仍保留。
 - 自然 CI `49437742686`／job `152178973047` PASS；artifact `16832690603` 4,491 B 的原始 SHA-256、CRC、清冊獨立驗過。原檔只屬歷史 REVIEW 恢復 4→4，非合成到期案例或新原件。本輪唯一 Writer 維持，獨立驗證為邏輯唯讀；新增真實活動、正式 GET／FIELD、Android 與發布均為 0。持續解析與清單更新，NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變。
+
+### 2026-12-15 臺北｜活動清單：拒絕錯誤的期間時區
+
+- V3-G02：#247 `47d050fbf2ef49dd6bec07e2d70d67a78aadc616`，父 `8945312276a8ed99d1435900f034b20276b035b7`，[Checkpoint 7720835908](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7720835908)。#121340 離線 LIST_ONLY 匯入原先把 `+08:60`／`-00:61` 當成合法時間，修補後先驗偏移再轉 UTC；合法正負時區、Z 與純日期保留。獨立以不同樣本走實際匯入、清單、預覽；錯列不進清單，同 ID 歧義不放行，全數無效不覆寫前版。
+- 自然 exact-head CI `49444677842`／job `152202635291` PASS（139+3+6+18）。原始 ZIP `16834513575` 共 4,491 B，SHA-256、CRC、內檔清冊獨立核對；僅歷史 REVIEW LKG 4→4，另有獨立 CLI 證明本次修補。P29 native 自然 SKIPPED，未重跑。新增實際活動、正式 GET／FIELD、Android 與發布均為 0；活動解析與清單更新優先，NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變。
