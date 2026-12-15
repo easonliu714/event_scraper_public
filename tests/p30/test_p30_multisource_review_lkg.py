@@ -5124,3 +5124,75 @@ class MobileCity121340OriginalCliTest(unittest.TestCase):
                 self.assertEqual(count,1)
                 (head,) = sql.execute("SELECT snapshot_sha256 FROM candidate_head").fetchone()
                 self.assertEqual(head,pin)
+
+
+    def test_partial_source_refresh_cannot_hide_unexpired_sqlite_lkg_row(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+
+        repo=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            private=root/"private"
+            private.mkdir(mode=0o700)
+            db=root/"_isolated_review"/".eventradar-v3-candidate"/"catalog.db"
+            original=private/"source.json"
+            manifest=private/"manifest.json"
+            absent={"DataSN":"LOCAL-MISSING","title":"仍有效的合成活動","地點":"測試場地",
+                    "活動開始時間":"2026-12-14","活動結束時間":"2026-12-15"}
+            steady=dict(absent,DataSN="LOCAL-STAYS",title="持續觀測的合成活動")
+            steady["活動結束時間"]="2026-12-19"
+            changed=dict(steady,**{"地點":"不同測試場地"})
+
+            def stage(rows,stamp):
+                raw=json.dumps(rows,ensure_ascii=False).encode()
+                original.write_bytes(raw)
+                original.chmod(0o600)
+                manifest.write_text(json.dumps(dict(catalogue="https://data.gov.tw/dataset/121340",
+                    list_file=original.name,list_sha256=hashlib.sha256(raw).hexdigest(),
+                    observed_at=stamp,as_of=stamp)))
+                manifest.chmod(0o600)
+            def run(*args):
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                                       *map(str,args)],cwd=root,capture_output=True,text=True,
+                                       env={**os.environ,"PYTHONPATH":str(repo)})
+            def install(*args):
+                return run("--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                           "--input",manifest,"--output",db,*args)
+            def readback(pin):
+                return run("--open-data-mobile-catalog-readback","--input",db,
+                           "--previous-sha256",pin)
+
+            stage([absent,steady],"2026-12-15T01:00:00+08:00")
+            first=install()
+            self.assertEqual(first.returncode,0,first.stderr)
+            before=json.loads(first.stdout)
+            self.assertEqual(before["coverage"]["retained_source_rows"],2)
+            pin=before["revision_sha256"]
+            stage([changed],"2026-12-15T23:59:59+08:00")
+            blocked=install("--previous-sha256",pin)
+            self.assertEqual(blocked.returncode,2,blocked.stdout)
+            self.assertIn("MOBILE_CANDIDATE_UNOBSERVED_ACTIVE_RETAIN_LKG_HOLD",blocked.stderr)
+            unchanged=readback(pin)
+            self.assertEqual(unchanged.returncode,0,unchanged.stderr)
+            self.assertEqual(json.loads(unchanged.stdout)["candidate_sha256"],before["candidate_sha256"])
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(1,))
+                self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot_diff").fetchone(),(0,))
+
+            # It is now next local day. A genuinely expired earlier card may
+            # disappear while another still-active, changed card is accepted.
+            stage([changed],"2026-12-16T00:00:00+08:00")
+            remaining=install("--previous-sha256",pin)
+            self.assertEqual(remaining.returncode,0,remaining.stderr)
+            newer=json.loads(remaining.stdout)
+            self.assertEqual(newer["coverage"]["retained_source_rows"],1)
+            self.assertEqual(newer["previous_revision_sha256"],pin)
+            self.assertEqual((newer["native_get"],newer["published_delta"]),(0,0))
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                (stored,)=sql.execute("SELECT change_record FROM snapshot_diff").fetchone()
+                counts=json.loads(stored)["counts"]
+                self.assertEqual((counts["expired"],counts["not_observed"],counts["fields_changed"]),(1,0,1))

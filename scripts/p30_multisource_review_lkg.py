@@ -5258,6 +5258,12 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
                 _mobile_candidate_source_advances(prior,prior_clocks,result,clock_raw)
                 difference=diff_open_data_review_boards(prior_raw=old,prior_sha256=prior_sha,
                                                          candidate_raw=raw,candidate_sha256=digest)
+                # Absence from a bounded LIST is not cancellation evidence.
+                # Do not select a partial refresh over still-active prior rows.
+                # Leave historic revisions readable and let verified expiry
+                # advance under the existing date/period rules.
+                require(difference["counts"]["not_observed"]==0,
+                        "MOBILE_CANDIDATE_UNOBSERVED_ACTIVE_RETAIN_LKG_HOLD")
                 change=_mobile_export_json(difference)
                 revision=_mobile_candidate_revision(expected,digest,clock_raw,change)
                 db.execute("INSERT INTO snapshot VALUES (?,?,?,?,?,'CANDIDATE_ONLY')",
