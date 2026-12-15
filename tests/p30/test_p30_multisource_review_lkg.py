@@ -2634,8 +2634,66 @@ class OpenDataReviewBoardCLI(unittest.TestCase):
             final_bytes = path.read_bytes()
             self.stage(root, [listing, date_only], "2026-12-13T16:00:00Z")
             result = self.run_board(root, "--previous-sha256", old_digest)
-            self.assertIn("NO_CURRENT_ROWS_RETAIN_LKG", result.stderr)
-            self.assertEqual(path.read_bytes(), final_bytes)
+            self.assertEqual(result.returncode,0,result.stderr)
+            digest=json.loads(result.stdout)["isolated_sha256"]
+            empty=json.loads(path.read_bytes())
+            self.assertEqual(empty["cards"],[])
+            self.assertEqual(empty["coverage"],{"sources":2,"input_rows":2,"expired_rows":2,
+                "display_cards":0,"possible_duplicate_groups":0,"retained_source_rows":0})
+            self.assertEqual((empty["native_get"],empty["published_delta"],
+                              empty["independently_accepted_fields"]),(0,0,0))
+            self.assertEqual(self.run_board(root,"--previous-sha256",digest).returncode,0)
+            self.assertEqual([(path.parent / x["file"]).read_bytes() for x in entries], source_bytes)
+            diff.stage(root,prior,empty)
+            result=diff.run_cli(root,"empty-diff.json")
+            self.assertEqual(result.returncode,0,result.stderr)
+            delta=json.loads((path.parent/"empty-diff.json").read_bytes())
+            self.assertEqual((delta["counts"]["expired"],delta["counts"]["not_observed"]),(2,0))
+            self.assertEqual(delta["lkg_action"],"RETAIN_PINNED_PRIOR")
+            self.assertEqual(json.loads(final_bytes)["coverage"]["display_cards"],1)
+            preview=OpenDataReviewPreviewCLI()
+            preview.write_manifest(root,empty)
+            result=preview.run_cli(root)
+            self.assertEqual(result.returncode,0,result.stderr)
+            output=(path.parent/"preview.html").read_bytes()
+            self.assertIn("此快照內的活動期間皆已結束",output.decode())
+            self.assertNotIn("<article>",output.decode())
+            for mutate in (lambda b:b["coverage"].update(expired_rows=1),
+                           lambda b:b["coverage"].update(display_cards=False),
+                           lambda b:b["coverage"].update(input_rows=0),
+                           lambda b:b["inputs"][0].update(source_id="unknown"),
+                           lambda b:b["inputs"][0].update(snapshot_sha256="bad")):
+                bad=copy.deepcopy(empty)
+                mutate(bad)
+                preview.write_manifest(root,bad)
+                self.assertIn("OD_PREVIEW_EMPTY_EVIDENCE_HOLD",preview.run_cli(root).stderr)
+                self.assertEqual((path.parent/"preview.html").read_bytes(),output)
+
+    def test_zero_candidate_does_not_remove_unexpired_prior_or_missing_source(self):
+        from scripts import p30_multisource_review_lkg as src
+        ce=CultureExpress151940FileOnlyTest()
+        observed="2026-12-12T10:00:00+00:00"
+        tomorrow="2026-12-13T16:00:00+00:00"
+        raw=json.dumps([ce.row("other",StartDate="2026-12-10",EndDate="2026-12-13")]).encode()
+        expiring=src.cultureexpress_151940_list_review(raw=raw,list_sha256=hashlib.sha256(raw).hexdigest(),
+            catalogue=ce.catalogue,observed_at=src.utc(observed),as_of=src.utc(observed))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            target,_=self.stage(root,self.packets()[1:])
+            r=self.run_board(root)
+            self.assertEqual(r.returncode,0,r.stderr)
+            original=target.read_bytes()
+            digest=json.loads(r.stdout)["isolated_sha256"]
+            self.stage(root,[expiring],tomorrow)
+            r=self.run_board(root,"--previous-sha256",digest)
+            self.assertIn("OD_BOARD_EMPTY_UNEXPIRED_PRIOR_RETAIN_LKG_HOLD",r.stderr)
+            self.assertEqual(target.read_bytes(),original)
+            # Empty original row arrays still aren't coverage of expired activity.
+            missing=copy.deepcopy(expiring)
+            missing["review_rows"]=[]
+            self.stage(root,[missing],tomorrow)
+            self.assertIn("OD_BOARD_ROW_CAP_HOLD",self.run_board(root,"--previous-sha256",digest).stderr)
+            self.assertEqual(target.read_bytes(),original)
 
     def test_tampered_snapshot_and_missing_source_leave_board_lkg_alone(self):
         with tempfile.TemporaryDirectory() as d:

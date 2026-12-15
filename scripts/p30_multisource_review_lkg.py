@@ -1499,8 +1499,6 @@ def _build_open_data_review_board(inputs, as_of):
                 expired+=1
             else:
                 groups.setdefault(key,[]).append((member,card))
-    if not groups:
-        raise ValueError("OD_BOARD_NO_CURRENT_ROWS_RETAIN_LKG_HOLD")
     cards=[]
     for key, observations in sorted(groups.items()):
         obs=sorted(observations,key=lambda v:v[0]["record_id"])
@@ -1567,6 +1565,17 @@ def _open_data_review_board_file(manifest, output, previous_sha256):
         # Don't erase a missing source on refresh or accept a stale replay.
         if not prior_source_ids<=new_source_ids or utc(result["as_of"])<=utc(prior["as_of"]):
             raise ValueError("OD_BOARD_NON_ADVANCING_OR_MISSING_SOURCE_RETAIN_LKG_HOLD")
+        if not result["cards"]:
+            # A zero-card evaluation is valid, but cannot erase a prior still-
+            # current record just because its source no longer observed it.
+            _open_data_review_preview_components(old,previous_sha256)
+            now=utc(result["as_of"])
+            for card in prior["cards"]:
+                precision=card["period_precision"]
+                end=(_ce_day(card["period_end"]) if precision=="LIST_CALENDAR_DAYS_ONLY"
+                     else utc(card["period_end"]))
+                if not _od_period_has_ended(end,precision,now):
+                    raise ValueError("OD_BOARD_EMPTY_UNEXPIRED_PRIOR_RETAIN_LKG_HOLD")
     elif previous_sha256 is not None:
         raise ValueError("OD_BOARD_PINNED_SNAPSHOT_MISSING_HOLD")
     return result,write_isolated(result,output,root)
@@ -1594,6 +1603,29 @@ small{overflow-wrap:anywhere;color:#4a5c75}
 """
 
 
+def _od_validate_all_expired_board(board):
+    """Empty is admissible only with positively evaluated, declared inputs."""
+    known={source[0] for source in _od_board_catalogues().values()}
+    inputs,coverage=board.get("inputs"),board.get("coverage")
+    if not isinstance(inputs,list) or not 1<=len(inputs)<=len(known):
+        raise ValueError("OD_PREVIEW_EMPTY_EVIDENCE_HOLD")
+    declared=set()
+    for item in inputs:
+        if (not isinstance(item,dict) or set(item)!={"source_id","snapshot_sha256","list_sha256"}
+                or not isinstance(item["source_id"],str) or item["source_id"] not in known
+                or item["source_id"] in declared
+                or not all(_gov_od_digest(item[key]) for key in ("snapshot_sha256","list_sha256"))):
+            raise ValueError("OD_PREVIEW_EMPTY_EVIDENCE_HOLD")
+        declared.add(item["source_id"])
+    n=coverage.get("input_rows") if isinstance(coverage,dict) else None
+    if type(n) is not int or not len(declared)<=n<=_CE_MAX_ROWS:
+        raise ValueError("OD_PREVIEW_EMPTY_EVIDENCE_HOLD")
+    expected={"sources":len(declared),"input_rows":n,"expired_rows":n,"display_cards":0,
+              "possible_duplicate_groups":0,"retained_source_rows":0}
+    if coverage!=expected or any(type(coverage[key]) is not int for key in expected):
+        raise ValueError("OD_PREVIEW_EMPTY_EVIDENCE_HOLD")
+
+
 def _open_data_review_preview_components(raw, board_sha256):
     """One display validation contract shared by the preview and candidate diff."""
     from html import escape
@@ -1609,8 +1641,10 @@ def _open_data_review_preview_components(raw, board_sha256):
         raise ValueError("OD_PREVIEW_BOARD_AUTHORITY_HOLD")
     timestamp=utc(board.get("as_of")).astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
     rows=board.get("cards")
-    if not isinstance(rows,list) or not 1<=len(rows)<=_CE_MAX_ROWS:
+    if not isinstance(rows,list) or len(rows)>_CE_MAX_ROWS:
         raise ValueError("OD_PREVIEW_CARD_BOUNDS_HOLD")
+    if not rows:
+        _od_validate_all_expired_board(board)
     codes={info[0]:info for info in _od_board_catalogues().values()}
     labels={"SINGLE":"單一來源","POSSIBLE_DUPLICATE_REVIEW":"可能重複・待審閱",
             "AMBIGUOUS_RETAIN_SEPARATE":"身分有歧義・各自保留"}
@@ -1696,6 +1730,7 @@ def render_open_data_review_preview(raw, board_sha256, *, prior_raw=None, prior_
                                            candidate_raw=raw,candidate_sha256=board_sha256)
         delta=_render_open_data_candidate_delta(result)
     policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+    empty=('<p>此快照內的活動期間皆已結束，沒有目前可顯示的候選活動。</p>' if not parts else "")
     html=('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
           '<meta name="viewport" content="width=device-width, initial-scale=1">'
           f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
@@ -1704,7 +1739,7 @@ def render_open_data_review_preview(raw, board_sha256, *, prior_raw=None, prior_
           '<h1>開放資料候選</h1><p class="notice"><strong>未發布・原件取得未驗證。</strong>'
           '可能重複只供審閱，不代表已合併；這不是正式活動或購票資訊。</p>'
           f'<p>候選快照：{timestamp}（台灣時間）｜{len(parts)} 張卡片、{member_count} 筆來源紀錄</p>'
-          f'{delta}<section class="cards" aria-label="候選活動">{"".join(parts)}</section></main></html>\n')
+          f'{delta}<section class="cards" aria-label="候選活動">{empty}{"".join(parts)}</section></main></html>\n')
     return html.encode("utf-8")
 
 
