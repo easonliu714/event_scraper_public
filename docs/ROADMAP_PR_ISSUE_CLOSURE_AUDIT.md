@@ -5887,3 +5887,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G02｜雙 LIST 一次寫入隔離 SQLite（2026-12-15 20:02:40Z 排程時槽）
 
 #247 `bbca8d395aee2d746c691aa2d7c9224087fb5e50`／[CP 7748383454](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7748383454)：#121340＋#151940 各自驗過私有檔、雜湊與時鐘後，同一交易更新隔離候選 SQLite；任一失敗保留 LKG，不留下中間投影／原件。合成真正 CLI 與舊雙投影 Board 摘要等同，疑似重複只分組、不合併；價格／場次 UNKNOWN、DETAIL HOLD。獨立覆核、自然 CI `49636425592`／`152871221333` SUCCESS（180 項），native `49636425481` SKIPPED；Artifact `16926600095` 僅歷史 REVIEW 重啟。不代表正式手機准入、來源 GET／Claim、真實活動增量、正式資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G03｜引號密集合成候選可審閱回復前後版（2026-12-15 21:02:40Z 排程時槽）
+
+#247 `ff8da6579fa1a07ea6efbb725b5f2d71055f5965`／[CP 7749912828](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7749912828)：修正既有 SQLite 候選 HTML 文字節點的引號膨脹，12 筆合成內容可在原上限內開啟目前版及回復前版的離線預覽；保留 &／角括號跳脫、屬性、CSP、原 ZIP 和 SQLite／LKG 摘要。& 極端密集的個案仍依原 64 KiB 上限 HOLD。獨立覆核；自然 CI `49647644205`／`152911386287` SUCCESS（181 項），native `49647644222` SKIPPED；Artifact `16929632601` 僅歷史 REVIEW 重啟。沒有正式權威、來源 GET／Claim、真實活動增量、正式資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
