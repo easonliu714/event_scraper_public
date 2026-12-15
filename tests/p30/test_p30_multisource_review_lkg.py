@@ -2312,6 +2312,51 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
             self.assertEqual((root/"original.json").read_bytes(),raw)
             self.assertEqual(d["input_authority"],"PRESERVED_FILES_UNATTESTED_ACQUISITION")
 
+    def test_optional_category_disagreement_does_not_hide_an_activity(self):
+        from itertools import permutations
+
+        # The required identity, venue and period are identical. No category
+        # from only one observation may be treated as the source's consensus.
+        options=[self.row("a"),self.row("a",Category=""),self.row("a",Category="親子"),
+                 self.row("a",Category="0912-345-678")]
+        candidates=[]
+        for order in permutations(options):
+            rows=[*order,self.row("confirmed"),self.row("confirmed",Category="  展覽  "),
+                  self.row("bad"),self.row("bad",Venue=None),
+                  self.row("old-conflict"),self.row("old-conflict",StartDate="2026-12-01",
+                                                    EndDate="2026-12-11")]
+            raw=json.dumps(rows,ensure_ascii=False).encode()
+            result=src.cultureexpress_151940_list_review(raw=raw,list_sha256=hashlib.sha256(raw).hexdigest(),
+                catalogue=self.catalogue,observed_at=src.utc(self.as_of),as_of=src.utc(self.as_of))
+            self.assertEqual([r["_candidate"]["source_event_id"] for r in result["review_rows"]],
+                             ["a","confirmed"])
+            a,confirmed=(r["_candidate"] for r in result["review_rows"])
+            self.assertIsNone(a["source_category"])
+            self.assertEqual(a["field_evidence"]["Category"],"UNKNOWN")
+            self.assertEqual(confirmed["source_category"],"展覽")
+            self.assertEqual(confirmed["field_evidence"]["Category"],"LIST_ONLY")
+            self.assertEqual(result["coverage"]["category_present"],1)
+            self.assertEqual(result["coverage"]["ambiguous_ids"],2)
+            self.assertEqual(result["coverage"]["duplicate_identical_rows"],2)
+            self.assertEqual(result["detail_decision"],"HOLD")
+            self.assertEqual(result["native_get"],0)
+            candidates.append(result["review_rows"])
+        self.assertTrue(all(c==candidates[0] for c in candidates))
+
+        # Also exercise the exact CLI registration, including a batch where
+        # this activity would otherwise disappear (the only active ID).
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            raw=json.dumps(options,ensure_ascii=False).encode()
+            self.manifest(root,raw)
+            cmd=self.run_cli(root)
+            self.assertEqual(cmd.returncode,0,cmd.stderr)
+            saved=json.loads((root/"_isolated_review/ce.json").read_bytes())
+            row,=saved["review_rows"]
+            self.assertEqual(row["_candidate"]["source_event_id"],"a")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Category"],"UNKNOWN")
+            self.assertEqual((root/"original.json").read_bytes(),raw)
+
     def test_local_list_update_cannot_resurrect_an_expired_activity(self):
         exact_end = "2026-12-12T18:00:00+08:00"
         clocks = {

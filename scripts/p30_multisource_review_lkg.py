@@ -1208,21 +1208,28 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
             if duplicate:
                 blocked.add(key)
             continue
-        # Compare all rows including expired duplicates before hiding them.
-        evidence=(title,venue,begin,end,category)
+        # Compare required evidence before filtering expired rows. Optional
+        # Category cannot hide an otherwise identical LIST activity, and only
+        # unanimous category evidence may be displayed.
+        evidence=(title,venue,begin,end)
         if duplicate:
-            if parsed.get(key)==evidence and key not in blocked:
-                counts["duplicate_identical_rows"]+=1
-            else:
+            prior=parsed.get(key)
+            if not prior or prior[0]!=evidence or key in blocked:
                 blocked.add(key)
+            else:
+                categories=prior[1]
+                if category in categories:
+                    counts["duplicate_identical_rows"]+=1
+                categories.add(category)
         else:
-            parsed[key]=evidence
+            parsed[key]=(evidence,{category})
         if end<today:
             counts["expired_rows"] += 1
     candidates=[]
-    for key, (title,venue,begin,end,category) in sorted(parsed.items()):
+    for key, ((title,venue,begin,end),categories) in sorted(parsed.items()):
         if key in blocked or end<today:
             continue
+        category=next(iter(categories)) if len(categories)==1 else None
         counts["category_present"] += category is not None
         row={"title":title,"location":venue,"date":"未確認","price":"未確認","type":"活動",
              "platform":"臺北市文化快遞","url":_CE_CATALOGUE,
