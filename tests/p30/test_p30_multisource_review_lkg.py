@@ -3046,6 +3046,53 @@ class OpenDataReviewPreviewCLI(unittest.TestCase):
             self.assertEqual(self.run_cli(root).returncode,0)
             self.assertEqual(raw,target.read_bytes())
 
+    def test_cli_preserves_subminute_activity_periods_in_preview(self):
+        city=TaipeiCity121340FileOnlyTest()
+        tourism=Tourism7778Candidate()
+        board=OpenDataReviewBoardCLI()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            timed=city.row("seconds", 活動開始時間="2026-12-12T11:00:05Z",
+                           活動結束時間="2026-12-12T19:00:55+08:00")
+            calendar=city.row("calendar", 活動開始時間="2026-12-12", 活動結束時間="2026-12-13")
+            minute=city.row("minutes", 活動開始時間="2026-12-12T20:00+08:00",
+                            活動結束時間="2026-12-12T21:00:00+08:00")
+            imported=city.run_file(root,[timed,calendar,minute])
+            self.assertEqual(imported.returncode,0,imported.stderr)
+
+            listing=tourism.LIST.replace(b"T10:00:00+08:00",b"T10:00:00.000001+08:00")
+            (root/"EventList.xml").write_bytes(listing)
+            manifest={k:v for k,v in tourism._manifest(listing=listing).items() if not k.startswith("detail_")}
+            manifest["detail_hold_reason"]="NOT_ATTEMPTED"
+            source=root/"tourism-input.json"
+            source.write_text(json.dumps(manifest),encoding="utf-8")
+            iso=root/"_isolated_review"
+            imported=OpenDataListOnlyCandidate()._run_cli(root,source,iso/"od.json","--tourism-7778",
+                                                           "--open-data-list-only")
+            self.assertEqual(imported.returncode,0,imported.stderr)
+            snapshots=[{"file":name,"sha256":hashlib.sha256((iso/name).read_bytes()).hexdigest()}
+                       for name in ("taipei-portal.json","od.json")]
+            (root/"board-input.json").write_text(json.dumps({"as_of":board.stamp,"snapshots":snapshots}))
+            built=board.run_board(root)
+            self.assertEqual(built.returncode,0,built.stderr)
+            raw=(iso/"board.json").read_bytes()
+            self.assertEqual(len(json.loads(raw)["cards"]),4)
+            (root/"preview-input.json").write_text(json.dumps({"file":"board.json",
+                                                               "sha256":hashlib.sha256(raw).hexdigest()}))
+            rendered=self.run_cli(root)
+            self.assertEqual(rendered.returncode,0,rendered.stderr)
+            html=(iso/"preview.html").read_text(encoding="utf-8")
+            for expected in (
+                "2026-12-12 19:00:05 至 2026-12-12 19:00:55（活動區間，非場次）",
+                "2026-12-13 10:00:00.000001 至 2026-12-13 15:45（活動區間，非場次）",
+                "2026-12-12 20:00 至 2026-12-12 21:00（活動區間，非場次）",
+                "2026-12-12 至 2026-12-13（日期範圍）",
+            ):
+                self.assertIn(expected,html)
+            self.assertNotIn("2026-12-12 19:00 至 2026-12-12 19:00",html)
+            self.assertEqual(html.count("未知／未知"),4)
+            self.assertEqual(html.count("待驗（HOLD）"),4)
+
     def test_mobile_preview_compares_two_pins_and_preserves_previous_html_on_failure(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

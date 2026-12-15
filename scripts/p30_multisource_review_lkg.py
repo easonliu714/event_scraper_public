@@ -1654,6 +1654,18 @@ def _od_validate_all_expired_board(board):
         raise ValueError("OD_PREVIEW_EMPTY_EVIDENCE_HOLD")
 
 
+def _od_preview_period_endpoint(value):
+    # The canonical period retains its instant, not the input's lexical
+    # precision. Keep minute-aligned labels compact without hiding a
+    # nonzero second or fractional second that affects the activity period.
+    label=f"{value:%Y-%m-%d %H:%M}"
+    if value.second or value.microsecond:
+        label+=f":{value.second:02d}"
+    if value.microsecond:
+        label+="."+f"{value.microsecond:06d}".rstrip("0")
+    return label
+
+
 def _open_data_review_preview_components(raw, board_sha256):
     """One display validation contract shared by the preview and candidate diff."""
     from html import escape
@@ -1731,7 +1743,8 @@ def _open_data_review_preview_components(raw, board_sha256):
             period=f"{start.isoformat()} 至 {end.isoformat()}（日期範圍）"
         elif precision=="LIST_TIMESTAMP_PERIOD_ONLY":
             start,end=(utc(card.get(k)).astimezone(_TOURISM_TZ) for k in ("period_start","period_end"))
-            period=f"{start:%Y-%m-%d %H:%M} 至 {end:%Y-%m-%d %H:%M}（活動區間，非場次）"
+            period=(f"{_od_preview_period_endpoint(start)} 至 {_od_preview_period_endpoint(end)}"
+                    "（活動區間，非場次）")
         else:
             raise ValueError("OD_PREVIEW_PERIOD_PRECISION_HOLD")
         if end<start:
