@@ -10632,3 +10632,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G02｜文化快遞候選：保留分類不一致的活動（2026-12-15 UTC，自主排程）
 
 #247 `b9846881d22f7feecfe53eda4fae3026d3bfa539`，[CP 7728040575](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7728040575)：#151940 相同活動 ID、標題、場地與期間不再因分類缺失或不一致而整筆消失；只保留一致的分類，否則標為 UNKNOWN。核心欄位衝突（含已到期重複列）仍不放行。首筆 `65d9ea75cbe0e15890444e09874dacc942ee7fa7` 自然 CI `49493394364` 因新測試漏 import FAIL，原證據保留、未重跑；修復只補 import。修復後自然 CI `49493735582`／`152366448600` SUCCESS（173 項），含實際合成 CLI 回歸。Artifact `16857680253` 原始 ZIP SHA-256、CRC 與清冊已獨立核對，僅證明歷史 REVIEW 重啟保留；native `49493735580` SKIPPED。無新真實資料、正式 GET／Claim、FIELD、Android、正式資料修改或發布。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION；下一步仍為手機准入與首條合法真實資料供應鏈。
+
+
+### 2026-12-15 V3-G02｜09:02:40Z 候選取證主線：文化快遞 LIST 來源身分防護
+
+#247 `d5af91cdc2927ff2ad4a5dd38757200d84d5b176`／[Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7729495253)。既有 #151940 LIST_ONLY parser 在原始來源 ID 套用同系文字檢核，形似聯絡資訊而身分未能判定的 ID 不進候選；普通數字、短前導零與合法標點的 ID 保留。全批無合格身分時不覆蓋前版，仍不放行同 ID 核心欄位衝突。合成資料實際 CLI；原版預期 FAIL，修補後正反測試與獨立 120 次順序案例 PASS。自然 CI `49503797633`／`152400654024` SUCCESS（174 項），native `49503797562` SKIPPED；Artifact `16860883109` 只證明歷史 REVIEW 重啟。無正式 GET／Claim、真實活動增量、手機驗收、資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。下一步仍為正式手機帳本准入與首條合法取證供應鏈。
