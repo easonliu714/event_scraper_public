@@ -5281,3 +5281,105 @@ class MobileCity121340OriginalCliTest(unittest.TestCase):
             self.assertEqual(original.read_bytes(),raw)
             with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
                 self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(1,))
+
+    def test_private_taipei_pair_commits_atomically_and_replays_legacy_board(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+
+        repo=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            private=root/"private"
+            private.mkdir(mode=0o700)
+            isolated=root/"_isolated_review"
+            db=isolated/".eventradar-v3-candidate"/"catalog.db"
+            envelope=private/"pair.json"
+            city_raw={"DataSN":"X","title":"合成共同活動","地點":"共同場地",
+                      "活動開始時間":"2026-12-16","活動結束時間":"2026-12-19"}
+            culture_raw={"ID":"X","Caption":"合成共同活動","Venue":"共同場地","Category":"展覽",
+                         "StartDate":"2026/12/16","EndDate":"2026/12/19"}
+
+            def private_json(path,value):
+                raw=json.dumps(value,ensure_ascii=False).encode()
+                path.write_bytes(raw)
+                path.chmod(0o600)
+                return hashlib.sha256(raw).hexdigest()
+
+            def original(dataset,name,row,observed,evaluated):
+                return dict(catalogue=f"https://data.gov.tw/dataset/{dataset}",list_file=name,
+                            list_sha256=private_json(private/name,[dict(row,Extra="RAW-PAIR-SENTINEL")]),
+                            observed_at=observed,as_of=evaluated)
+
+            def run(*args):
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                                       *map(str,args)],cwd=root,capture_output=True,text=True,
+                                       env={**os.environ,"PYTHONPATH":str(repo)})
+
+            def install(*args):
+                return run("--open-data-review-board","--mobile-catalog","--mobile-taipei-original-pair",
+                           "--input",envelope,"--output",db,*args)
+
+            city=original(121340,"city.json",city_raw,"2026-12-15T08:00:00+08:00","2026-12-15T09:00:00+08:00")
+            culture=original(151940,"culture.json",culture_raw,"2026-12-15T01:10:00Z","2026-12-15T01:30:00Z")
+            pair={"as_of":"2026-12-15T02:00:00Z","city121340":city,"culture151940":culture}
+            private_json(envelope,{**pair,"culture151940":{**culture,"list_sha256":"0"*64}})
+            bad_first=install()
+            self.assertEqual(bad_first.returncode,2,bad_first.stderr)
+            self.assertIn("TOURISM_ORIGINAL_SHA_HOLD",bad_first.stderr)
+            self.assertFalse(db.exists())
+
+            private_json(envelope,pair)
+            installed=install()
+            self.assertEqual(installed.returncode,0,installed.stderr)
+            before=json.loads(installed.stdout)
+            pin=before["revision_sha256"]
+            self.assertEqual(before["coverage"]["sources"],2)
+            self.assertEqual(before["coverage"]["retained_source_rows"],2)
+            self.assertEqual(before["coverage"]["possible_duplicate_groups"],1)
+            self.assertEqual((before["native_get"],before["source_claims"],before["published_delta"]),(0,0,0))
+            self.assertIs(before["production_authority"],False)
+            self.assertFalse(list(isolated.glob("*.json")))
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                (stored,)=sql.execute("SELECT payload FROM snapshot").fetchone()
+                self.assertNotIn(b"RAW-PAIR-SENTINEL",stored)
+                (card,)=json.loads(stored)["cards"]
+                self.assertEqual({m["record_id"] for m in card["members"]},{"TAIPEI121340:X","TAIPEI151940:X"})
+                self.assertEqual((card["price"],card["showtimes"],card["detail"]),("UNKNOWN","UNKNOWN","HOLD"))
+
+            for manifest,reason in (
+                ({**pair,"as_of":"2026-12-15T01:29:59Z"},"OD_BOARD_FUTURE_SNAPSHOT_RETAIN_LKG_HOLD"),
+                ({**pair,"culture151940":{**culture,"list_file":city["list_file"]}},"MOBILE_TAIPEI_PAIR_REUSED_LIST_HOLD"),
+                ({**pair,"culture151940":{**culture,"list_sha256":city["list_sha256"]}},"MOBILE_TAIPEI_PAIR_REUSED_LIST_HOLD"),
+                ({**pair,"culture151940":{**culture,"catalogue":city["catalogue"]}},"CE_MANIFEST_CLOCK_OR_SIZE_HOLD"),
+                ({**pair,"city121340":{**city,"detail_file":"unexpected.json"}},"MOBILE_CITY_ORIGINAL_MANIFEST_HOLD"),
+                ({"as_of":pair["as_of"],"city121340":city},"MOBILE_TAIPEI_PAIR_MANIFEST_HOLD"),
+            ):
+                with self.subTest(reason=reason):
+                    private_json(envelope,manifest)
+                    denied=install("--previous-sha256",pin)
+                    self.assertEqual(denied.returncode,2,denied.stderr)
+                    self.assertIn(reason,denied.stderr)
+
+            snapshots=[]
+            for number,source in ((121340,city),(151940,culture)):
+                single=private/f"manifest-{number}.json"
+                private_json(single,source)
+                projected=isolated/f"projected-{number}.json"
+                legacy=run(f"--taipei-{number}","--open-data-list-only","--input",single,"--output",projected)
+                self.assertEqual(legacy.returncode,0,legacy.stderr)
+                snapshots.append({"file":projected.name,"sha256":hashlib.sha256(projected.read_bytes()).hexdigest()})
+            legacy_board=private/"legacy-board.json"
+            private_json(legacy_board,{"as_of":pair["as_of"],"snapshots":snapshots[::-1]})
+            replay=run("--open-data-review-board","--mobile-catalog","--input",legacy_board,"--output",db,
+                       "--previous-sha256",pin)
+            self.assertEqual(replay.returncode,0,replay.stderr)
+            after=json.loads(replay.stdout)
+            self.assertEqual(after["decision"],"MOBILE_LIST_ONLY_CANDIDATE_READBACK")
+            self.assertEqual((after["revision_sha256"],after["candidate_sha256"]),(pin,before["candidate_sha256"]))
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(1,))
+                self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot_diff").fetchone(),(0,))
+                self.assertEqual(sql.execute("SELECT payload FROM snapshot").fetchone(),(stored,))

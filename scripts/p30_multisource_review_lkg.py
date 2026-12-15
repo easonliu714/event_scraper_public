@@ -2211,6 +2211,8 @@ def main():
                     help="Import one privately preserved, pinned Taipei JSON LIST without a derived file")
     direct_list.add_argument("--mobile-culture151940-original", action="store_true",
                     help="Import one privately preserved, pinned Culture Express JSON LIST without a derived file")
+    direct_list.add_argument("--mobile-taipei-original-pair", action="store_true",
+                    help="Import the two pinned Taipei LIST originals as one isolated candidate")
     ap.add_argument("--mobile-catalog", action="store_true",
                     help="Store a pinned review-board projection in the isolated candidate SQLite catalog")
     open_data.add_argument("--open-data-mobile-batch-fixture", action="store_true",
@@ -2251,6 +2253,8 @@ def main():
         ap.error("--mobile-city121340-original requires --mobile-catalog")
     if args.mobile_culture151940_original and not args.mobile_catalog:
         ap.error("--mobile-culture151940-original requires --mobile-catalog")
+    if args.mobile_taipei_original_pair and not args.mobile_catalog:
+        ap.error("--mobile-taipei-original-pair requires --mobile-catalog")
     if args.mobile_catalog and not args.open_data_review_board:
         ap.error("--mobile-catalog requires --open-data-review-board")
     readiness = (args.mobile_readiness_packet, args.mobile_readiness_packet_sha256,
@@ -2288,12 +2292,14 @@ def main():
                 if args.input.resolve()==args.output.resolve() or (
                         args.output.exists() and args.output.samefile(args.input)):
                     raise ValueError("MOBILE_CANDIDATE_MANIFEST_COLLISION_HOLD")
-                if args.mobile_city121340_original or args.mobile_culture151940_original:
+                if (args.mobile_city121340_original or args.mobile_culture151940_original
+                        or args.mobile_taipei_original_pair):
                     original_manifest=args.input.absolute()
                     manifest=_ce_json(_mobile_candidate_city_original_bytes(original_manifest,16384))
                     result=write_mobile_candidate_catalog(
                         manifest,args.output,args.previous_sha256,city_original_manifest=original_manifest,
-                        culture_original=args.mobile_culture151940_original)
+                        culture_original=args.mobile_culture151940_original,
+                        taipei_original_pair=args.mobile_taipei_original_pair)
                 else:
                     manifest=_ce_json(_tourism_read(args.input,16384))
                     result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)
@@ -5190,9 +5196,8 @@ def _mobile_candidate_city_original_bytes(path, cap):
     return _mobile_export_bytes(path,cap)
 
 
-def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidate_clocks,
-                                    culture_original=False):
-    """Build the selected pinned Taipei LIST/board projection, in memory."""
+def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, culture_original=False):
+    """Validate one pinned Taipei LIST and produce its legacy snapshot bytes."""
     _gov_od_require(isinstance(manifest,dict) and set(manifest)==
                     {"catalogue","list_file","list_sha256","observed_at","as_of"},
                     "MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
@@ -5213,21 +5218,54 @@ def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidat
     # entry point can recognize identical input without replaying a revision.
     snap=(json.dumps(candidate,ensure_ascii=False,indent=2,sort_keys=True)+"\n").encode("utf-8")
     _gov_od_require(len(snap)<=_ISOLATED_SNAPSHOT_MAX_BYTES,"MOBILE_CANDIDATE_INPUT_SIZE_HOLD")
-    return _build_open_data_review_board([(snap,_mobile_export_sha(snap))],as_of,
-                                         candidate_clocks=candidate_clocks)
+    return snap,_mobile_export_sha(snap),as_of
+
+
+def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidate_clocks,
+                                    culture_original=False):
+    snap,digest,as_of=_mobile_candidate_taipei_snapshot(
+        manifest,manifest_path,target,culture_original=culture_original)
+    return _build_open_data_review_board([(snap,digest)],as_of,candidate_clocks=candidate_clocks)
+
+
+def _mobile_candidate_taipei_original_pair(manifest, manifest_path, target, *, candidate_clocks):
+    """Build both fixed LIST sources before opening a candidate transaction."""
+    require=_gov_od_require
+    require(type(manifest) is dict and set(manifest)=={"as_of","city121340","culture151940"},
+            "MOBILE_TAIPEI_PAIR_MANIFEST_HOLD")
+    as_of=_od_review_clock(manifest["as_of"])
+    city,culture=manifest["city121340"],manifest["culture151940"]
+    require(type(city) is dict and type(culture) is dict,
+            "MOBILE_TAIPEI_PAIR_MANIFEST_HOLD")
+    require(city.get("list_file")!=culture.get("list_file")
+            and city.get("list_sha256")!=culture.get("list_sha256"),
+            "MOBILE_TAIPEI_PAIR_REUSED_LIST_HOLD")
+    inputs=[]
+    for source,is_culture in ((city,False),(culture,True)):
+        snap,digest,_=_mobile_candidate_taipei_snapshot(
+            source,manifest_path,target,culture_original=is_culture)
+        inputs.append((snap,digest))
+        require(sum(len(raw) for raw,_ in inputs)<=_ISOLATED_SNAPSHOT_MAX_BYTES,
+                "OD_BOARD_TOTAL_BYTES_HOLD")
+    return _build_open_data_review_board(inputs,as_of,candidate_clocks=candidate_clocks)
 
 
 def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_manifest=None,
-                                   culture_original=False):
+                                   culture_original=False,taipei_original_pair=False):
     """Install a validated BOARD in the review catalog; never open the phone source ledger."""
     require=_gov_od_require
     require(expected is None or _gov_od_digest(expected),"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
-    require(not culture_original or city_original_manifest is not None,"MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
+    require(not (culture_original and taipei_original_pair)
+            and (not (culture_original or taipei_original_pair) or city_original_manifest is not None),
+            "MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
     root=Path.cwd()
     target=_mobile_candidate_catalog_path(path,root,create=expected is None)
     clock_data={}
     if city_original_manifest is None:
         result=_read_open_data_review_board_inputs(manifest,target,root,candidate_clocks=clock_data)
+    elif taipei_original_pair:
+        result=_mobile_candidate_taipei_original_pair(manifest,city_original_manifest,target,
+                                                      candidate_clocks=clock_data)
     else:
         result=_mobile_candidate_city_original(manifest,city_original_manifest,target,
                                                candidate_clocks=clock_data,culture_original=culture_original)
