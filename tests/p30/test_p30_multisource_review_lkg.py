@@ -4920,3 +4920,81 @@ class ArchivedCandidateQuality(unittest.TestCase):
                     src.write_archived_candidate_quality(carrier, digest, root/"data.json", root)
                 self.assertEqual(output.read_bytes(), prior)
                 self.assertEqual(carrier.read_bytes(), raw)
+
+
+class MobileCity121340OriginalCliTest(unittest.TestCase):
+    def test_private_original_ingests_without_intermediate_and_replays_legacy_projection(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+
+        repo = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            private = root / "private"
+            private.mkdir(mode=0o700)
+            isolated = root / "_isolated_review"
+            isolated.mkdir(mode=0o700)
+            db = isolated / ".eventradar-v3-candidate/catalog.db"
+            original = private / "source.json"
+            manifest_path = private / "input.json"
+            raw = json.dumps([{
+                "DataSN": "SYNTHETIC-LOCAL-001", "title": "Synthetic event", "地點": "Synthetic hall",
+                "活動開始時間": "2026-12-18", "活動結束時間": "2026-12-19",
+                "raw_only": "SYNTHETIC-NOT-FOR-CATALOG"
+            }], ensure_ascii=False).encode()
+            original.write_bytes(raw)
+            original.chmod(0o600)
+            manifest = dict(catalogue="https://data.gov.tw/dataset/121340", list_file=original.name,
+                            list_sha256=hashlib.sha256(raw).hexdigest(),
+                            observed_at="2026-12-15T01:00:00Z", as_of="2026-12-15T02:00:00Z")
+            manifest_path.write_text(json.dumps(manifest))
+            manifest_path.chmod(0o600)
+
+            def run(*args):
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                                       *map(str,args)],cwd=root,capture_output=True,text=True,
+                                      env={**os.environ,"PYTHONPATH":str(repo)})
+            flags = ("--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                     "--input",manifest_path,"--output",db)
+            original.chmod(0o644)
+            invalid = run(*flags)
+            self.assertEqual(invalid.returncode,2,invalid.stdout)
+            self.assertFalse(db.exists())
+            original.chmod(0o600)
+            first = run(*flags)
+            self.assertEqual(first.returncode,0,first.stderr)
+            first_doc = json.loads(first.stdout)
+            self.assertEqual(first_doc["native_get"],0)
+            self.assertFalse(list(isolated.glob("*.json")))
+            with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as sql:
+                (stored,) = sql.execute("SELECT payload FROM snapshot").fetchone()
+                self.assertNotIn(b"SYNTHETIC-NOT-FOR-CATALOG",stored)
+                card = json.loads(stored)["cards"][0]
+                self.assertEqual(card["title"],"Synthetic event")
+
+            snap = isolated / "legacy.json"
+            legacy = run("--taipei-121340","--open-data-list-only","--input",manifest_path,
+                         "--output",snap)
+            self.assertEqual(legacy.returncode,0,legacy.stderr)
+            board_manifest = private / "board.json"
+            snap_hash = hashlib.sha256(snap.read_bytes()).hexdigest()
+            board_manifest.write_text(json.dumps({"as_of":manifest["as_of"],
+                                      "snapshots":[{"file":snap.name,"sha256":snap_hash}]}))
+            pin = first_doc["revision_sha256"]
+            replay = run("--open-data-review-board","--mobile-catalog","--input",board_manifest,
+                         "--output",db,"--previous-sha256",pin)
+            self.assertEqual(replay.returncode,0,replay.stderr)
+            replay_doc = json.loads(replay.stdout)
+            self.assertEqual(replay_doc["revision_sha256"],pin)
+            self.assertEqual(replay_doc["candidate_sha256"],first_doc["candidate_sha256"])
+            self.assertEqual(replay_doc["decision"],"MOBILE_LIST_ONLY_CANDIDATE_READBACK")
+            manifest["list_sha256"] = "0"*64
+            manifest_path.write_text(json.dumps(manifest))
+            bad = run(*flags,"--previous-sha256",pin)
+            self.assertEqual(bad.returncode,2,bad.stdout)
+            self.assertIn("TOURISM_ORIGINAL_SHA_HOLD",bad.stderr)
+            self.assertEqual(original.read_bytes(),raw)
+            with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as sql:
+                self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(1,))
