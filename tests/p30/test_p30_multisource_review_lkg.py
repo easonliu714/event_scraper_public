@@ -2314,6 +2314,7 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
 
     def test_optional_category_disagreement_does_not_hide_an_activity(self):
         from itertools import permutations
+        from scripts import p30_multisource_review_lkg as src
 
         # The required identity, venue and period are identical. No category
         # from only one observation may be treated as the source's consensus.
