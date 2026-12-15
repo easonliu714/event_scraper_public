@@ -2312,6 +2312,45 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
             self.assertEqual((root/"original.json").read_bytes(),raw)
             self.assertEqual(d["input_authority"],"PRESERVED_FILES_UNATTESTED_ACQUISITION")
 
+    def test_contact_shaped_list_id_is_not_emitted_as_candidate_identity(self):
+        # All-zero synthetic patterns, not actual contact numbers. Required
+        # event IDs follow the same screening as other public candidate text.
+        contact_shape_ids=["00-0000-0000","0000000000"]
+        ordinary_ids=[17,"0017","EVT:fixture.7-8_9"]
+        raw=json.dumps([self.row(key) for key in contact_shape_ids+ordinary_ids],
+                       ensure_ascii=False).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            self.manifest(root,raw)
+            cmd=self.run_cli(root)
+            self.assertEqual(cmd.returncode,0,cmd.stderr)
+            out=root/"_isolated_review/ce.json"
+            saved=out.read_bytes()
+            result=json.loads(saved)
+            identities=[r["_candidate"] for r in result["review_rows"]]
+            expected=["0017","17","EVT:fixture.7-8_9"]
+            self.assertEqual([c["source_event_id"] for c in identities],expected)
+            self.assertEqual([c["record_id"] for c in identities],
+                             ["TAIPEI151940:"+k for k in expected])
+            self.assertEqual(result["coverage"]["invalid_rows"],2)
+            self.assertEqual(result["coverage"]["candidate_rows"],3)
+            for key in contact_shape_ids:
+                self.assertNotIn(key.encode(),saved)
+            self.assertEqual((root/"original.json").read_bytes(),raw)
+            self.assertEqual(result["detail_decision"],"HOLD")
+            self.assertEqual(result["published_delta"],0)
+            self.assertEqual(result["native_get"],0)
+            self.assertFalse(result["commit_permitted"])
+
+            only_contact_shapes=json.dumps([self.row(key) for key in contact_shape_ids],
+                                           ensure_ascii=False).encode()
+            self.manifest(root,only_contact_shapes)
+            rejected=self.run_cli(root,"--previous-sha256",hashlib.sha256(saved).hexdigest())
+            self.assertNotEqual(rejected.returncode,0)
+            self.assertIn("CE_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD",rejected.stderr)
+            self.assertEqual(out.read_bytes(),saved)
+            self.assertEqual((root/"original.json").read_bytes(),only_contact_shapes)
+
     def test_optional_category_disagreement_does_not_hide_an_activity(self):
         from itertools import permutations
         from scripts import p30_multisource_review_lkg as src

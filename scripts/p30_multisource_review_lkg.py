@@ -1191,7 +1191,8 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
         # Do not silently coerce floats, booleans, case, padding or legacy IDs.
         if type(key) is int and 0 < key < 10**30:
             key = str(key)
-        if not isinstance(key,str) or not _CE_ID.fullmatch(key):
+        if (not isinstance(key,str) or not _CE_ID.fullmatch(key)
+                or _ce_safe_text(key,96)!=key):
             counts["invalid_rows"] += 1
             continue
         duplicate = key in seen
