@@ -4441,6 +4441,102 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             self.assertIn("LAB_BATCH_REGISTRY_BINDING_HOLD",export(seal()).stderr)
             self.assertFalse(candidate.exists())
 
+
+    def test_cli_quote_heavy_valid_sqlite_batch_can_preview_current_and_rollback(self):
+        import os
+        import stat
+        import subprocess
+        import sys
+        import zipfile
+        from html.parser import HTMLParser
+
+        class PreviewText(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.titles=[]
+                self.capture=False
+                self.attributes=[]
+            def handle_starttag(self,tag,attrs):
+                self.capture=tag=="h3"
+                self.attributes.extend((tag,key,value) for key,value in attrs)
+            def handle_endtag(self,tag):
+                if tag=="h3":
+                    self.capture=False
+            def handle_data(self,data):
+                if self.capture:
+                    self.titles.append(data)
+
+        repo=Path(__file__).resolve().parents[2]
+        digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
+        quote_mix="'"+chr(34)
+        prior_title="合成"+quote_mix*39+"前 & 國"
+        current_title="合成"+quote_mix*39+"後 & 國"
+        venue_base="隔離"+quote_mix*39
+        def items(title,venue,day):
+            return [dict(activity_id=f"LAB-{i:03d}",title=title,location=venue,
+                         start_date=day,end_date=day,price=None,showtimes=None,detail="HOLD")
+                    for i in range(1,13)]
+        with tempfile.TemporaryDirectory() as d:
+            work=Path(d)
+            allowed=work/"_isolated_review"
+            backup=allowed/".eventradar-v3-lab"/"backup"
+            archive=allowed/"eventradar-v3-g03-synthetic.zip"
+            state=allowed/"eventradar-v3-g03-sqlite-lkg.json"
+            source=work/"fixture.json"
+            source.write_text(json.dumps({"prior":items(prior_title,venue_base+"前 & 場","2030-01-01"),
+                                          "current":items(current_title,venue_base+"後 & 場","2030-01-02")},
+                                         ensure_ascii=False),encoding="utf-8")
+            source.chmod(0o600)
+
+            def cli(*args):
+                child=("import runpy,sys\n"
+                       "def fence(event,args):\n"
+                       "    if event.startswith('socket.'): raise PermissionError('NO_NETWORK')\n"
+                       "sys.addaudithook(fence)\n"
+                       "runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')\n")
+                return subprocess.run([sys.executable,"-B","-c",child,*map(str,args)],cwd=work,
+                    capture_output=True,text=True,env={**os.environ,"PYTHONPATH":str(repo)})
+
+            stage=cli("--open-data-mobile-batch-fixture","--input",source,"--output",backup,
+                      "--mobile-batch-input-sha256",digest(source))
+            self.assertEqual(stage.returncode,0,stage.stderr)
+            proof=("--mobile-manifest-sha256",json.loads(stage.stdout)["manifest_sha256"])
+            exported=cli("--open-data-mobile-export","--input",backup,"--output",archive,*proof)
+            self.assertEqual(exported.returncode,0,exported.stderr)
+            pin=digest(archive)
+            with zipfile.ZipFile(archive) as z:
+                for name in ("prior-candidate-feed.json","candidate-feed.json"):
+                    self.assertLessEqual(len(z.read(name)),8192)
+                    self.assertEqual(len(json.loads(z.read(name))),12)
+
+            pinned=("--input",archive,"--mobile-bundle-sha256",pin,"--mobile-backup",backup,*proof)
+            def select(action,expected):
+                return cli("--open-data-mobile-lkg",*pinned,"--output",state,
+                           "--mobile-lkg-action",action,"--mobile-lkg-sha256",expected)
+            initial=select("current","EMPTY")
+            self.assertEqual(initial.returncode,0,initial.stderr)
+            cpin=digest(state)
+            for selection in ("current","prior"):
+                if selection=="prior":
+                    rollback=select("prior",cpin)
+                    self.assertEqual(rollback.returncode,0,rollback.stderr)
+                    self.assertNotEqual(digest(state),cpin)
+                expected=digest(state)
+                dest=allowed/f"eventradar-v3-g03-sqlite-lkg-{selection}.html"
+                displayed=cli("--open-data-mobile-lkg-preview",*pinned,"--output",dest,
+                              "--mobile-lkg-sha256",expected)
+                self.assertEqual(displayed.returncode,0,displayed.stderr)
+                self.assertEqual(json.loads(displayed.stdout)["selected"],selection)
+                self.assertEqual((digest(state),digest(archive)),(expected,pin))
+                self.assertEqual(stat.S_IMODE(dest.stat().st_mode),0o600)
+                self.assertLessEqual(dest.stat().st_size,64*1024)
+                raw=dest.read_text(encoding="utf-8")
+                parsed=PreviewText()
+                parsed.feed(raw)
+                self.assertEqual(parsed.titles,[current_title]*12+[prior_title]*12)
+                self.assertIn(quote_mix*39+"後 &amp; 國",raw)
+                self.assertFalse(any(value and quote_mix*39 in value for _,_,value in parsed.attributes))
+
     def test_cli_sealed_backup_export_is_readonly_and_no_clobber(self):
         from scripts import p30_multisource_review_lkg as src
         import zipfile

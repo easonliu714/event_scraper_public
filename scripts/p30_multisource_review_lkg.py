@@ -5891,7 +5891,10 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
     reselected=selected==_MOBILE_LKG_RESELECTED
     labels={"title":"名稱","location":"場地","date":"起日","period_end_date":"迄日",
             "price":"票價","type":"類型"}
-    esc=lambda value:escape(str(value))
+    # These values appear only between HTML tags. Keep escaping &, < and >,
+    # but quote entities here only inflate valid SQLite preview rows. Every
+    # attribute below uses fixed tokens or generated indexes, not these values.
+    text_node=lambda value:escape(str(value),quote=False)
     left,right=({item["source_event_id"]:item for item in row["candidate_feed"]} for row in (before,current))
     batch=state["kind"]=="EVENTRADAR_V3_MOBILE_SQLITE_BOUND_LKG_V2"
     delta=[]
@@ -5903,33 +5906,33 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
         if previous is None or latest is None:
             kind="added" if previous is None else "removed"
             change_by_id[ident]=(kind,[])
-            delta.append(f'<tr data-event="{token}"><th scope="row">{esc(ident)} · {change_labels[kind]}</th>'
-                         f'<td>{esc(previous["title"]) if previous else "—"}</td>'
-                         f'<td>{esc(latest["title"]) if latest else "—"}</td></tr>')
+            delta.append(f'<tr data-event="{token}"><th scope="row">{text_node(ident)} · {change_labels[kind]}</th>'
+                         f'<td>{text_node(previous["title"]) if previous else "—"}</td>'
+                         f'<td>{text_node(latest["title"]) if latest else "—"}</td></tr>')
             continue
         changed_fields=[key for key in labels if previous[key]!=latest[key]]
         change_by_id[ident]=("changed" if changed_fields else "unchanged",changed_fields)
-        prefix=f"{esc(ident)} · " if batch else ""
-        delta.extend(f'<tr data-event="{token}"><th scope="row">{prefix}{labels[k]}</th><td>{esc(previous[k])}</td>'
-                     f'<td>{esc(latest[k])}</td></tr>'
+        prefix=f"{text_node(ident)} · " if batch else ""
+        delta.extend(f'<tr data-event="{token}"><th scope="row">{prefix}{labels[k]}</th><td>{text_node(previous[k])}</td>'
+                     f'<td>{text_node(latest[k])}</td></tr>'
                      for k in changed_fields)
     captions={"prior":"前版","current":"目前版"}
     entries=[(version,item) for version,row in (("current",current),("prior",before))
              for item in row["candidate_feed"]]
     sources={name:str(i) for i,name in enumerate(sorted({item["platform"] for _,item in entries}),1)}
-    options="".join(f'<option value="{key}">{esc(name)}</option>' for name,key in sources.items())
+    options="".join(f'<option value="{key}">{text_node(name)}</option>' for name,key in sources.items())
     cards=[]
     for version,item in entries:
-        period=f'{esc(item["date"])} 至 {esc(item["period_end_date"])}（日期範圍，非演出場次）'
+        period=f'{text_node(item["date"])} 至 {text_node(item["period_end_date"])}（日期範圍，非演出場次）'
         ribbon=captions[version]+(" · 輸出時選取" if logical_selection==version else "")
         kind,fields=change_by_id[item["source_event_id"]]
         change_caption=change_labels[kind]+("："+"、".join(labels[key] for key in fields) if fields else "")
         cards.append(f'<article data-version="{version}" data-source="{sources[item["platform"]]}" data-change="{kind}" '
                      f'data-event="{event_tokens[item["source_event_id"]]}">'
-                     f'<span class="tag">{ribbon}</span><h3>{esc(item["title"])}</h3>'
-                     f'<p class="change-caption">{esc(change_caption)}</p>'
-                     f'<dl><dt>來源</dt><dd>{esc(item["platform"])}（{esc(item["source_event_id"])}）</dd>'
-                     f'<dt>場地</dt><dd class="venue">{esc(item["location"])}</dd>'
+                     f'<span class="tag">{ribbon}</span><h3>{text_node(item["title"])}</h3>'
+                     f'<p class="change-caption">{text_node(change_caption)}</p>'
+                     f'<dl><dt>來源</dt><dd>{text_node(item["platform"])}（{text_node(item["source_event_id"])}）</dd>'
+                     f'<dt>場地</dt><dd class="venue">{text_node(item["location"])}</dd>'
                      f'<dt>活動期間</dt><dd>{period}</dd><dt>場次／票價</dt><dd>未知／未知</dd>'
                      '<dt>詳情</dt><dd>待驗（HOLD）</dd></dl></article>')
     counts={kind:0 for kind in change_labels}
@@ -5947,7 +5950,7 @@ def _render_mobile_lkg_preview(states, selected, state_pin):
         hashes+=(("回復前版時的選取 SHA256",transition["from_prior_state_sha256"]),
                  ("原目前版選取 SHA256",transition["original_current_state_sha256"]))
     selected_caption=captions[logical_selection]+("（回復前版後重新選回）" if reselected else "")
-    fingerprints="".join(f"<dt>{esc(label)}</dt><dd><code>{esc(value)}</code></dd>" for label,value in hashes)
+    fingerprints="".join(f"<dt>{text_node(label)}</dt><dd><code>{text_node(value)}</code></dd>" for label,value in hashes)
     controller=_MOBILE_LKG_PREVIEW_FILTER
     script_pin=base64.b64encode(hashlib.sha256(controller.encode("utf-8")).digest()).decode("ascii")
     policy=("default-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; "
