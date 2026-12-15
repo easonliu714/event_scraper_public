@@ -10617,3 +10617,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 
 - V3-G02/G03：#247 `cb9080cc84f142089a1735266ab1e891fffd588f`，父 `47d050fbf2ef49dd6bec07e2d70d67a78aadc616`，[Checkpoint 7722048941](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7722048941)。#121340／#151940 候選快照只能用於同時或較晚的清單；拒絕無效時區、時間逆序及較晚快照，保留固定前版。舊式 Tourism／NTPC 的來源修改日不當作觀測時間；本機聲明也不當成可信取證 UTC。
 - 隔離 CLI 本機 140 項回歸通過，獨立驗證 37 次離線匯入、清單與預覽操作。自然 CI `49452981454`／job `152230807610` exact-head PASS，原始 ZIP `16839101123` 雜湊、CRC 和清冊已獨立核對，僅歷史 REVIEW 保留；native `49452981409` SKIPPED，未重跑。正式來源、Android、正式資料和發布未變動；NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變。
+
+
+### V3-G02／G03｜離線候選活動期間顯示秒與小數秒（2026-12-15 UTC）
+
+#247 `2aa4281c902cc64765afb7ea639337a68e5ac2cd`（父 `cb9080cc84f142089a1735266ab1e891fffd588f`；[CP 7722991797](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7722991797)）獨立驗證：原候選預覽把同一分鐘內的起止時間顯示成相同時間；現保留 LIST 證據已記錄的非零秒及小數秒，整分和日期範圍維持原樣。這是活動區間而非場次；價格、場次仍未知，詳情 HOLD。自然 exact-head CI `49459884699`／`152254031431` SUCCESS；原始 artifact `16842223846` 已獨立核對，僅歷史 REVIEW；native `49459884820` SKIPPED。合成驗證無正式取證、Android、正式資料或發布。NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION；續作合法已有活動資料的解析及清單更新。
