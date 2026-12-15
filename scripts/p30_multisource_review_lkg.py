@@ -1730,7 +1730,7 @@ def render_open_data_review_preview(raw, board_sha256, *, prior_raw=None, prior_
                                            candidate_raw=raw,candidate_sha256=board_sha256)
         delta=_render_open_data_candidate_delta(result)
     policy="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
-    empty=('<p>此快照內的活動期間皆已結束，沒有目前可顯示的候選活動。</p>' if not parts else "")
+    empty=('<p>此快照中可核對的候選活動期間皆已結束，沒有目前可顯示的候選活動。</p>' if not parts else "")
     html=('<!doctype html><html lang="zh-Hant"><meta charset="utf-8">'
           '<meta name="viewport" content="width=device-width, initial-scale=1">'
           f'<meta http-equiv="Content-Security-Policy" content="{policy}">'
@@ -1796,6 +1796,8 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
             precision=a[1][-1]
             period_end=(_ce_day(a[1][3]) if precision=="LIST_CALENDAR_DAYS_ONLY" else utc(a[1][3]))
             expired=_od_period_has_ended(period_end,precision,now)
+            if not after and not expired:
+                raise ValueError("OD_DIFF_EMPTY_UNEXPIRED_PRIOR_RETAIN_LKG_HOLD")
             state="expired" if expired else "not_observed"
             row={"record_id":key,"source_id":a[0],"state":
                  "EXPIRED_BY_PRIOR_PERIOD" if expired else "NOT_OBSERVED_RETAIN_LKG_REVIEW"}

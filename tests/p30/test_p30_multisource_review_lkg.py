@@ -2656,7 +2656,7 @@ class OpenDataReviewBoardCLI(unittest.TestCase):
             result=preview.run_cli(root)
             self.assertEqual(result.returncode,0,result.stderr)
             output=(path.parent/"preview.html").read_bytes()
-            self.assertIn("此快照內的活動期間皆已結束",output.decode())
+            self.assertIn("此快照中可核對的候選活動期間皆已結束",output.decode())
             self.assertNotIn("<article>",output.decode())
             for mutate in (lambda b:b["coverage"].update(expired_rows=1),
                            lambda b:b["coverage"].update(display_cards=False),
@@ -2688,6 +2688,29 @@ class OpenDataReviewBoardCLI(unittest.TestCase):
             r=self.run_board(root,"--previous-sha256",digest)
             self.assertIn("OD_BOARD_EMPTY_UNEXPIRED_PRIOR_RETAIN_LKG_HOLD",r.stderr)
             self.assertEqual(target.read_bytes(),original)
+            # A different output can produce a valid zero-card board, but
+            # pairing it with an unexpired prior must apply the same fence.
+            comparison=OpenDataBoardDiffCLI()
+            new=comparison.board([expiring],tomorrow)
+            pinned_prior=json.loads(original)
+            comparison.stage(root,pinned_prior,new)
+            iso=target.parent
+            result=comparison.run_cli(root)
+            self.assertIn("OD_DIFF_EMPTY_UNEXPIRED_PRIOR_RETAIN_LKG_HOLD",result.stderr)
+            self.assertFalse((iso/"diff.json").exists())
+            preview=OpenDataReviewPreviewCLI()
+            manifest=root/"preview-input.json"
+            manifest.write_text(json.dumps({"file":"prior.json",
+                "sha256":hashlib.sha256((iso/"prior.json").read_bytes()).hexdigest()}))
+            result=preview.run_cli(root)
+            self.assertEqual(result.returncode,0,result.stderr)
+            previous_html=(iso/"preview.html").read_bytes()
+            manifest.write_text(json.dumps({
+                "file":"candidate.json","sha256":hashlib.sha256((iso/"candidate.json").read_bytes()).hexdigest(),
+                "prior":{"file":"prior.json","sha256":hashlib.sha256((iso/"prior.json").read_bytes()).hexdigest()}}))
+            result=preview.run_cli(root)
+            self.assertIn("OD_DIFF_EMPTY_UNEXPIRED_PRIOR_RETAIN_LKG_HOLD",result.stderr)
+            self.assertEqual((iso/"preview.html").read_bytes(),previous_html)
             # Empty original row arrays still aren't coverage of expired activity.
             missing=copy.deepcopy(expiring)
             missing["review_rows"]=[]
