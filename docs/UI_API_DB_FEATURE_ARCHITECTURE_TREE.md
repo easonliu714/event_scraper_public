@@ -10657,3 +10657,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G02｜#121340 空白名稱或場地不寫入候選（2026-12-15 16:02:40Z 自主排程）
 
 #247 `edf3e3593fbffd802a0cec8f860b2a804d379d8f`／[CP 7741249334](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7741249334)：只有零寬字元、孤立標記或已知空白字形的名稱或場地，不再算必填欄位完整。保留繁中文字、合法組合字與表情符號；不改來源 ID、同 ID 衝突或票價／場次 UNKNOWN。原版合成 CLI 錯列 3 筆，修後只保留 1 個有效合成項目；全批不合格時，LIST 舊檔與 SQLite 舊修訂均保留。自然 CI `49583909971`／`152682499733` SUCCESS（177 項），native `49583910274` SKIPPED；Artifact `16900392914` 僅歷史 REVIEW 重啟。未擷取正式來源、Claim、改正式資料、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G02｜部分 LIST 更新保留仍有效的 SQLite 候選（2026-12-15 17:02:40Z 自主排程）
+
+#247 `09912e5c1042d7ce757c7737f5126aa29c5644de`／[CP 7743241323](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7743241323)：有限 LIST 未觀測到仍有效的舊活動，不當成取消。隔離 SQLite 更新遵守既有 Diff 的保留前版判定，不混拼資料、不追溯更改歷史。合成實際 CLI 證實原版會選入部分結果，修後保留前版，台灣日期真正跨日到期後仍可繼續更新。自然 CI `49598412477`／`152734658205` SUCCESS（178 項），native `49598412429` SKIPPED；Artifact `16907952382` 僅歷史 REVIEW 重啟。無正式 GET／Claim、真實活動增量、正式資料修改、部署或發布，維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
