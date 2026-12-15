@@ -2206,8 +2206,11 @@ def main():
     ap.add_argument("--mobile-readiness-ledger", type=Path)
     open_data.add_argument("--open-data-mobile-catalog-readback", action="store_true",
                            help="Read the pinned private LIST_ONLY review catalog; no transport")
-    ap.add_argument("--mobile-city121340-original", action="store_true",
+    direct_list = ap.add_mutually_exclusive_group()
+    direct_list.add_argument("--mobile-city121340-original", action="store_true",
                     help="Import one privately preserved, pinned Taipei JSON LIST without a derived file")
+    direct_list.add_argument("--mobile-culture151940-original", action="store_true",
+                    help="Import one privately preserved, pinned Culture Express JSON LIST without a derived file")
     ap.add_argument("--mobile-catalog", action="store_true",
                     help="Store a pinned review-board projection in the isolated candidate SQLite catalog")
     open_data.add_argument("--open-data-mobile-batch-fixture", action="store_true",
@@ -2246,6 +2249,8 @@ def main():
         ap.error("--mobile-export-readback-sha256 requires --open-data-mobile-export")
     if args.mobile_city121340_original and not args.mobile_catalog:
         ap.error("--mobile-city121340-original requires --mobile-catalog")
+    if args.mobile_culture151940_original and not args.mobile_catalog:
+        ap.error("--mobile-culture151940-original requires --mobile-catalog")
     if args.mobile_catalog and not args.open_data_review_board:
         ap.error("--mobile-catalog requires --open-data-review-board")
     readiness = (args.mobile_readiness_packet, args.mobile_readiness_packet_sha256,
@@ -2283,11 +2288,12 @@ def main():
                 if args.input.resolve()==args.output.resolve() or (
                         args.output.exists() and args.output.samefile(args.input)):
                     raise ValueError("MOBILE_CANDIDATE_MANIFEST_COLLISION_HOLD")
-                if args.mobile_city121340_original:
+                if args.mobile_city121340_original or args.mobile_culture151940_original:
                     original_manifest=args.input.absolute()
                     manifest=_ce_json(_mobile_candidate_city_original_bytes(original_manifest,16384))
-                    result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256,
-                                                         city_original_manifest=original_manifest)
+                    result=write_mobile_candidate_catalog(
+                        manifest,args.output,args.previous_sha256,city_original_manifest=original_manifest,
+                        culture_original=args.mobile_culture151940_original)
                 else:
                     manifest=_ce_json(_tourism_read(args.input,16384))
                     result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)
@@ -5184,8 +5190,9 @@ def _mobile_candidate_city_original_bytes(path, cap):
     return _mobile_export_bytes(path,cap)
 
 
-def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidate_clocks):
-    """Build exactly the regular #121340 LIST and board projection, in memory."""
+def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidate_clocks,
+                                    culture_original=False):
+    """Build the selected pinned Taipei LIST/board projection, in memory."""
     _gov_od_require(isinstance(manifest,dict) and set(manifest)==
                     {"catalogue","list_file","list_sha256","observed_at","as_of"},
                     "MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
@@ -5198,8 +5205,8 @@ def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidat
                     not (target.exists() and original.is_file() and target.samefile(original)),
                     "MOBILE_CITY_ORIGINAL_COLLISION_HOLD")
     as_of=_od_review_clock(manifest["as_of"])
-    candidate=taipei_city_121340_list_review(
-        raw=_mobile_candidate_city_original_bytes(original,_CE_CAP),
+    parser=cultureexpress_151940_list_review if culture_original else taipei_city_121340_list_review
+    candidate=parser(raw=_mobile_candidate_city_original_bytes(original,_CE_CAP),
         catalogue=manifest["catalogue"],list_sha256=manifest["list_sha256"],
         observed_at=_od_review_clock(manifest["observed_at"]),as_of=as_of)
     # Match the SHA of the standard write_isolated LIST snapshot, so either
@@ -5210,10 +5217,12 @@ def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidat
                                          candidate_clocks=candidate_clocks)
 
 
-def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_manifest=None):
+def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_manifest=None,
+                                   culture_original=False):
     """Install a validated BOARD in the review catalog; never open the phone source ledger."""
     require=_gov_od_require
     require(expected is None or _gov_od_digest(expected),"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
+    require(not culture_original or city_original_manifest is not None,"MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
     root=Path.cwd()
     target=_mobile_candidate_catalog_path(path,root,create=expected is None)
     clock_data={}
@@ -5221,7 +5230,7 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
         result=_read_open_data_review_board_inputs(manifest,target,root,candidate_clocks=clock_data)
     else:
         result=_mobile_candidate_city_original(manifest,city_original_manifest,target,
-                                               candidate_clocks=clock_data)
+                                               candidate_clocks=clock_data,culture_original=culture_original)
     clock_raw=_mobile_export_json(clock_data)
     _mobile_candidate_clock_bindings(result,clock_raw)
     raw=_mobile_export_json(result)

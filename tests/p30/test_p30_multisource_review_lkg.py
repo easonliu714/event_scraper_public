@@ -5196,3 +5196,88 @@ class MobileCity121340OriginalCliTest(unittest.TestCase):
                 (stored,)=sql.execute("SELECT change_record FROM snapshot_diff").fetchone()
                 counts=json.loads(stored)["counts"]
                 self.assertEqual((counts["expired"],counts["not_observed"],counts["fields_changed"]),(1,0,1))
+
+
+    def test_private_culture_list_direct_sqlite_preserves_existing_list_contract(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+
+        repo=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            private=root/"private"
+            private.mkdir(mode=0o700)
+            isolated=root/"_isolated_review"
+            db=isolated/".eventradar-v3-candidate"/"catalog.db"
+            original=private/"culture.json"
+            manifest=private/"manifest.json"
+            raw=json.dumps([{"ID":"CULTURE-LOCAL-1","Caption":"合成文化活動","Venue":"合成展館",
+                "Category":"展覽","StartDate":"2026/12/16","EndDate":"2026/12/19",
+                "UnselectedFixtureField":"RAW-FIXTURE-NOT-SQLITE"}],ensure_ascii=False).encode()
+            original.write_bytes(raw)
+            original.chmod(0o600)
+            exact=dict(catalogue="https://data.gov.tw/dataset/151940",list_file=original.name,
+                       list_sha256=hashlib.sha256(raw).hexdigest(),
+                       observed_at="2026-12-15T01:00:00Z",as_of="2026-12-15T01:30:00Z")
+            def prepare(**changes):
+                manifest.write_text(json.dumps({**exact,**changes}))
+                manifest.chmod(0o600)
+            def run(*args):
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                                       *map(str,args)],cwd=root,capture_output=True,text=True,
+                                      env={**os.environ,"PYTHONPATH":str(repo)})
+            direct=("--open-data-review-board","--mobile-catalog","--mobile-culture151940-original",
+                    "--input",manifest,"--output",db)
+            prepare()
+            installed=run(*direct)
+            self.assertEqual(installed.returncode,0,installed.stderr)
+            first=json.loads(installed.stdout)
+            self.assertEqual(first["coverage"]["retained_source_rows"],1)
+            self.assertEqual((first["native_get"],first["source_claims"],first["published_delta"]),(0,0,0))
+            self.assertIs(first["production_authority"],False)
+            self.assertFalse(list(isolated.glob("*.json")))
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                (stored,)=sql.execute("SELECT payload FROM snapshot").fetchone()
+                self.assertNotIn(b"RAW-FIXTURE-NOT-SQLITE",stored)
+                (card,)=json.loads(stored)["cards"]
+                self.assertEqual(card["members"][0]["record_id"],"TAIPEI151940:CULTURE-LOCAL-1")
+                self.assertEqual((card["period_start"],card["period_end"],card["price"],card["showtimes"],card["detail"]),
+                                 ("2026-12-16","2026-12-19","UNKNOWN","UNKNOWN","HOLD"))
+
+            pin=first["revision_sha256"]
+            for change,reason in (({"catalogue":"https://data.gov.tw/dataset/121340"},"CE_MANIFEST_CLOCK_OR_SIZE_HOLD"),
+                                  ({"list_sha256":"0"*64},"TOURISM_ORIGINAL_SHA_HOLD"),
+                                  ({"detail_file":"none.json"},"MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")):
+                with self.subTest(change=change):
+                    prepare(**change)
+                    denied=run(*direct,"--previous-sha256",pin)
+                    self.assertEqual(denied.returncode,2,denied.stderr)
+                    self.assertIn(reason,denied.stderr)
+            prepare()
+            both=run(*direct,"--mobile-city121340-original","--previous-sha256",pin)
+            self.assertEqual(both.returncode,2,both.stderr)
+            original.chmod(0o644)
+            denied=run(*direct,"--previous-sha256",pin)
+            self.assertEqual(denied.returncode,2,denied.stderr)
+            self.assertIn("PRIVATE_BACKUP_REQUIRED",denied.stderr)
+            original.chmod(0o600)
+
+            standalone=isolated/"culture-projection.json"
+            legacy=run("--taipei-151940","--open-data-list-only","--input",manifest,"--output",standalone)
+            self.assertEqual(legacy.returncode,0,legacy.stderr)
+            old_manifest=private/"legacy-board.json"
+            old_manifest.write_text(json.dumps({"as_of":exact["as_of"],"snapshots":[{
+                "file":standalone.name,"sha256":hashlib.sha256(standalone.read_bytes()).hexdigest()}]}))
+            replayed=run("--open-data-review-board","--mobile-catalog","--input",old_manifest,"--output",db,
+                         "--previous-sha256",pin)
+            self.assertEqual(replayed.returncode,0,replayed.stderr)
+            readback=json.loads(replayed.stdout)
+            self.assertEqual(readback["decision"],"MOBILE_LIST_ONLY_CANDIDATE_READBACK")
+            self.assertEqual((readback["revision_sha256"],readback["candidate_sha256"]),
+                             (pin,first["candidate_sha256"]))
+            self.assertEqual(original.read_bytes(),raw)
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(1,))
