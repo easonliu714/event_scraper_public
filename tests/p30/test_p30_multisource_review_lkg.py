@@ -4118,11 +4118,32 @@ class MobileLabCandidateExport(unittest.TestCase):
         steady=item(4,"合成保留活動","隔離展演場","2030-01-17")
         delta={"changed":[{"id":"SYNTHETIC-1","fields":["location","date","period_end_date"]}],
                "added":["SYNTHETIC-3"],"removed":["SYNTHETIC-2"]}
-        child="""import runpy,sys
+        child="""import os,runpy,stat,sys
 def fence(event,args):
     if event.startswith('socket.'):
         raise PermissionError('NO_NETWORK')
 sys.addaudithook(fence)
+fault=os.environ.get('ER_SYNTHETIC_EXPORT_FAULT')
+if fault=='prelink':
+    def link(*args,**kwargs):
+        raise OSError('SYNTHETIC_PRELINK_TEST_HOLD')
+    os.link=link
+elif fault=='directory-fsync':
+    original_fsync=os.fsync
+    def fsync(fd):
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError('SYNTHETIC_DIR_FSYNC_TEST')
+        return original_fsync(fd)
+    os.fsync=fsync
+elif fault=='linked-readback':
+    from scripts import p30_multisource_review_lkg as core
+    original_read=core._mobile_export_bytes
+    def read(path,*args,**kwargs):
+        if path.name=='eventradar-v3-g03-synthetic.zip':
+            raise OSError('SYNTHETIC_LINKED_READBACK_TEST')
+        return original_read(path,*args,**kwargs)
+    core._mobile_export_bytes=read
+    raise SystemExit(core.main())
 runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
 """
         with tempfile.TemporaryDirectory() as d:
@@ -4134,9 +4155,10 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             mf=backup/"manifest.json"
             state=candidate.parent/"eventradar-v3-g03-sqlite-lkg.json"
             legacy=candidate.parent/"eventradar-v3-g03-lkg.json"
-            def cli(*args):
+            def cli(*args,fault=""):
                 return subprocess.run([sys.executable,"-B","-c",child,*args],cwd=work,
-                    env={**os.environ,"PYTHONPATH":str(repo)},capture_output=True,text=True,timeout=10)
+                    env={**os.environ,"PYTHONPATH":str(repo),"ER_SYNTHETIC_EXPORT_FAULT":fault},
+                    capture_output=True,text=True,timeout=10)
             fixture=work/"synthetic-batch.json"
             fixture.write_text(canonical({"prior":[steady,removed,old],"current":[added,updated,steady]}))
             fixture.chmod(0o600)
@@ -4165,7 +4187,33 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             result=export(mfpin)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(json.loads(result.stdout)["real_activities"],0)
-            zpin=digest(candidate)
+            intended=candidate.parent/"independently-retained.zip"
+            candidate.rename(intended)
+            zpin=json.loads(result.stdout)["zip_sha256"]
+            self.assertEqual(digest(intended),zpin)
+            export_args=("--open-data-mobile-export","--input",str(backup),
+                         "--mobile-manifest-sha256",mfpin,"--output",str(candidate))
+            invalid=cli(*export_args,fault="prelink")
+            self.assertEqual(invalid.returncode,2,invalid.stderr)
+            self.assertIn("SYNTHETIC_PRELINK_TEST_HOLD",invalid.stderr)
+            self.assertFalse(candidate.exists())
+            for fault in ("directory-fsync","linked-readback"):
+                with self.subTest(fault=fault):
+                    uncertain=cli(*export_args,fault=fault)
+                    self.assertEqual(uncertain.returncode,2,uncertain.stderr)
+                    self.assertIn("SYNTHETIC_EXPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED",uncertain.stderr)
+                    self.assertEqual(digest(candidate),zpin)
+                    before_file=candidate.stat()
+                    bad=cli(*export_args,"--mobile-export-readback-sha256","0"*64)
+                    self.assertIn("SYNTHETIC_EXPORT_READBACK_PIN_HOLD",bad.stderr)
+                    good=cli(*export_args,"--mobile-export-readback-sha256",zpin)
+                    self.assertEqual(good.returncode,0,good.stderr)
+                    self.assertEqual(json.loads(good.stdout)["result"],"SYNTHETIC_EXPORT_READBACK_PASS")
+                    self.assertEqual(export(mfpin).returncode,2)
+                    self.assertEqual((candidate.stat().st_ino,candidate.stat().st_mtime_ns,digest(candidate)),
+                                     (before_file.st_ino,before_file.st_mtime_ns,zpin))
+                    candidate.unlink()
+            intended.rename(candidate)
             with zipfile.ZipFile(candidate) as z:
                 before,after=(json.loads(z.read(f)) for f in ("prior-candidate-feed.json","candidate-feed.json"))
                 self.assertEqual([i["source_event_id"] for i in before],["SYNTHETIC-1","SYNTHETIC-2","SYNTHETIC-4"])

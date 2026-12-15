@@ -2210,6 +2210,8 @@ def main():
                            help="Render the pinned SQLite-bound selection as a static offline HTML review")
     open_data.add_argument("--open-data-mobile-pwa-handoff", action="store_true",
                            help="Package the pinned synthetic selection for the local PWA candidate picker")
+    ap.add_argument("--mobile-export-readback-sha256", default=None,
+                    help="Read back an existing synthetic export against an independently retained ZIP SHA256")
     ap.add_argument("--mobile-batch-input-sha256", default=None)
     ap.add_argument("--mobile-bundle-sha256", default=None)
     ap.add_argument("--mobile-backup", type=Path, help="Independently pinned synthetic SQLite backup for LKG")
@@ -2230,6 +2232,8 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
+    if args.mobile_export_readback_sha256 is not None and not args.open_data_mobile_export:
+        ap.error("--mobile-export-readback-sha256 requires --open-data-mobile-export")
     if args.mobile_city121340_original and not args.mobile_catalog:
         ap.error("--mobile-city121340-original requires --mobile-catalog")
     if args.mobile_catalog and not args.open_data_review_board:
@@ -2372,7 +2376,8 @@ def main():
             ap.error("mobile export does not accept other input flags")
         import sys
         try:
-            result=export_mobile_lab_review(args.input,args.mobile_manifest_sha256,args.output,Path.cwd())
+            result=export_mobile_lab_review(args.input,args.mobile_manifest_sha256,args.output,Path.cwd(),
+                                            readback_sha256=args.mobile_export_readback_sha256)
         except (ValueError,OSError,sqlite3.Error,TypeError,AttributeError) as exc:
             reason=str(exc)
             print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
@@ -5580,7 +5585,7 @@ def build_mobile_lab_batch_fixture(source,pin,out,repo_root):
             "pilot":"NOT_ACTIVE","publish_permitted":False,"release_state":HOLD}
 
 
-def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
+def export_mobile_lab_review(backup,manifest_hash,out,repo_root,*,readback_sha256=None):
     """Project the existing synthetic Toolkit backup, never the live DB."""
     import io
     import zipfile
@@ -5601,29 +5606,51 @@ def export_mobile_lab_review(backup,manifest_hash,out,repo_root):
             info=zipfile.ZipInfo(name,(1980,1,1,0,0,0)); info.external_attr=0o100600<<16
             z.writestr(info,data)
     candidate=stream.getvalue()
-    allowed.mkdir(mode=0o700,exist_ok=True)
-    out=target
-    fd,name=tempfile.mkstemp(prefix=".candidate-tmp-",dir=out.parent)
-    temp=Path(name)
-    try:
-        with os.fdopen(fd,"wb") as f:
-            f.write(candidate)
-            f.flush();os.fsync(f.fileno())
-        os.link(temp,out,follow_symlinks=False)
-    finally:
-        temp.unlink()
-        fd=os.open(out.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-        try: os.fsync(fd)
-        finally: os.close(fd)
-    readback=_mobile_export_bytes(out)
-    _gov_od_require(_mobile_export_sha(readback)==_mobile_export_sha(candidate),"OUTPUT_READBACK_HOLD")
-    with zipfile.ZipFile(io.BytesIO(readback)) as z:
-        _gov_od_require(z.testzip() is None and len(z.namelist())==4 and
-              _ce_json(z.read("candidate-receipt.json"))==header and
-              all(_mobile_export_sha(z.read(k))==v for k,v in header["files"].items()),"INDEPENDENT_MEMBER_READBACK_HOLD")
-    return {"result":"SYNTHETIC_EXPORT_PASS","zip_sha256":_mobile_export_sha(candidate),
-            "pilot":"NOT_ACTIVE","publish_permitted":False,"source_gets":0,"real_activities":0,
-            "release_state":HOLD}
+    expected=_mobile_export_sha(candidate)
+
+    def verify():
+        actual=_mobile_export_bytes(target)
+        _gov_od_require(_mobile_export_sha(actual)==expected,"OUTPUT_READBACK_HOLD")
+        with zipfile.ZipFile(io.BytesIO(actual)) as archive:
+            _gov_od_require(archive.testzip() is None and len(archive.namelist())==4 and
+                  _ce_json(archive.read("candidate-receipt.json"))==header and
+                  all(_mobile_export_sha(archive.read(k))==v for k,v in header["files"].items()),
+                  "INDEPENDENT_MEMBER_READBACK_HOLD")
+
+    if readback_sha256 is not None:
+        # Compare the independently retained pin against the intended exact
+        # deterministic archive, not against a new hash of the uncertain file.
+        _gov_od_require(_gov_od_digest(readback_sha256) and readback_sha256==expected,
+                        "SYNTHETIC_EXPORT_READBACK_PIN_HOLD")
+        verify()
+    else:
+        allowed.mkdir(mode=0o700,exist_ok=True)
+        fd,name=tempfile.mkstemp(prefix=".candidate-tmp-",dir=target.parent)
+        temp=Path(name)
+        try:
+            with os.fdopen(fd,"wb") as f:
+                f.write(candidate)
+                f.flush();os.fsync(f.fileno())
+            os.link(temp,target,follow_symlinks=False)
+        except BaseException:
+            # No completed link: preserve the original cause; cleanup failure
+            # must not turn a failed attempt into a success or mask no-clobber.
+            try: temp.unlink()
+            except OSError: pass
+            raise
+        try:
+            temp.unlink()
+            dir_fd=os.open(target.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+            try: os.fsync(dir_fd)
+            finally: os.close(dir_fd)
+            verify()
+        except (OSError,ValueError,zipfile.BadZipFile,KeyError,RuntimeError) as exc:
+            # Link already happened: do not replace, remove or replay the
+            # destination. A separate read-only operation can resolve it.
+            raise ValueError("SYNTHETIC_EXPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED") from exc
+    return {"result":"SYNTHETIC_EXPORT_READBACK_PASS" if readback_sha256 is not None else "SYNTHETIC_EXPORT_PASS",
+            "zip_sha256":expected,"pilot":"NOT_ACTIVE","publish_permitted":False,
+            "source_gets":0,"real_activities":0,"release_state":HOLD}
 
 def _mobile_fixture_feed(title):
     # Fixed synthetic fixture, deliberately not an importer for arbitrary activity data.
