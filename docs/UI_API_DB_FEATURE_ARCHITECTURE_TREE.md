@@ -10627,3 +10627,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G02／G03｜隔離 LIST_ONLY 候選清單接入 SQLite（2026-12-15 UTC，Owner 指派）
 
 #247 `cc26cfc8c40401a886b9aaea4bbbda65b50b83d1`（父 `2aa4281c902cc64765afb7ea639337a68e5ac2cd`；[CP 7723660661](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7723660661)）：已釘選 LIST_ONLY 清單可隔離存入 SQLite、依前版摘要作原子更新並另程序唯讀；擋較舊或同時間矛盾的來源、保留前版及差異，兩個 CLI 同一前版只准一個更新。自然 exact-head `49464116053`／`152268195401` SUCCESS（172）；原始 artifact `16843883033` 僅歷史 REVIEW，native `49464115816` SKIPPED。合成驗證，不計為自主排程交付或新真實活動。#121340 仍待首驗准入；#7778、#123038、TaiNEX 歷史限制不變。手機權威／可信 UTC／正式來源／R09 均 HOLD；續接同一候選 SQLite 至 G03 JSON／LKG／Diff／Rollback。NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION；無發布。
+
+
+### V3-G02｜文化快遞候選：保留分類不一致的活動（2026-12-15 UTC，自主排程）
+
+#247 `b9846881d22f7feecfe53eda4fae3026d3bfa539`，[CP 7728040575](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7728040575)：#151940 相同活動 ID、標題、場地與期間不再因分類缺失或不一致而整筆消失；只保留一致的分類，否則標為 UNKNOWN。核心欄位衝突（含已到期重複列）仍不放行。首筆 `65d9ea75cbe0e15890444e09874dacc942ee7fa7` 自然 CI `49493394364` 因新測試漏 import FAIL，原證據保留、未重跑；修復只補 import。修復後自然 CI `49493735582`／`152366448600` SUCCESS（173 項），含實際合成 CLI 回歸。Artifact `16857680253` 原始 ZIP SHA-256、CRC 與清冊已獨立核對，僅證明歷史 REVIEW 重啟保留；native `49493735580` SKIPPED。無新真實資料、正式 GET／Claim、FIELD、Android、正式資料修改或發布。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION；下一步仍為手機准入與首條合法真實資料供應鏈。
