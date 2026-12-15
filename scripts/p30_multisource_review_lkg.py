@@ -1375,10 +1375,21 @@ def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha
                 or prior.get("catalogue")!=catalogue or prior.get("commit_permitted") is not False
                 or prior.get("published_delta")!=0 or prior.get("evidence_mode")!="LIST_ONLY"):
             raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD")
-        if candidate==prior:
-            return candidate,previous_sha256
-        if utc(candidate["observed_at"])<=utc(prior.get("observed_at")):
+        try:
+            prior_observed = utc(prior.get("observed_at"))
+            prior_as_of = utc(prior.get("as_of"))
+            if not timedelta(0) <= prior_as_of - prior_observed <= timedelta(days=2):
+                raise ValueError
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD") from exc
+        if candidate == prior:
+            return candidate, previous_sha256
+        if utc(candidate["observed_at"]) <= prior_observed:
             raise ValueError("CE_NON_ADVANCING_SNAPSHOT_RETAIN_LKG_HOLD")
+        # Evaluation time determines whether an activity is still on the list.
+        # Advancing the observation alone must not reintroduce expired rows.
+        if utc(candidate["as_of"]) < prior_as_of:
+            raise ValueError("CE_EVALUATION_TIME_ROLLBACK_RETAIN_LKG_HOLD")
     elif previous_sha256 is not None:
         raise ValueError("CE_PINNED_SNAPSHOT_MISSING_HOLD")
     return candidate,write_isolated(candidate,output,Path.cwd())

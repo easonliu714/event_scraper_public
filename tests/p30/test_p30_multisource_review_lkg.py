@@ -2312,6 +2312,71 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
             self.assertEqual((root/"original.json").read_bytes(),raw)
             self.assertEqual(d["input_authority"],"PRESERVED_FILES_UNATTESTED_ACQUISITION")
 
+    def test_local_list_update_cannot_resurrect_an_expired_activity(self):
+        exact_end = "2026-12-12T18:00:00+08:00"
+        clocks = {
+            "121340": ("2026-12-12T09:30:00Z", "2026-12-12T09:45:00Z",
+                       exact_end, "2026-12-12T09:59:59Z", "2026-12-12T10:15:00Z"),
+            "151940": ("2026-12-12T15:00:00Z", "2026-12-12T15:30:00Z",
+                       "2026-12-13T00:00:00+08:00", "2026-12-12T15:59:59Z",
+                       "2026-12-12T16:15:00Z"),
+        }
+        for catalogue, (observed, later_observed, prior_asof, rollback_asof, forward_asof) in clocks.items():
+            with self.subTest(catalogue=catalogue), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                if catalogue == "121340":
+                    fixture = TaipeiCity121340FileOnlyTest()
+                    rows = [fixture.row("ended", 活動結束時間=exact_end), fixture.row("keep")]
+                    # Drive the same actual entry point in both subtests.
+                    run = lambda *flags: fixture.run_file(
+                        root, rows, args["observed_at"], *flags, as_of=args["as_of"])
+                    target = root / "_isolated_review/taipei-portal.json"
+                else:
+                    rows = [self.row("ended", StartDate="2026-12-12", EndDate="2026-12-12"),
+                            self.row("keep", EndDate="2026-12-14")]
+                    target = root / "_isolated_review/ce.json"
+
+                    def run(*flags):
+                        self.manifest(root, json.dumps(rows).encode(), **args)
+                        return self.run_cli(root, *flags)
+                args = dict(observed_at=observed, as_of=prior_asof)
+                good = run()
+                self.assertEqual(good.returncode, 0, good.stderr)
+                old = target.read_bytes()
+                digest = hashlib.sha256(old).hexdigest()
+                self.assertEqual([r["_candidate"]["source_event_id"]
+                                  for r in json.loads(old)["review_rows"]], ["keep"])
+                args.update(observed_at=later_observed, as_of=rollback_asof)
+                failed = run("--previous-sha256", digest)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("CE_EVALUATION_TIME_ROLLBACK_RETAIN_LKG_HOLD", failed.stderr)
+                self.assertEqual(target.read_bytes(), old)
+
+                args.update(as_of=prior_asof)
+                later = run("--previous-sha256", digest)
+                self.assertEqual(later.returncode, 0, later.stderr)
+                updated = target.read_bytes()
+                advanced_digest = hashlib.sha256(updated).hexdigest()
+                self.assertEqual(run("--previous-sha256", advanced_digest).returncode, 0)
+                self.assertEqual(target.read_bytes(), updated)
+
+                args.update(observed_at=prior_asof, as_of=forward_asof)
+                latest = run("--previous-sha256", advanced_digest)
+                self.assertEqual(latest.returncode, 0, latest.stderr)
+                newest = target.read_bytes()
+                self.assertNotEqual(newest, updated)
+                self.assertEqual([r["_candidate"]["source_event_id"]
+                                  for r in json.loads(newest)["review_rows"]], ["keep"])
+
+                broken = json.loads(newest)
+                broken["as_of"] = observed
+                target.write_text(json.dumps(broken), encoding="utf-8")
+                prior_bad = target.read_bytes()
+                blocked = run("--previous-sha256", hashlib.sha256(prior_bad).hexdigest())
+                self.assertNotEqual(blocked.returncode, 0)
+                self.assertIn("CE_PRIOR_SNAPSHOT_BINDING_HOLD", blocked.stderr)
+                self.assertEqual(target.read_bytes(), prior_bad)
+
     def test_pinned_lkg_survives_malformed_stale_or_empty_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
@@ -2352,12 +2417,12 @@ class TaipeiCity121340FileOnlyTest(unittest.TestCase):
         x.update(extra)
         return x
 
-    def run_file(self,root,payload,observed=None,*flags):
+    def run_file(self,root,payload,observed=None,*flags,as_of=None):
         raw=json.dumps(payload,ensure_ascii=False).encode()
         (root/"preserved.json").write_bytes(raw)
         (root/"input.json").write_text(json.dumps({"list_file":"preserved.json",
              "list_sha256":hashlib.sha256(raw).hexdigest(),"catalogue":self.source,
-             "observed_at":observed or self.stamp,"as_of":self.stamp}))
+             "observed_at":observed or self.stamp,"as_of":as_of or self.stamp}))
         repo=Path(__file__).resolve().parents[2]
         return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
                 "--taipei-121340","--open-data-list-only","--input","input.json",
