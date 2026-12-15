@@ -1480,7 +1480,7 @@ def _od_board_row(row, source, as_of):
                        "detail":"HOLD","release_state":HOLD}
 
 
-def _build_open_data_review_board(inputs, as_of):
+def _build_open_data_review_board(inputs, as_of, *, candidate_clocks=None):
     sources=_od_board_catalogues()
     if not isinstance(as_of,datetime) or as_of.utcoffset() is None or not 1<=len(inputs)<=len(sources):
         raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
@@ -1506,6 +1506,7 @@ def _build_open_data_review_board(inputs, as_of):
         # These producers already filtered rows at their own evaluation time.
         # A board cannot project that subset backwards. Legacy Tourism/NTPC
         # expose source modified dates, not equivalent observation/evaluation claims.
+        clock_pair=None
         if kind in (_CE_KIND,_CITY121340_KIND):
             observed=_od_review_clock(document.get("observed_at"))
             evaluated=_od_review_clock(document.get("as_of"))
@@ -1513,6 +1514,9 @@ def _build_open_data_review_board(inputs, as_of):
                 raise ValueError("OD_BOARD_SNAPSHOT_CLOCK_ORDER_HOLD")
             if evaluated>as_of:
                 raise ValueError("OD_BOARD_FUTURE_SNAPSHOT_RETAIN_LKG_HOLD")
+            clock_pair=[observed.isoformat(),evaluated.isoformat()]
+        if candidate_clocks is not None:
+            candidate_clocks[source[0]]=clock_pair
         rows=document.get("review_rows")
         if not isinstance(rows,list) or not 1<=len(rows)<=_CE_MAX_ROWS or len(seen)+len(rows)>_CE_MAX_ROWS:
             raise ValueError("OD_BOARD_ROW_CAP_HOLD")
@@ -1549,14 +1553,12 @@ def _build_open_data_review_board(inputs, as_of):
             "identity_merges":0,"independently_accepted_fields":0}
 
 
-def _open_data_review_board_file(manifest, output, previous_sha256):
-    root=Path.cwd()
+def _read_open_data_review_board_inputs(manifest, target, root, *, candidate_clocks=None):
     if not isinstance(manifest,dict) or set(manifest)!={"as_of","snapshots"}:
         raise ValueError("OD_BOARD_MANIFEST_SCHEMA_HOLD")
     pairs=manifest["snapshots"]
     if not isinstance(pairs,list) or not 1<=len(pairs)<=len(_od_board_catalogues()):
         raise ValueError("OD_BOARD_INPUT_BOUNDS_HOLD")
-    target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
     inputs=[]
     for pair in pairs:
         if not isinstance(pair,dict) or set(pair)!={"file","sha256"}:
@@ -1570,7 +1572,14 @@ def _open_data_review_board_file(manifest, output, previous_sha256):
         inputs.append((_tourism_read(path,_ISOLATED_SNAPSHOT_MAX_BYTES),pair["sha256"]))
         if sum(len(raw) for raw,_ in inputs)>_ISOLATED_SNAPSHOT_MAX_BYTES:
             raise ValueError("OD_BOARD_TOTAL_BYTES_HOLD")
-    result=_build_open_data_review_board(inputs,_od_review_clock(manifest["as_of"]))
+    return _build_open_data_review_board(inputs,_od_review_clock(manifest["as_of"]),
+                                         candidate_clocks=candidate_clocks)
+
+
+def _open_data_review_board_file(manifest, output, previous_sha256):
+    root=Path.cwd()
+    target=_isolated_snapshot_path(output,root,boundary_error="ISOLATED_OUTPUT_ONLY_HOLD")
+    result=_read_open_data_review_board_inputs(manifest,target,root)
     if target.exists():
         old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
         _tourism_match_hash(old,previous_sha256)
@@ -2169,6 +2178,10 @@ def main():
     ap.add_argument("--mobile-readiness-packet", type=Path)
     ap.add_argument("--mobile-readiness-packet-sha256")
     ap.add_argument("--mobile-readiness-ledger", type=Path)
+    open_data.add_argument("--open-data-mobile-catalog-readback", action="store_true",
+                           help="Read the pinned private LIST_ONLY review catalog; no transport")
+    ap.add_argument("--mobile-catalog", action="store_true",
+                    help="Store a pinned review-board projection in the isolated candidate SQLite catalog")
     open_data.add_argument("--open-data-mobile-batch-fixture", action="store_true",
                            help="Build a fresh isolated SQLite lab from pinned synthetic prior/current JSON")
     open_data.add_argument("--open-data-mobile-export", action="store_true",
@@ -2199,6 +2212,8 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
+    if args.mobile_catalog and not args.open_data_review_board:
+        ap.error("--mobile-catalog requires --open-data-review-board")
     readiness = (args.mobile_readiness_packet, args.mobile_readiness_packet_sha256,
                  args.mobile_readiness_ledger)
     if args.open_data_mobile_readiness:
@@ -2216,6 +2231,33 @@ def main():
         return 2 if result["evidence_rejected"] else 0
     if any(v is not None for v in readiness):
         ap.error("mobile readiness evidence requires --open-data-mobile-readiness")
+    if args.mobile_catalog or args.open_data_mobile_catalog_readback:
+        import sys
+        if any(v is not None for v in (args.previous_plan,args.tainex_native_audits_dir,
+                args.archive_sha256,args.registry_sha256,args.mobile_manifest_sha256,
+                args.mobile_readback_challenge,args.mobile_lkg_action,args.mobile_lkg_sha256,
+                args.mobile_backup,args.mobile_bundle_sha256,args.mobile_batch_input_sha256)) or args.open_data_list_only:
+            ap.error("candidate catalog does not accept other input flags")
+        try:
+            if args.open_data_mobile_catalog_readback:
+                if args.output is not None:
+                    ap.error("candidate catalog readback is stdout only")
+                result=read_mobile_candidate_catalog(args.input,args.previous_sha256)
+            else:
+                if args.output is None:
+                    ap.error("candidate catalog requires --output")
+                if args.input.resolve()==args.output.resolve() or (
+                        args.output.exists() and args.output.samefile(args.input)):
+                    raise ValueError("MOBILE_CANDIDATE_MANIFEST_COLLISION_HOLD")
+                manifest=_ce_json(_tourism_read(args.input,16384))
+                result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)
+        except (OSError,ValueError,sqlite3.Error,TypeError,AttributeError) as exc:
+            reason=str(exc)
+            print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
+                  else "MOBILE_CANDIDATE_INPUT_OR_OUTPUT_HOLD",file=sys.stderr)
+            return 2
+        print(json.dumps(result,sort_keys=True))
+        return 0
     if args.output is None:
         ap.error("the following arguments are required: --output")
     if args.open_data_list_only and not (args.tourism_7778 or args.ntpc_123038 or args.taipei_151940 or args.taipei_121340):
@@ -4904,6 +4946,269 @@ def review_mobile_operator_readiness(lab_root, manifest_pin, challenge, *,
         return {**report, "evidence_rejected": True, "next_requirement": next_step}
     return {**report, "signed_clock_device_witness_and_v3_readback_checked": True,
             "next_requirement": "INDEPENDENT_PHONE_IDENTITY_ATTESTATION"}
+
+
+_MOBILE_CANDIDATE_CONTROL = ("V3_G02_PINNED_LIST_ONLY_CANDIDATE", "NOT_ACTIVE", "DISABLED")
+_MOBILE_CANDIDATE_DB_VERSION = 202
+_MOBILE_CANDIDATE_APPLICATION_ID = 0x45524332  # ERC2, not the capture Ledger or synthetic lab.
+_MOBILE_CANDIDATE_SCHEMA = (
+    "CREATE TABLE control(scope TEXT NOT NULL, pilot TEXT NOT NULL, publisher TEXT NOT NULL)",
+    "CREATE TABLE snapshot(snapshot_sha256 TEXT PRIMARY KEY, prior_sha256 TEXT REFERENCES snapshot, "
+    "payload_sha256 TEXT NOT NULL, payload BLOB NOT NULL, "
+    "source_clocks BLOB NOT NULL, status TEXT NOT NULL)",
+    "CREATE TABLE snapshot_diff(to_sha256 TEXT PRIMARY KEY REFERENCES snapshot, "
+    "from_sha256 TEXT NOT NULL REFERENCES snapshot, change_kind TEXT NOT NULL, change_record BLOB NOT NULL)",
+    "CREATE TABLE candidate_head(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+    "snapshot_sha256 TEXT NOT NULL REFERENCES snapshot)",
+)
+
+
+def _mobile_candidate_catalog_path(path, root, *, create=False):
+    require=_gov_od_require
+    folder=root/"_isolated_review"/".eventradar-v3-candidate"
+    target=_isolated_snapshot_path(path,root,boundary_error="MOBILE_CANDIDATE_PATH_HOLD")
+    require(target==folder/"catalog.db" and Path(path).absolute()==target,
+            "MOBILE_CANDIDATE_PATH_HOLD")
+    if create:
+        folder.parent.mkdir(mode=0o700,exist_ok=True)
+        folder.mkdir(mode=0o700,exist_ok=True)
+    for directory in (folder.parent,folder):
+        st=directory.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700,
+                "MOBILE_CANDIDATE_PRIVATE_DIRECTORY_HOLD")
+    for suffix in ("","-wal","-shm","-journal"):
+        GovOpenDataLedger._validate_file(target.with_name(target.name+suffix))
+    return target
+
+
+def _mobile_candidate_require_header(path):
+    # Verify this is our own catalog before SQLite can open a misplaced
+    # authority database or create sidecars. The bootstrap checkpoints these
+    # identity fields to the base file; app/version never change on append.
+    with os.fdopen(os.open(path,os.O_RDONLY | os.O_NOFOLLOW),"rb") as stream:
+        header=stream.read(100)
+    _gov_od_require(len(header)==100 and header[:16]==b"SQLite format 3\x00"
+                    and header[18:20]==b"\x02\x02"
+                    and int.from_bytes(header[60:64],"big")==_MOBILE_CANDIDATE_DB_VERSION
+                    and int.from_bytes(header[68:72],"big")==_MOBILE_CANDIDATE_APPLICATION_ID,
+                    "MOBILE_CANDIDATE_HEADER_HOLD")
+
+
+@contextlib.contextmanager
+def _mobile_candidate_private_target(target, expected):
+    if expected is not None:
+        _mobile_candidate_require_header(target)
+        yield target
+        return
+    import tempfile
+    _gov_od_require(not any(os.path.lexists(target.with_name(target.name+ext))
+                            for ext in ("","-wal","-shm","-journal")),
+                    "MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
+    fd,name=tempfile.mkstemp(prefix=".candidate-catalog-",dir=target.parent)
+    os.close(fd)
+    stage=Path(name)
+    try:
+        yield stage
+        _mobile_candidate_require_header(stage)
+        _gov_od_require(not any(os.path.lexists(stage.with_name(stage.name+ext))
+                                for ext in ("-wal","-shm","-journal")),
+                        "MOBILE_CANDIDATE_CHECKPOINT_HOLD")
+        with os.fdopen(os.open(stage,os.O_RDONLY | os.O_NOFOLLOW),"rb") as stream:
+            os.fsync(stream.fileno())
+        # No-clobber install. If final already exists, leave it unchanged.
+        os.link(stage,target,follow_symlinks=False)
+        stage.unlink()
+        # Commit the newly created file and both private directory entries.
+        for directory in (target.parent,target.parent.parent,target.parent.parent.parent):
+            _tainex_sync_directory(directory)
+    finally:
+        for ext in ("","-wal","-shm","-journal"):
+            stage.with_name(stage.name+ext).unlink(missing_ok=True)
+
+
+def _mobile_candidate_clock_bindings(board, clock_raw):
+    require=_gov_od_require
+    require(type(clock_raw) is bytes and 0<len(clock_raw)<=4096,"MOBILE_CANDIDATE_SOURCE_CLOCK_HOLD")
+    clocks=_ce_json(clock_raw)
+    inputs={item["source_id"]:item for item in board["inputs"]}
+    require(type(clocks) is dict and clocks.keys()==inputs.keys(),"MOBILE_CANDIDATE_SOURCE_CLOCK_HOLD")
+    bound={}
+    for kind,source in _od_board_catalogues().items():
+        source_id=source[0]
+        if source_id not in inputs:
+            continue
+        pair=clocks[source_id]
+        observed=evaluated=None
+        if kind in (_CE_KIND,_CITY121340_KIND):
+            require(type(pair) is list and len(pair)==2,"MOBILE_CANDIDATE_SOURCE_CLOCK_HOLD")
+            observed,evaluated=(_od_review_clock(value) for value in pair)
+            require([observed.isoformat(),evaluated.isoformat()]==pair
+                    and timedelta(0)<=evaluated-observed<=timedelta(days=2)
+                    and evaluated<=_od_review_clock(board["as_of"]),"MOBILE_CANDIDATE_SOURCE_CLOCK_HOLD")
+        else:
+            require(pair is None,"MOBILE_CANDIDATE_SOURCE_CLOCK_HOLD")
+        item=inputs[source_id]
+        bound[source_id]=(observed,evaluated,item["snapshot_sha256"],item["list_sha256"])
+    return bound
+
+
+def _mobile_candidate_source_advances(old_board,old_clocks,new_board,new_clocks):
+    before=_mobile_candidate_clock_bindings(old_board,old_clocks)
+    after=_mobile_candidate_clock_bindings(new_board,new_clocks)
+    for source,(old_seen,old_eval,old_snapshot,old_list) in before.items():
+        _gov_od_require(source in after,"MOBILE_CANDIDATE_SOURCE_MISSING_HOLD")
+        seen,evaluated,snapshot,list_pin=after[source]
+        if old_seen is None:
+            # No trusted chronology can be compared for the legacy format.
+            # An unchanged pinned snapshot can be reevaluated, never replaced.
+            advance=old_snapshot==snapshot
+        else:
+            advance=(seen is not None and seen>=old_seen and evaluated>=old_eval
+                     and (seen>old_seen or list_pin==old_list)
+                     and (seen!=old_seen or evaluated!=old_eval or snapshot==old_snapshot))
+        _gov_od_require(advance,"MOBILE_CANDIDATE_SOURCE_DOWNSHIFT_HOLD")
+
+
+def _mobile_candidate_catalog_head(db, expected):
+    require=_gov_od_require
+    require(db.execute("PRAGMA user_version").fetchone()==(_MOBILE_CANDIDATE_DB_VERSION,)
+            and db.execute("PRAGMA application_id").fetchone()==(_MOBILE_CANDIDATE_APPLICATION_ID,)
+            and db.execute("PRAGMA journal_mode").fetchone()==("wal",)
+            and db.execute("PRAGMA quick_check").fetchone()==("ok",),
+            "MOBILE_CANDIDATE_SCHEMA_OR_INTEGRITY_HOLD")
+    schema=db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY sql").fetchall()
+    require(schema==[(sql,) for sql in sorted(_MOBILE_CANDIDATE_SCHEMA)]
+            and db.execute("SELECT scope,pilot,publisher FROM control LIMIT 2").fetchall()
+                    ==[_MOBILE_CANDIDATE_CONTROL],"MOBILE_CANDIDATE_BINDING_HOLD")
+    heads=db.execute("SELECT singleton,snapshot_sha256 FROM candidate_head LIMIT 2").fetchall()
+    require(_gov_od_digest(expected) and heads==[(1,expected)],"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
+    found=db.execute("SELECT snapshot_sha256,prior_sha256,payload_sha256,payload,source_clocks,status "
+                     "FROM snapshot LIMIT 17").fetchall()
+    require(1<=len(found)<=16,"MOBILE_CANDIDATE_REVISION_CAP_HOLD")
+    history={row[0]:row[1:] for row in found}
+    differences={row[0]:row[1:] for row in db.execute(
+        "SELECT to_sha256,from_sha256,change_kind,change_record FROM snapshot_diff LIMIT 17").fetchall()}
+    require(len(differences)==len(history)-1,"MOBILE_CANDIDATE_DRIFT_HOLD")
+    current=expected
+    seen=set()
+    while current is not None:
+        require(current in history and current not in seen,"MOBILE_CANDIDATE_PRIOR_MISSING_HOLD")
+        seen.add(current)
+        previous,board_sha,raw,clock_raw,status=history[current]
+        require(status=="CANDIDATE_ONLY","MOBILE_CANDIDATE_DRIFT_HOLD")
+        board,*_=_open_data_review_preview_components(raw,board_sha)
+        _mobile_candidate_clock_bindings(board,clock_raw)
+        diff=differences.get(current)
+        if previous is None:
+            require(diff is None,"MOBILE_CANDIDATE_DRIFT_HOLD")
+            change=None
+        else:
+            require(previous in history,"MOBILE_CANDIDATE_PRIOR_MISSING_HOLD")
+            older=history[previous]
+            older_board,*_=_open_data_review_preview_components(older[2],older[1])
+            _mobile_candidate_source_advances(older_board,older[3],board,clock_raw)
+            delta=diff_open_data_review_boards(prior_raw=older[2],prior_sha256=older[1],
+                                               candidate_raw=raw,candidate_sha256=board_sha)
+            change=_mobile_export_json(delta)
+            require(diff==(previous,"LIST_ONLY_REVIEW_DIFF",change),"MOBILE_CANDIDATE_DRIFT_HOLD")
+        require(current==_mobile_candidate_revision(previous,board_sha,clock_raw,change),
+                "MOBILE_CANDIDATE_REVISION_BINDING_HOLD")
+        if current==expected:
+            result=board,raw,previous,board_sha,clock_raw,len(history)
+        current=previous
+    require(seen==history.keys(),"MOBILE_CANDIDATE_DRIFT_HOLD")
+    return result
+
+
+def _mobile_candidate_revision(prior, board_sha, clock_raw, change):
+    return _gov_od_hash([_MOBILE_CANDIDATE_CONTROL[0],prior,board_sha,_mobile_export_sha(clock_raw),
+                        None if change is None else _mobile_export_sha(change)])
+
+
+def _mobile_candidate_catalog_report(board, revision, prior, digest, action):
+    return {"decision":"MOBILE_LIST_ONLY_CANDIDATE_"+action,
+            "scope":_MOBILE_CANDIDATE_CONTROL[0],"pilot":"NOT_ACTIVE","publisher":"DISABLED",
+            "revision_sha256":revision,"previous_revision_sha256":prior,
+            "candidate_sha256":digest,"coverage":board["coverage"],
+            "input_authority":"PRESERVED_FILES_UNATTESTED_ACQUISITION","native_get":0,
+            "source_claims":0,"independently_accepted_fields":0,"published_delta":0,
+            "production_authority":False,"release_state":HOLD}
+
+
+def write_mobile_candidate_catalog(manifest, path, expected):
+    """Install a validated BOARD in the review catalog; never open the phone source ledger."""
+    require=_gov_od_require
+    require(expected is None or _gov_od_digest(expected),"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
+    root=Path.cwd()
+    target=_mobile_candidate_catalog_path(path,root,create=expected is None)
+    clock_data={}
+    result=_read_open_data_review_board_inputs(manifest,target,root,candidate_clocks=clock_data)
+    clock_raw=_mobile_export_json(clock_data)
+    _mobile_candidate_clock_bindings(result,clock_raw)
+    raw=_mobile_export_json(result)
+    require(len(raw)<=_ISOLATED_SNAPSHOT_MAX_BYTES,"MOBILE_CANDIDATE_INPUT_SIZE_HOLD")
+    digest=_mobile_export_sha(raw)
+    _open_data_review_preview_components(raw,digest)
+    with _mobile_candidate_private_target(target,expected) as database, contextlib.closing(
+            sqlite3.connect(database.as_uri()+"?mode=rw",uri=True,timeout=0,isolation_level=None)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=FULL")
+        if expected is None:
+            require(db.execute("PRAGMA journal_mode=WAL").fetchone()==("wal",),
+                    "MOBILE_CANDIDATE_WAL_HOLD")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if expected is None:
+                require(db.execute("SELECT COUNT(*) FROM sqlite_schema").fetchone()==(0,),
+                        "MOBILE_CANDIDATE_BOOTSTRAP_HOLD")
+                for sql in _MOBILE_CANDIDATE_SCHEMA:
+                    db.execute(sql)
+                db.execute(f"PRAGMA user_version={_MOBILE_CANDIDATE_DB_VERSION}")
+                db.execute(f"PRAGMA application_id={_MOBILE_CANDIDATE_APPLICATION_ID}")
+                db.execute("INSERT INTO control VALUES (?,?,?)",_MOBILE_CANDIDATE_CONTROL)
+                revision=_mobile_candidate_revision(None,digest,clock_raw,None)
+                db.execute("INSERT INTO snapshot VALUES (?,NULL,?,?,?,'CANDIDATE_ONLY')",
+                           (revision,digest,raw,clock_raw))
+                db.execute("INSERT INTO candidate_head VALUES (1,?)",(revision,))
+            else:
+                prior,old,parent,prior_sha,prior_clocks,count=_mobile_candidate_catalog_head(db,expected)
+                if digest==prior_sha and clock_raw==prior_clocks:
+                    return _mobile_candidate_catalog_report(prior,expected,parent,prior_sha,"READBACK")
+                require(count<16,"MOBILE_CANDIDATE_REVISION_CAP_HOLD")
+                _mobile_candidate_source_advances(prior,prior_clocks,result,clock_raw)
+                difference=diff_open_data_review_boards(prior_raw=old,prior_sha256=prior_sha,
+                                                         candidate_raw=raw,candidate_sha256=digest)
+                change=_mobile_export_json(difference)
+                revision=_mobile_candidate_revision(expected,digest,clock_raw,change)
+                db.execute("INSERT INTO snapshot VALUES (?,?,?,?,?,'CANDIDATE_ONLY')",
+                           (revision,expected,digest,raw,clock_raw))
+                db.execute("INSERT INTO snapshot_diff VALUES (?,?,'LIST_ONLY_REVIEW_DIFF',?)",
+                           (revision,expected,change))
+                require(db.execute("UPDATE candidate_head SET snapshot_sha256=? "
+                                   "WHERE singleton=1 AND snapshot_sha256=?",(revision,expected)).rowcount==1,
+                        "MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        if expected is None:
+            require(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()==(0,0,0),
+                    "MOBILE_CANDIDATE_CHECKPOINT_HOLD")
+    return _mobile_candidate_catalog_report(result,revision,expected,digest,"STORED")
+
+
+def read_mobile_candidate_catalog(path, expected):
+    """Fresh-process READBACK, with canonical board and immediate predecessor revalidation."""
+    _gov_od_require(_gov_od_digest(expected),"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
+    target=_mobile_candidate_catalog_path(path,Path.cwd())
+    _mobile_candidate_require_header(target)
+    with contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True,timeout=0,isolation_level=None)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+        board,_,prior,digest,_,_=_mobile_candidate_catalog_head(db,expected)
+    return _mobile_candidate_catalog_report(board,expected,prior,digest,"READBACK")
 
 
 _MOBILE_EXPORT_SCOPE="V3_G01_SYNTHETIC_LAB"

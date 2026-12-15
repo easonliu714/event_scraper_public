@@ -3156,6 +3156,197 @@ class OpenDataReviewPreviewCLI(unittest.TestCase):
             self.assertIn("ISOLATED_OUTPUT_ONLY_HOLD",self.run_cli(root,"formal.html").stderr)
 
 
+
+class MobilePinnedListCandidateCatalogTest(unittest.TestCase):
+    target="_isolated_review/.eventradar-v3-candidate/catalog.db"
+
+    def invoke(self, root, *args):
+        repo=Path(__file__).resolve().parents[2]
+        return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",*args],
+                              cwd=root, env={**os.environ,"PYTHONPATH":str(repo)},capture_output=True,
+                              text=True,timeout=8)
+
+    def source(self, root, stamp, venue):
+        city=TaipeiCity121340FileOnlyTest()
+        original=root/"_isolated_review/taipei-portal.json"
+        previous=("--previous-sha256",hashlib.sha256(original.read_bytes()).hexdigest()) if original.exists() else ()
+        row=city.row("catalog-1",地點=venue)
+        r=city.run_file(root,[row],stamp,*previous,as_of=stamp)
+        self.assertEqual(r.returncode,0,r.stderr)
+        digest=hashlib.sha256(original.read_bytes()).hexdigest()
+        manifest={"as_of":stamp,"snapshots":[{"file":original.name,"sha256":digest}]}
+        (root/"manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
+        return manifest
+
+    def store(self, root, pin=None):
+        flags=("--previous-sha256",pin) if pin else ()
+        return self.invoke(root,"--open-data-review-board","--mobile-catalog","--input","manifest.json",
+                           "--output",self.target,*flags)
+
+    def readback(self, root, pin):
+        return self.invoke(root,"--open-data-mobile-catalog-readback","--input",self.target,"--previous-sha256",pin)
+
+    def test_actual_import_uses_pinned_board_and_new_process_reads_versioned_sqlite(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"_isolated_review").mkdir(mode=0o700)
+            self.source(root,"2026-12-12T10:00:00Z","場地一")
+            initial=self.store(root)
+            self.assertEqual(initial.returncode,0,initial.stderr)
+            old=json.loads(initial.stdout)
+            self.assertFalse(old["production_authority"])
+            self.assertEqual((old["native_get"],old["source_claims"],old["published_delta"]),(0,0,0))
+            pin=old["revision_sha256"]
+            old_input=(root/"_isolated_review/taipei-portal.json").read_bytes()
+            matched=self.readback(root,pin)
+            self.assertEqual(matched.returncode,0,matched.stderr)
+            self.assertEqual(json.loads(matched.stdout)["candidate_sha256"],old["candidate_sha256"])
+            self.assertEqual(json.loads(self.store(root,pin).stdout)["revision_sha256"],pin)
+
+            manifest=self.source(root,"2026-12-12T10:01:00Z","場地二")
+            updated=self.store(root,pin)
+            self.assertEqual(updated.returncode,0,updated.stderr)
+            new=json.loads(updated.stdout)
+            self.assertEqual(new["previous_revision_sha256"],pin)
+            fresh=new["revision_sha256"]
+            self.assertNotEqual(pin,fresh)
+            self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",self.store(root,pin).stderr)
+            self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",self.readback(root,pin).stderr)
+            path=root/"_isolated_review/taipei-portal.json"
+            conflicting=json.loads(path.read_bytes())
+            conflicting["review_rows"][0]["title"]="同時刻不一致資料"
+            payload=json.dumps(conflicting,ensure_ascii=False).encode()
+            path.write_bytes(payload)
+            manifest["as_of"]="2026-12-12T10:02:00Z"
+            manifest["snapshots"][0]["sha256"]=hashlib.sha256(payload).hexdigest()
+            (root/"manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
+            self.assertIn("MOBILE_CANDIDATE_SOURCE_DOWNSHIFT_HOLD",self.store(root,fresh).stderr)
+            (root/"_isolated_review/taipei-portal.json").write_bytes(old_input)
+            manifest["as_of"]="2026-12-12T10:02:00Z"
+            manifest["snapshots"][0]["sha256"]=hashlib.sha256(old_input).hexdigest()
+            (root/"manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
+            self.assertIn("MOBILE_CANDIDATE_SOURCE_DOWNSHIFT_HOLD",self.store(root,fresh).stderr)
+            manifest["snapshots"][0]["sha256"]="f"*64
+            (root/"manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
+            self.assertNotEqual(self.store(root,fresh).returncode,0)
+            self.assertEqual(self.readback(root,fresh).returncode,0)
+            with closing(sqlite3.connect((root/self.target).as_uri()+"?mode=ro",uri=True)) as db:
+                prior=db.execute("SELECT payload FROM snapshot WHERE snapshot_sha256=?",(pin,)).fetchone()[0]
+                current=db.execute("SELECT payload FROM snapshot WHERE snapshot_sha256=?",(fresh,)).fetchone()[0]
+                diff=db.execute("SELECT change_record FROM snapshot_diff").fetchone()[0]
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(2,))
+            self.assertEqual(json.loads(prior)["cards"][0]["location"],"場地一")
+            present=json.loads(current)["cards"][0]
+            self.assertEqual((present["location"],present["showtimes"],present["price"],present["detail"]),
+                             ("場地二","UNKNOWN","UNKNOWN","HOLD"))
+            self.assertEqual(json.loads(diff)["counts"]["fields_changed"],1)
+            self.assertNotIn("someone@example.invalid",current.decode())
+            with closing(sqlite3.connect(root/self.target)) as db,db:
+                db.execute("UPDATE snapshot_diff SET change_record=?",(b"{}",))
+            self.assertIn("MOBILE_CANDIDATE_DRIFT_HOLD",self.readback(root,fresh).stderr)
+
+    def test_foreign_sqlite_and_aliases_hold_without_opening_as_sqlite(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"_isolated_review").mkdir(mode=0o700)
+            self.source(root,"2026-12-12T10:00:00Z","場地一")
+            target=root/self.target
+            target.parent.mkdir(mode=0o700)
+            other=root/"other.db"
+            with closing(sqlite3.connect(other)) as db,db:
+                db.execute("CREATE TABLE foreign_authority(no_mutation)")
+            other.chmod(0o600)
+            original=other.read_bytes()
+            fake_pin="a"*64
+            for alias in ("symlink","hardlink"):
+                if alias=="symlink":
+                    target.symlink_to(other)
+                else:
+                    os.link(other,target)
+                self.assertNotEqual(self.store(root,fake_pin).returncode,0)
+                self.assertNotEqual(self.readback(root,fake_pin).returncode,0)
+                target.unlink()
+            target.write_bytes(original)
+            target.chmod(0o600)
+            self.assertIn("MOBILE_CANDIDATE_HEADER_HOLD",self.store(root,fake_pin).stderr)
+            self.assertIn("MOBILE_CANDIDATE_HEADER_HOLD",self.readback(root,fake_pin).stderr)
+            self.assertEqual(sorted(x.name for x in target.parent.iterdir()),["catalog.db"])
+            self.assertEqual(target.read_bytes(),original)
+            self.assertEqual(other.read_bytes(),original)
+            self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",self.store(root).stderr)
+
+    def test_first_catalog_install_keeps_final_path_empty_on_staging_failure(self):
+        import sqlite3
+        from unittest.mock import patch
+        from scripts import p30_multisource_review_lkg as src
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            (root/"_isolated_review").mkdir(mode=0o700)
+            manifest=self.source(root,"2026-12-12T10:00:00Z","場地一")
+            target=root/self.target
+            with patch.object(Path,"cwd",return_value=root), patch.object(
+                    src.sqlite3,"connect",side_effect=sqlite3.OperationalError("synthetic-open-failure")):
+                with self.assertRaises(sqlite3.OperationalError):
+                    src.write_mobile_candidate_catalog(manifest,target,None)
+            self.assertFalse(target.exists())
+            self.assertEqual(list(target.parent.iterdir()),[])
+            self.assertEqual(self.store(root).returncode,0)
+
+
+    def test_two_cli_processes_with_one_prior_pin_cannot_both_append(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"_isolated_review").mkdir(mode=0o700)
+            self.source(root,"2026-12-12T10:00:00Z","共同前版")
+            stored=self.store(root)
+            self.assertEqual(stored.returncode,0,stored.stderr)
+            prior=json.loads(stored.stdout)["revision_sha256"]
+            iso=root/"_isolated_review"
+            for suffix,stamp,venue in (("a","2026-12-12T10:01:00Z","甲更新"),
+                                       ("b","2026-12-12T10:02:00Z","乙更新")):
+                manifest=self.source(root,stamp,venue)
+                name="source-"+suffix+".json"
+                (iso/name).write_bytes((iso/"taipei-portal.json").read_bytes())
+                manifest["snapshots"][0]["file"]=name
+                (root/("manifest-"+suffix+".json")).write_text(json.dumps(manifest),encoding="utf-8")
+            repo=Path(__file__).resolve().parents[2]
+            cmd=[sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                 "--open-data-review-board","--mobile-catalog","--output",self.target,
+                 "--previous-sha256",prior,"--input"]
+            environment={**os.environ,"PYTHONPATH":str(repo)}
+            workers=[subprocess.Popen([*cmd,"manifest-"+suffix+".json"],cwd=root,env=environment,
+                                      stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for suffix in ("a","b")]
+            try:
+                replies=[(worker,*worker.communicate(timeout=8)) for worker in workers]
+            finally:
+                for worker in workers:
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.communicate()
+            self.assertEqual(sorted(w.returncode for w,_,_ in replies),[0,2],replies)
+            winner=json.loads(next(out for w,out,_ in replies if w.returncode==0))
+            loser=next(err.strip() for w,_,err in replies if w.returncode!=0)
+            self.assertIn(loser,("MOBILE_CANDIDATE_PRIOR_PIN_HOLD","MOBILE_CANDIDATE_INPUT_OR_OUTPUT_HOLD"))
+            self.assertEqual(winner["previous_revision_sha256"],prior)
+            pin=winner["revision_sha256"]
+            checked=self.readback(root,pin)
+            self.assertEqual(checked.returncode,0,checked.stderr)
+            with closing(sqlite3.connect((root/self.target).as_uri()+"?mode=ro",uri=True)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(2,))
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM snapshot_diff").fetchone(),(1,))
+                first=db.execute("SELECT payload FROM snapshot WHERE snapshot_sha256=?",(prior,)).fetchone()[0]
+                current=db.execute("SELECT payload FROM snapshot WHERE snapshot_sha256=?",(pin,)).fetchone()[0]
+            self.assertEqual(json.loads(first)["cards"][0]["location"],"共同前版")
+            self.assertIn(json.loads(current)["cards"][0]["location"],("甲更新","乙更新"))
+
+
+
 class OpenDataActivationReadbackTest(unittest.TestCase):
     second=BASE+80
 
