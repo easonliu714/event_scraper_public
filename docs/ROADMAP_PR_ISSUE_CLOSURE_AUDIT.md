@@ -5882,3 +5882,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G02｜#151940 私有 LIST 直入隔離 SQLite（2026-12-15 19:02:40Z 自主排程）
 
 #247 `11d937867955abd409a0049befa38658feae0795`／[CP 7746569079](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7746569079)：文化快遞 #151940 得以用既有 LIST_ONLY parser／Board，將驗過雜湊及檔案權限的私有 JSON 直接寫入隔離候選 SQLite。不留下中間 JSON、不存原件；不改既有 #121340 路徑。合成實際 CLI 核對同一候選及修訂 SHA 的交叉讀回，錯誤目錄、雜湊、DETAIL 及非私有輸入拒絕。價格／場次 UNKNOWN、DETAIL HOLD。自然 CI `49622990292`／`152823067467` SUCCESS（179 項），native `49622990225` SKIPPED；Artifact `16917539555` 僅歷史 REVIEW 重啟。尚無正式 GET／Claim、正式手機准入、真實活動增量、資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G02｜雙 LIST 一次寫入隔離 SQLite（2026-12-15 20:02:40Z 排程時槽）
+
+#247 `bbca8d395aee2d746c691aa2d7c9224087fb5e50`／[CP 7748383454](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7748383454)：#121340＋#151940 各自驗過私有檔、雜湊與時鐘後，同一交易更新隔離候選 SQLite；任一失敗保留 LKG，不留下中間投影／原件。合成真正 CLI 與舊雙投影 Board 摘要等同，疑似重複只分組、不合併；價格／場次 UNKNOWN、DETAIL HOLD。獨立覆核、自然 CI `49636425592`／`152871221333` SUCCESS（180 項），native `49636425481` SKIPPED；Artifact `16926600095` 僅歷史 REVIEW 重啟。不代表正式手機准入、來源 GET／Claim、真實活動增量、正式資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
