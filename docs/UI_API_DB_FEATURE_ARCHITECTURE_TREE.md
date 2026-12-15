@@ -10637,3 +10637,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### 2026-12-15 V3-G02｜09:02:40Z 候選取證主線：文化快遞 LIST 來源身分防護
 
 #247 `d5af91cdc2927ff2ad4a5dd38757200d84d5b176`／[Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7729495253)。既有 #151940 LIST_ONLY parser 在原始來源 ID 套用同系文字檢核，形似聯絡資訊而身分未能判定的 ID 不進候選；普通數字、短前導零與合法標點的 ID 保留。全批無合格身分時不覆蓋前版，仍不放行同 ID 核心欄位衝突。合成資料實際 CLI；原版預期 FAIL，修補後正反測試與獨立 120 次順序案例 PASS。自然 CI `49503797633`／`152400654024` SUCCESS（174 項），native `49503797562` SKIPPED；Artifact `16860883109` 只證明歷史 REVIEW 重啟。無正式 GET／Claim、真實活動增量、手機驗收、資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。下一步仍為正式手機帳本准入與首條合法取證供應鏈。
+
+
+### V3-G02｜台北市政 #121340：等價字形不漏列（2026-12-15 10:02:40Z 自主排程）
+
+#247 `1cc4ea3ac99f31786b1147418d28c5ad87fffb45`／[CP 7731152989](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7731152989)：同 ID 的活動標題、場地若僅差 Unicode 正規寫法，保留同一筆候選。不做相容字或大小寫折疊，原始 ID、檔案及雜湊不變，真正核心欄位衝突仍 HOLD。合成樣本實際 CLI 證實原版漏列、修正後兩種輸入順序皆保留；自然 CI `49515002745`／`152439238109` SUCCESS（175 項），native `49515002756` SKIPPED，未重跑。Artifact `16866077030` 僅歷史 REVIEW 重啟。無真實活動增量、正式 GET／Claim、手機准入、正式資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
