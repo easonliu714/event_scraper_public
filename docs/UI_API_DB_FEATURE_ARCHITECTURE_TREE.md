@@ -10642,3 +10642,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G02｜台北市政 #121340：等價字形不漏列（2026-12-15 10:02:40Z 自主排程）
 
 #247 `1cc4ea3ac99f31786b1147418d28c5ad87fffb45`／[CP 7731152989](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7731152989)：同 ID 的活動標題、場地若僅差 Unicode 正規寫法，保留同一筆候選。不做相容字或大小寫折疊，原始 ID、檔案及雜湊不變，真正核心欄位衝突仍 HOLD。合成樣本實際 CLI 證實原版漏列、修正後兩種輸入順序皆保留；自然 CI `49515002745`／`152439238109` SUCCESS（175 項），native `49515002756` SKIPPED，未重跑。Artifact `16866077030` 僅歷史 REVIEW 重啟。無真實活動增量、正式 GET／Claim、手機准入、正式資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G02｜#121340 私有 LIST 直入 SQLite 候選（2026-12-15 13:02:40Z 自主排程）
+
+#247 `7663e7bcc6f91fac9da94e2ac2059ddd8531f325`／[CP 7736111066](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7736111066)：權限受限、雜湊相符的 #121340 LIST 可用既有 parser／Board 直入隔離候選 SQLite，不留下中間 JSON、不把原件存入 SQLite。實際 CLI 證實相同候選 SHA 與既有路徑交叉讀回，錯誤雜湊不改動前版。價格／場次 UNKNOWN、DETAIL HOLD 保留。自然 CI `49547813062`／`152553647668` SUCCESS（176 項），native `49547813045` SKIPPED；Artifact `16881794650` 僅歷史 REVIEW 重啟。無正式手機准入、正式 GET／Claim、真實活動增量、資料修改、部署或發布，維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
