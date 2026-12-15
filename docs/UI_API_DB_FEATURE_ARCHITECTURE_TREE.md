@@ -10622,3 +10622,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G02／G03｜離線候選活動期間顯示秒與小數秒（2026-12-15 UTC）
 
 #247 `2aa4281c902cc64765afb7ea639337a68e5ac2cd`（父 `cb9080cc84f142089a1735266ab1e891fffd588f`；[CP 7722991797](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7722991797)）獨立驗證：原候選預覽把同一分鐘內的起止時間顯示成相同時間；現保留 LIST 證據已記錄的非零秒及小數秒，整分和日期範圍維持原樣。這是活動區間而非場次；價格、場次仍未知，詳情 HOLD。自然 exact-head CI `49459884699`／`152254031431` SUCCESS；原始 artifact `16842223846` 已獨立核對，僅歷史 REVIEW；native `49459884820` SKIPPED。合成驗證無正式取證、Android、正式資料或發布。NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION；續作合法已有活動資料的解析及清單更新。
+
+
+### V3-G02／G03｜隔離 LIST_ONLY 候選清單接入 SQLite（2026-12-15 UTC，Owner 指派）
+
+#247 `cc26cfc8c40401a886b9aaea4bbbda65b50b83d1`（父 `2aa4281c902cc64765afb7ea639337a68e5ac2cd`；[CP 7723660661](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7723660661)）：已釘選 LIST_ONLY 清單可隔離存入 SQLite、依前版摘要作原子更新並另程序唯讀；擋較舊或同時間矛盾的來源、保留前版及差異，兩個 CLI 同一前版只准一個更新。自然 exact-head `49464116053`／`152268195401` SUCCESS（172）；原始 artifact `16843883033` 僅歷史 REVIEW，native `49464115816` SKIPPED。合成驗證，不計為自主排程交付或新真實活動。#121340 仍待首驗准入；#7778、#123038、TaiNEX 歷史限制不變。手機權威／可信 UTC／正式來源／R09 均 HOLD；續接同一候選 SQLite 至 G03 JSON／LKG／Diff／Rollback。NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION；無發布。
