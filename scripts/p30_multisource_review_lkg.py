@@ -1280,9 +1280,19 @@ def _city121340_period(start,end):
 def _city121340_required_text(value, cap):
     # Canonical Unicode spellings of the same source title/venue identify
     # the same event. Do not compatibility-fold, casefold or change IDs.
-    from unicodedata import normalize
+    from unicodedata import category, normalize
     safe = _ce_safe_text(value, cap)
-    return _ce_safe_text(normalize("NFC", safe), cap) if safe is not None else None
+    if safe is None:
+        return None
+    normalized = _ce_safe_text(normalize("NFC", safe), cap)
+    # Required labels must contain a visible base, not just zero-width
+    # format characters, orphan marks, or blank glyphs classified as L/S.
+    # Do not remove joins/marks from actual multilingual names or emoji.
+    blank_glyphs = "\u115f\u1160\u2800\u3164\uffa0"
+    if normalized is None or not any(
+            category(char)[0] in "LNPS" and char not in blank_glyphs for char in normalized):
+        return None
+    return normalized
 
 
 def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of):

@@ -5046,3 +5046,81 @@ class MobileCity121340OriginalCliTest(unittest.TestCase):
             self.assertEqual(original.read_bytes(),raw)
             with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as sql:
                 self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(1,))
+
+
+    def test_required_visible_title_and_venue_before_list_or_sqlite_lkg(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+
+        repo = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            private = root / "private"
+            private.mkdir(mode=0o700)
+            isolated = root / "_isolated_review"
+            isolated.mkdir(mode=0o700)
+            db = isolated / ".eventradar-v3-candidate/catalog.db"
+            original = private / "source.json"
+            manifest = private / "manifest.json"
+            output = isolated / "city.json"
+            visible_title = "台北 Cafe\u0301 👩\u200d🎨"
+            visible_venue = "★"
+            base = {"DataSN":"LOCAL-1","title":visible_title,"地點":visible_venue,
+                    "活動開始時間":"2026-12-18","活動結束時間":"2026-12-19"}
+            invalid = [dict(base, DataSN="BLANK-TITLE", title="\u200b\u2060\ufeff"),
+                       dict(base, DataSN="BLANK-VENUE", **{"地點":"\u0301\ufe0f\u2800"}),
+                       dict(base, DataSN="BLANK-GROUP", title="\u115f\u1160\u3164\uffa0")]
+            conflict = dict(base, DataSN="CONFLICT", title="有內容的活動")
+            conflict_bad = dict(conflict, title="\ufe0f\u200d")
+
+            def stage(rows, hour):
+                raw = json.dumps(rows,ensure_ascii=False).encode()
+                original.write_bytes(raw)
+                original.chmod(0o600)
+                manifest.write_text(json.dumps(dict(catalogue="https://data.gov.tw/dataset/121340",
+                    list_file=original.name,list_sha256=hashlib.sha256(raw).hexdigest(),
+                    observed_at=f"2026-12-15T{hour:02}:00:00Z",
+                    as_of=f"2026-12-15T{hour:02}:30:00Z")))
+                manifest.chmod(0o600)
+            def run(*args):
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                                       *map(str,args)],cwd=root,capture_output=True,text=True,
+                                      env={**os.environ,"PYTHONPATH":str(repo)})
+            def install(*args):
+                return run("--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                           "--input",manifest,"--output",db,*args)
+            def snapshot(*args):
+                return run("--taipei-121340","--open-data-list-only","--input",manifest,"--output",output,*args)
+
+            stage([invalid[0],conflict,base,invalid[1],conflict_bad,invalid[2]],1)
+            stored = install()
+            self.assertEqual(stored.returncode,0,stored.stderr)
+            first = json.loads(stored.stdout)
+            self.assertEqual(first["coverage"]["retained_source_rows"],1)
+            self.assertEqual((first["native_get"],first["published_delta"]),(0,0))
+            resolved = snapshot()
+            self.assertEqual(resolved.returncode,0,resolved.stderr)
+            original_snapshot = output.read_bytes()
+            (row,) = json.loads(original_snapshot)["review_rows"]
+            self.assertEqual(row["_candidate"]["source_event_id"],"LOCAL-1")
+            self.assertEqual((row["title"],row["location"]),("台北 Café 👩\u200d🎨","★"))
+            self.assertEqual(row["_candidate"]["detail_decision"],"HOLD")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Price"],"UNKNOWN")
+            self.assertEqual(row["_candidate"]["field_evidence"]["Showtimes"],"UNKNOWN")
+
+            stage(list(reversed(invalid)),2)
+            pin = first["revision_sha256"]
+            rejected = install("--previous-sha256",pin)
+            self.assertEqual(rejected.returncode,2,rejected.stderr)
+            self.assertIn("CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD",rejected.stderr)
+            rejected_snapshot = snapshot("--previous-sha256",hashlib.sha256(original_snapshot).hexdigest())
+            self.assertEqual(rejected_snapshot.returncode,1,rejected_snapshot.stderr)
+            self.assertIn("CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD",rejected_snapshot.stderr)
+            self.assertEqual(output.read_bytes(),original_snapshot)
+            with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as sql:
+                (count,) = sql.execute("SELECT COUNT(*) FROM snapshot").fetchone()
+                self.assertEqual(count,1)
+                (head,) = sql.execute("SELECT snapshot_sha256 FROM candidate_head").fetchone()
+                self.assertEqual(head,pin)
