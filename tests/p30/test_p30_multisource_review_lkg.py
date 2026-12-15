@@ -2463,6 +2463,39 @@ class TaipeiCity121340FileOnlyTest(unittest.TestCase):
             self.assertIn("未知／未知",html)
             self.assertIn("待驗（HOLD）",html)
 
+    def test_cli_rejects_invalid_numeric_offsets_without_replacing_pinned_candidate(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            date_only = self.row("calendar", 活動開始時間="2026-12-12", 活動結束時間="2026-12-14")
+            plus = self.row("plus", 活動開始時間="2026-12-12T19:00:00+08:59",
+                            活動結束時間="2026-12-13T19:00:00+08:59")
+            minus = self.row("minus", 活動開始時間="2026-12-12T12:00:00-05:30",
+                             活動結束時間="2026-12-13T12:00:00Z")
+            malformed = [
+                self.row("bad-start", 活動開始時間="2026-12-12T19:00:00+08:60"),
+                self.row("bad-end", 活動結束時間="2026-12-13T19:00:00-00:61"),
+                self.row("bad-hour", 活動結束時間="2026-12-13T19:00:00+24:00"),
+                self.row("unknown-offset", 活動結束時間="2026-12-13T19:00:00-00:00"),
+            ]
+            good = self.run_file(root, [date_only, plus, minus, *malformed])
+            self.assertEqual(good.returncode, 0, good.stderr)
+            target = root / "_isolated_review/taipei-portal.json"
+            baseline = target.read_bytes()
+            snap = json.loads(baseline)
+            rows = {r["_candidate"]["source_event_id"]:r["_candidate"] for r in snap["review_rows"]}
+            self.assertEqual(set(rows), {"calendar", "plus", "minus"})
+            self.assertEqual(snap["coverage"]["invalid_rows"], len(malformed))
+            self.assertEqual(rows["plus"]["period_start_at"], "2026-12-12T10:01:00+00:00")
+            self.assertEqual(rows["minus"]["period_start_at"], "2026-12-12T17:30:00+00:00")
+            self.assertEqual(rows["calendar"]["period_end_date"], "2026-12-14")
+            self.assertTrue(all(row["field_evidence"]["Showtimes"] == "UNKNOWN" for row in rows.values()))
+            digest = hashlib.sha256(baseline).hexdigest()
+            fail = self.run_file(root, malformed, "2026-12-12T11:00:00Z", "--previous-sha256",
+                                 digest, as_of="2026-12-12T11:00:00Z")
+            self.assertNotEqual(fail.returncode, 0)
+            self.assertIn("CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD", fail.stderr)
+            self.assertEqual(target.read_bytes(), baseline)
+
     def test_exact_end_expires_consistently_but_calendar_end_day_remains(self):
         from scripts import p30_multisource_review_lkg as src
         end = "2026-12-12T18:00:00+08:00"

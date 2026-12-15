@@ -1259,7 +1259,10 @@ def _city121340_period(start,end):
     # Accept only unambiguous date-only pairs or timestamps with offsets.
     if all(isinstance(v,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",v) for v in (start,end)):
         return "LIST_CALENDAR_DAYS_ONLY",_ce_day(start),_ce_day(end)
-    pattern=r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+    # datetime.fromisoformat normalizes offset-minute overflow (e.g.
+    # +08:60 becomes +09:00). Reject invalid literals before normalization.
+    pattern=(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?"
+             r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
     if not all(isinstance(v,str) and re.fullmatch(pattern,v,re.ASCII) and not v.endswith("-00:00")
                for v in (start,end)):
         raise ValueError("CITY121340_PERIOD_SEMANTICS_HOLD")
