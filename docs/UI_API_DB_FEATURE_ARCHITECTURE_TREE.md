@@ -10652,3 +10652,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G03｜合成 SQLite 匯出不確定狀態與唯讀讀回（2026-12-15 15:02:40Z 自主排程）
 
 #247 `8d7610f9cef1fd3f535a86b3e01e3225a6c46528`／[CP 7739652492](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7739652492)：合成 ZIP 在連結後遭目錄 fsync 或讀回失敗，明示不確定且不重送、不覆寫。以獨立保留的預期 ZIP SHA-256 及原固定合成 SQLite 做唯讀核對，只證明當下位元組，不宣稱重啟持久。實際 CLI 原版兩項重現失敗，修補後通過；既有 ZIP 內容、LKG／Diff／Rollback 不變。自然 CI `49572503525`／`152641561112` SUCCESS（176 項），native `49572503558` SKIPPED，Artifact `16893824357` 僅歷史 REVIEW 重啟。無新資料投影、正式來源 GET／Claim、資料修改、部署或發布，維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G02｜#121340 空白名稱或場地不寫入候選（2026-12-15 16:02:40Z 自主排程）
+
+#247 `edf3e3593fbffd802a0cec8f860b2a804d379d8f`／[CP 7741249334](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7741249334)：只有零寬字元、孤立標記或已知空白字形的名稱或場地，不再算必填欄位完整。保留繁中文字、合法組合字與表情符號；不改來源 ID、同 ID 衝突或票價／場次 UNKNOWN。原版合成 CLI 錯列 3 筆，修後只保留 1 個有效合成項目；全批不合格時，LIST 舊檔與 SQLite 舊修訂均保留。自然 CI `49583909971`／`152682499733` SUCCESS（177 項），native `49583910274` SKIPPED；Artifact `16900392914` 僅歷史 REVIEW 重啟。未擷取正式來源、Claim、改正式資料、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
