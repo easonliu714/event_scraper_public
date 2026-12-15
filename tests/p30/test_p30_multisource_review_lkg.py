@@ -2581,6 +2581,66 @@ class OpenDataReviewBoardCLI(unittest.TestCase):
                 cwd=root,env={**os.environ,"PYTHONPATH":str(repo)+os.pathsep+os.environ.get("PYTHONPATH","")},
                 capture_output=True,text=True,timeout=6)
 
+    def test_board_cannot_backdate_newer_source_snapshot_or_its_filtered_rows(self):
+        city=TaipeiCity121340FileOnlyTest()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            earlier=self.stamp
+            actual_observation="2026-12-12T10:01:00Z"
+            actual_evaluation="2026-12-12T10:03:00Z"
+            new_board_time="2026-12-12T10:02:00Z"
+            original=city.row("same", 地點="原有場館")
+            changed=city.row("same", 地點="更新場館")
+            ingest=city.run_file(root,[original],earlier,as_of=earlier)
+            self.assertEqual(ingest.returncode,0,ingest.stderr)
+            source=root/"_isolated_review/taipei-portal.json"
+            source_prior=source.read_bytes()
+            old,_=self.stage(root,[json.loads(source_prior)],earlier)
+            result=self.run_board(root)
+            self.assertEqual(result.returncode,0,result.stderr)
+            prior=old.read_bytes()
+            pinned=hashlib.sha256(prior).hexdigest()
+            self.assertEqual(json.loads(prior)["cards"][0]["location"],"原有場館")
+
+            changed_rows=[changed,city.row("expired-by-source",
+                          活動結束時間="2026-12-12T18:02:30+08:00")]
+            result=city.run_file(root,changed_rows,actual_observation,"--previous-sha256",
+                                 hashlib.sha256(source_prior).hexdigest(),as_of=actual_evaluation)
+            self.assertEqual(result.returncode,0,result.stderr)
+            new_snapshot=json.loads(source.read_bytes())
+            self.assertEqual(new_snapshot["coverage"]["expired_rows"],1)
+            for stamp in ("2026-12-12T10:00:30Z",new_board_time):
+                with self.subTest(stamp=stamp):
+                    self.stage(root,[new_snapshot],stamp)
+                    result=self.run_board(root,"--previous-sha256",pinned)
+                    self.assertNotEqual(result.returncode,0,result.stderr)
+                    self.assertIn("OD_BOARD_FUTURE_SNAPSHOT_RETAIN_LKG_HOLD",result.stderr)
+                    self.assertEqual(old.read_bytes(),prior)
+
+            for damaged,stamp,error in [
+                (dict(new_snapshot, observed_at="2026-12-12T10:04:00Z"),actual_evaluation,
+                 "OD_BOARD_SNAPSHOT_CLOCK_ORDER_HOLD"),
+                (dict(new_snapshot, observed_at=None),actual_evaluation,"OD_REVIEW_CLOCK_HOLD"),
+                (dict(new_snapshot, as_of="2026-12-12T19:03:00+08:60"),actual_evaluation,
+                 "OD_REVIEW_CLOCK_HOLD"),
+                (new_snapshot,"2026-12-12T19:03:00+08:60","OD_REVIEW_CLOCK_HOLD"),
+                (new_snapshot,"2026-12-12T10:03:00-00:00","OD_REVIEW_CLOCK_HOLD")]:
+                self.stage(root,[damaged],stamp)
+                result=self.run_board(root,"--previous-sha256",pinned)
+                self.assertNotEqual(result.returncode,0,result.stderr)
+                self.assertIn(error,result.stderr)
+                self.assertEqual(old.read_bytes(),prior)
+
+            self.stage(root,[new_snapshot],"2026-12-12T18:03:00+08:00")
+            result=self.run_board(root,"--previous-sha256",pinned)
+            self.assertEqual(result.returncode,0,result.stderr)
+            advanced=old.read_bytes()
+            self.assertEqual(json.loads(advanced)["cards"][0]["location"],"更新場館")
+            self.stage(root,[new_snapshot],"2026-12-12T10:04:00Z")
+            result=self.run_board(root,"--previous-sha256",hashlib.sha256(advanced).hexdigest())
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(json.loads(old.read_bytes())["cards"][0]["location"],"更新場館")
+
     def test_review_only_groups_two_sources_without_identity_merge(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)

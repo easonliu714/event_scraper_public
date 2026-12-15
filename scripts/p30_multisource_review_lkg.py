@@ -1353,6 +1353,20 @@ def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of
             "independently_accepted_fields":0}
 
 
+_OD_CLOCK = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                       r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+
+
+def _od_review_clock(value):
+    # A caller-supplied evaluation/observation claim, not trusted acquisition time.
+    if not isinstance(value,str) or not _OD_CLOCK.fullmatch(value) or value.endswith("-00:00"):
+        raise ValueError("OD_REVIEW_CLOCK_HOLD")
+    try:
+        return utc(value)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("OD_REVIEW_CLOCK_HOLD") from exc
+
+
 def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha256, *, city_portal=False):
     parser,kind,catalogue=(taipei_city_121340_list_review,_CITY121340_KIND,_CITY121340_CATALOGUE
                            ) if city_portal else (cultureexpress_151940_list_review,_CE_KIND,_CE_CATALOGUE)
@@ -1369,7 +1383,8 @@ def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha
         raise ValueError("CE_ORIGINAL_FILE_HOLD")
     candidate=parser(raw=_tourism_read(raw_path,_CE_CAP),
               catalogue=manifest.get("catalogue"),list_sha256=manifest.get("list_sha256"),
-              observed_at=utc(manifest.get("observed_at")),as_of=utc(manifest.get("as_of")))
+              observed_at=_od_review_clock(manifest.get("observed_at")),
+              as_of=_od_review_clock(manifest.get("as_of")))
     if target.exists():
         old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
         _tourism_match_hash(old,previous_sha256)
@@ -1379,8 +1394,8 @@ def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha
                 or prior.get("published_delta")!=0 or prior.get("evidence_mode")!="LIST_ONLY"):
             raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD")
         try:
-            prior_observed = utc(prior.get("observed_at"))
-            prior_as_of = utc(prior.get("as_of"))
+            prior_observed = _od_review_clock(prior.get("observed_at"))
+            prior_as_of = _od_review_clock(prior.get("as_of"))
             if not timedelta(0) <= prior_as_of - prior_observed <= timedelta(days=2):
                 raise ValueError
         except (ValueError, OverflowError) as exc:
@@ -1488,6 +1503,16 @@ def _build_open_data_review_board(inputs, as_of):
                 or document.get("input_authority")!="PRESERVED_FILES_UNATTESTED_ACQUISITION"
                 or not re.fullmatch(r"[0-9a-f]{64}",str(document.get("list_sha256")))):
             raise ValueError("OD_BOARD_SNAPSHOT_BINDING_HOLD")
+        # These producers already filtered rows at their own evaluation time.
+        # A board cannot project that subset backwards. Legacy Tourism/NTPC
+        # expose source modified dates, not equivalent observation/evaluation claims.
+        if kind in (_CE_KIND,_CITY121340_KIND):
+            observed=_od_review_clock(document.get("observed_at"))
+            evaluated=_od_review_clock(document.get("as_of"))
+            if not timedelta(0)<=evaluated-observed<=timedelta(days=2):
+                raise ValueError("OD_BOARD_SNAPSHOT_CLOCK_ORDER_HOLD")
+            if evaluated>as_of:
+                raise ValueError("OD_BOARD_FUTURE_SNAPSHOT_RETAIN_LKG_HOLD")
         rows=document.get("review_rows")
         if not isinstance(rows,list) or not 1<=len(rows)<=_CE_MAX_ROWS or len(seen)+len(rows)>_CE_MAX_ROWS:
             raise ValueError("OD_BOARD_ROW_CAP_HOLD")
@@ -1545,7 +1570,7 @@ def _open_data_review_board_file(manifest, output, previous_sha256):
         inputs.append((_tourism_read(path,_ISOLATED_SNAPSHOT_MAX_BYTES),pair["sha256"]))
         if sum(len(raw) for raw,_ in inputs)>_ISOLATED_SNAPSHOT_MAX_BYTES:
             raise ValueError("OD_BOARD_TOTAL_BYTES_HOLD")
-    result=_build_open_data_review_board(inputs,utc(manifest["as_of"]))
+    result=_build_open_data_review_board(inputs,_od_review_clock(manifest["as_of"]))
     if target.exists():
         old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
         _tourism_match_hash(old,previous_sha256)
@@ -1566,7 +1591,7 @@ def _open_data_review_board_file(manifest, output, previous_sha256):
         prior_source_ids={row["source_id"] for row in prior["inputs"]}
         new_source_ids={row["source_id"] for row in result["inputs"]}
         # Don't erase a missing source on refresh or accept a stale replay.
-        if not prior_source_ids<=new_source_ids or utc(result["as_of"])<=utc(prior["as_of"]):
+        if not prior_source_ids<=new_source_ids or _od_review_clock(result["as_of"])<=_od_review_clock(prior["as_of"]):
             raise ValueError("OD_BOARD_NON_ADVANCING_OR_MISSING_SOURCE_RETAIN_LKG_HOLD")
         if not result["cards"]:
             # A zero-card evaluation is valid, but cannot erase a prior still-
@@ -1642,7 +1667,7 @@ def _open_data_review_preview_components(raw, board_sha256):
             or any(type(board.get(k)) is not int or board[k]!=0 for k in
                    ("published_delta","native_get","identity_merges","independently_accepted_fields"))):
         raise ValueError("OD_PREVIEW_BOARD_AUTHORITY_HOLD")
-    timestamp=utc(board.get("as_of")).astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
+    timestamp=_od_review_clock(board.get("as_of")).astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
     rows=board.get("cards")
     if not isinstance(rows,list) or len(rows)>_CE_MAX_ROWS:
         raise ValueError("OD_PREVIEW_CARD_BOUNDS_HOLD")
