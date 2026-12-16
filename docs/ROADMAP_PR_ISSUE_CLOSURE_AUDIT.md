@@ -5912,3 +5912,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G01｜歷史多主機耗用保留（12/16 15:02:40 +08:00 既有排程）
 
 #247 `dc7b4fab3878f1506d7c96bbf41e6e79a8522e45`／[CP 7762410842](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7762410842)：共用 SQLite 原件及現有 V1 摘要不重寫；合成 V2 驗證同一資料集可保留兩主機各自最晚可能耗用時間，分列主機 24h、全域 24h／7d 滑動額度。相同證據摘要不去除耗用；既有已耗用、永久拒絕、別名防重及未知 HOLD 不變。獨立覆核，自然 exact-head CI `49741028776`／`153229499363` SUCCESS（184）；native `49741028775` SKIPPED；Artifact `16972685784` 僅歷史 REVIEW/LKG 4→4 無新 FIELD。真實歷史收據、可信 UTC、Owner 手機權威及正式來源／Claim 尚未驗收，無正式內容 JSON、部署、發布或費用；ERC2 v202 追加交易不確定性仍是獨立缺口。不回補舊時槽，維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+### 2026-12-16 16:02 自主施工｜V3-G03 ERC2 v202 既有 SQLite 追加唯讀復原
+
+- #247 `e5f2469f808ebda0c4ee54a187adae5c2a3ad3c4`、CP [7763851005](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7763851005)：追加抵達 COMMIT 但結果不確定時仍 HOLD，回傳先算的目標版本，僅允許唯讀核對，不重送。DML／舊 CAS 拒絕行為與 v203 選擇器、首次入庫均保留。隔離 SQLite／CLI 已查驗 COMMIT 前後及關閉故障，未寫成時仍保留舊版。
+- Exact-head CI [49751347112](https://github.com/easonliu714/event_scraper_public/actions/runs/49751347112)／Job 153263283282 **185 PASS**，Native 49751347119 SKIPPED。Artifact 16976576662 已獨立讀回，僅歷史 Smoke 4→4，無新來源活動。
+- 限合成候選回復；真實來源、手機權威、可信 UTC、重啟與正式發布未驗，無正式 GET／Claim／JSON／部署／費用。歷史停滯不回填；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
