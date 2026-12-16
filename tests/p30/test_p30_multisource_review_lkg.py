@@ -3991,6 +3991,102 @@ class MobileV3EntryReadback(unittest.TestCase):
         self.assertFalse(denied["signed_clock_device_witness_and_v3_readback_checked"])
         self.assertNotIn("PRIVATE", json.dumps(denied))
 
+    def test_local_elapsed_clock_window_rejects_suspend_and_mixed_attempts(self):
+        from scripts import p30_multisource_review_lkg as src
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            packet, sign = OpenDataActivationReadbackTest().create_attestations(root)
+            pin = packet["trust_pins"]["clock_authority_sha256"]
+            clock_key = (root/"clock-public.der").read_bytes()
+            def openssl(*args):
+                return subprocess.run(["/usr/bin/openssl", *args], cwd=root, capture_output=True,
+                                      timeout=6, check=True).stdout
+            openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-out", "mobile.key")
+            public = openssl("pkey", "-in", "mobile.key", "-pubout", "-outform", "DER")
+            raw, history = MobileV3RetiredHistory().packet()
+            private = root/"writer"
+            private.mkdir(mode=0o700)
+
+            def proofs(challenge):
+                envelope = {**challenge, "kind":src._GOV_OD_CLOCK_KIND, "purpose":"PENDING_SOURCE_STAGE",
+                            "lower_utc":BASE+80, "upper_utc":BASE+81}
+                sig, digest = sign("CLOCK", envelope, "clock")
+                stmt = src.mobile_pending_device_statement_rehearsal(challenge, digest)
+                (root/"elapsed-statement").write_bytes(src._gov_od_attestation_bytes("MOBILE_DEVICE", stmt))
+                device = {"public_der":public, "signature":base64.b64encode(openssl(
+                    "dgst", "-sha256", "-sign", "mobile.key", "elapsed-statement")).decode()}
+                return dict(clock_evidence={"envelope":envelope, "signature":sig, "clock_public_der":clock_key},
+                            clock_authority_sha256=pin, device_evidence=device)
+
+            with GovOpenDataLedger(private,ACT,bootstrap_offline=True,history_payload=raw,
+                                   expected_history_pin=history) as ledger:
+                args = dict(ledger=ledger, plan=P(50), seq=0, verifier_nonce="8"*64,
+                            device_key_sha256=hashlib.sha256(public).hexdigest())
+                legacy = src.mobile_pending_clock_challenge_rehearsal(**args)
+                with patch.object(src.time, "CLOCK_BOOTTIME", 7, create=True):
+                    for phases, reason in (
+                        ([3_000_000_000, 63_300_000_000], "OD_UTC_CLOCK_SPAN_HOLD"),
+                        ([3_000_000_000, 3_150_000_000, 63_300_000_000], "OD_UTC_CLOCK_SPAN_HOLD"),
+                        ([3_000_000_000, 3_150_000_000, 3_100_000_000], "OD_UTC_MONOTONIC_HOLD"),
+                    ):
+                        with (self.subTest(phases=phases),
+                              patch.object(src.time, "clock_gettime_ns", side_effect=phases) as boot,
+                              patch.object(src.time, "monotonic_ns", return_value=300_000_000) as legacy_now):
+                            attempt, challenge = src.start_mobile_elapsed_clock_rehearsal(**args)
+                            self.assertNotEqual(challenge["nonce_sha256"], legacy["nonce_sha256"])
+                            payload = proofs(challenge)
+                            with self.assertRaisesRegex(ValueError, reason):
+                                src.prepare_mobile_pending_rehearsal(**args, **payload, elapsed_attempt=attempt)
+                            with self.assertRaisesRegex(ValueError, "OD_MOBILE_ELAPSED_ATTEMPT_SPENT_HOLD"):
+                                src.prepare_mobile_pending_rehearsal(**args, **payload, elapsed_attempt=attempt)
+                            self.assertEqual(boot.call_args_list, [unittest.mock.call(7)]*len(phases))
+                            legacy_now.assert_not_called()
+                            self.assertEqual(ledger.readback(), [])
+                    with (patch.object(src.time, "clock_gettime_ns", side_effect=OSError("no clock")),
+                          patch.object(src.time, "monotonic_ns") as fallback):
+                        with self.assertRaisesRegex(ValueError, "OD_MOBILE_ELAPSED_CLOCK_UNAVAILABLE_HOLD"):
+                            src.start_mobile_elapsed_clock_rehearsal(**args)
+                        fallback.assert_not_called()
+                    with patch.object(src.time, "clock_gettime_ns",
+                                      side_effect=[3_000_000_000, 3_010_000_000,
+                                                   3_020_000_000, 3_030_000_000,
+                                                   3_040_000_000, 3_050_000_000,
+                                                   3_060_000_000, 3_070_000_000, 3_080_000_000]):
+                        first, challenge = src.start_mobile_elapsed_clock_rehearsal(**args)
+                        payload = proofs(challenge)
+                        with self.assertRaisesRegex(ValueError, "OD_MOBILE_CLOCK_EVIDENCE_HOLD"):
+                            src.prepare_mobile_pending_rehearsal(**args, elapsed_attempt=first,
+                                **{**payload,"clock_evidence":{**payload["clock_evidence"],"sent_mono_ns":0}})
+                        with self.assertRaisesRegex(ValueError, "OD_MOBILE_ELAPSED_ATTEMPT_SPENT_HOLD"):
+                            src.prepare_mobile_pending_rehearsal(**args, **payload, elapsed_attempt=first)
+
+                        second, newer = src.start_mobile_elapsed_clock_rehearsal(**args)
+                        self.assertNotEqual(newer["nonce_sha256"], challenge["nonce_sha256"])
+                        with self.assertRaisesRegex(ValueError, "OD_UTC_CLOCK_CHALLENGE_HOLD"):
+                            src.prepare_mobile_pending_rehearsal(**args, **payload, elapsed_attempt=second)
+                        foreign, other = src.start_mobile_elapsed_clock_rehearsal(**args)
+                        with self.assertRaisesRegex(ValueError, "OD_MOBILE_ELAPSED_BINDING_HOLD"):
+                            src.prepare_mobile_pending_rehearsal(**{**args,"plan":P(51)}, **proofs(other),
+                                                                  elapsed_attempt=foreign)
+                        valid, final = src.start_mobile_elapsed_clock_rehearsal(**args)
+                        good = proofs(final)
+                        foreign_pid = src.os.getpid()+1
+                        with patch.object(src.os, "getpid", return_value=foreign_pid):
+                            with self.assertRaisesRegex(ValueError, "OD_MOBILE_ELAPSED_PROCESS_HOLD"):
+                                src.prepare_mobile_pending_rehearsal(**args, **good, elapsed_attempt=valid)
+                        self.assertEqual(ledger.readback(), [])
+                        # The legacy fixture preparation cannot reinterpret this domain.
+                        with self.assertRaisesRegex(ValueError, "OD_UTC_CLOCK_CHALLENGE_HOLD"):
+                            src.prepare_mobile_pending_rehearsal(**args, **{**good, "clock_evidence":{
+                                **good["clock_evidence"],"sent_mono_ns":0,"received_mono_ns":0,
+                                "current_mono_ns":0}})
+                        record = src.prepare_mobile_pending_rehearsal(**args, **good, elapsed_attempt=valid)
+                        self.assertNotIn("url", record)
+                        self.assertEqual(ledger.readback()[0]["state"], "PENDING")
+                        with self.assertRaisesRegex(ValueError, "OD_MOBILE_ELAPSED_ATTEMPT_SPENT_HOLD"):
+                            src.prepare_mobile_pending_rehearsal(**args, **good, elapsed_attempt=valid)
+                    self.assertEqual(len(ledger.readback()), 1)
+
     def test_signed_clock_and_independent_witness_bind_the_same_committed_pending(self):
         from scripts import p30_multisource_review_lkg as src
         with tempfile.TemporaryDirectory() as d:

@@ -4726,20 +4726,84 @@ def mobile_pending_clock_challenge_rehearsal(*, ledger, plan, seq, verifier_nonc
                                         plan.identity_hash(),seq,detail_id])}
 
 
+def _mobile_boottime_ns():
+    # Android elapsed realtime includes suspend, unlike CLOCK_MONOTONIC.
+    # Missing kernel/Python support is a HOLD, not a change of clock domain.
+    try:
+        instant = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError, ValueError) as exc:
+        raise ValueError("OD_MOBILE_ELAPSED_CLOCK_UNAVAILABLE_HOLD") from exc
+    _gov_od_require(type(instant) is int and 0 <= instant < 2**63,
+                    "OD_MOBILE_ELAPSED_CLOCK_UNAVAILABLE_HOLD")
+    return instant
+
+
+class _MobileElapsedClockAttempt:
+    """Process-local single-use rehearsal state; never a transferable capability."""
+
+    def __init__(self, binding, sent):
+        from threading import Lock
+        self.binding = binding
+        self.sent = sent
+        self.owner_pid = os.getpid()
+        self.random = secrets.token_hex(32)
+        self._used = False
+        self._lock = Lock()
+
+    def challenge(self, binding):
+        key_set = ("activation_id", "ledger_revision_sha256", "nonce_sha256")
+        _gov_od_require(tuple(binding[k] for k in key_set) == self.binding,
+                        "OD_MOBILE_ELAPSED_BINDING_HOLD")
+        return {**binding, "nonce_sha256": _gov_od_hash([
+            "EVENTRADAR_V3_MOBILE_BOOTTIME_REHEARSAL_V1", binding["nonce_sha256"], self.random])}
+
+    def consume(self):
+        # Do not touch a copied process's lock, which may have been held at fork.
+        _gov_od_require(os.getpid() == self.owner_pid, "OD_MOBILE_ELAPSED_PROCESS_HOLD")
+        with self._lock:
+            _gov_od_require(not self._used, "OD_MOBILE_ELAPSED_ATTEMPT_SPENT_HOLD")
+            self._used = True
+        return _mobile_boottime_ns()
+
+
+def start_mobile_elapsed_clock_rehearsal(*, ledger, plan, seq, verifier_nonce, device_key_sha256, detail_id=None):
+    """Capture same-boot elapsed time before returning a fresh offline challenge.
+
+    This does not contact an authority, validate Android identity, or enable
+    capture. Finish through prepare_mobile_pending_rehearsal with this attempt.
+    """
+    binding = mobile_pending_clock_challenge_rehearsal(ledger=ledger,plan=plan,seq=seq,
+                      verifier_nonce=verifier_nonce,device_key_sha256=device_key_sha256,detail_id=detail_id)
+    attempt = _MobileElapsedClockAttempt(tuple(binding[k] for k in
+        ("activation_id", "ledger_revision_sha256", "nonce_sha256")), _mobile_boottime_ns())
+    return attempt, attempt.challenge(binding)
+
+
 def prepare_mobile_pending_rehearsal(*, ledger, plan, seq, verifier_nonce,
-        clock_evidence, clock_authority_sha256, device_key_sha256, device_evidence, detail_id=None):
+        clock_evidence, clock_authority_sha256, device_key_sha256, device_evidence, detail_id=None,
+        elapsed_attempt=None):
     """Use the existing signed-clock contract to reserve one offline PENDING.
 
-    No callback, transport, raw URL, or capability is returned. A valid input
-    can only create a rehearsal intent; lost or unusable proof cannot replay it.
+    Without a local attempt the legacy serialized timing path remains fixture
+    rehearsal only. Neither mode returns a transport, raw URL or capability.
     """
+    local_elapsed = elapsed_attempt is not None
+    expected_fields = {"envelope", "signature", "clock_public_der"}
+    if local_elapsed:
+        _gov_od_require(type(elapsed_attempt) is _MobileElapsedClockAttempt,
+                        "OD_MOBILE_ELAPSED_ATTEMPT_HOLD")
+        received = elapsed_attempt.consume()
+    else:
+        expected_fields.update(("sent_mono_ns", "received_mono_ns", "current_mono_ns"))
     challenge = mobile_pending_clock_challenge_rehearsal(ledger=ledger,plan=plan,seq=seq,
                          verifier_nonce=verifier_nonce,device_key_sha256=device_key_sha256,detail_id=detail_id)
-    _gov_od_require(type(clock_evidence) is dict and set(clock_evidence)=={
-        "envelope","signature","clock_public_der","sent_mono_ns","received_mono_ns",
-        "current_mono_ns"}, "OD_MOBILE_CLOCK_EVIDENCE_HOLD")
-    _gov_od_require(type(clock_evidence["envelope"]) is dict,"OD_MOBILE_CLOCK_EVIDENCE_HOLD")
+    _gov_od_require(type(clock_evidence) is dict and set(clock_evidence)==expected_fields
+                    and type(clock_evidence["envelope"]) is dict, "OD_MOBILE_CLOCK_EVIDENCE_HOLD")
     clock_evidence = {**clock_evidence,"envelope":dict(clock_evidence["envelope"])}
+    if local_elapsed:
+        challenge = elapsed_attempt.challenge(challenge)
+        clock_evidence.update(sent_mono_ns=elapsed_attempt.sent, received_mono_ns=received,
+                              current_mono_ns=received)
     _,clock_pin = verify_government_open_data_clock_envelope(**clock_evidence,**challenge,
                     authority_sha256=clock_authority_sha256,purpose="PENDING_SOURCE_STAGE")
     _gov_od_require(device_key_sha256!=clock_authority_sha256,"OD_MOBILE_DEVICE_KEY_HOLD")
@@ -4747,7 +4811,7 @@ def prepare_mobile_pending_rehearsal(*, ledger, plan, seq, verifier_nonce,
         mobile_pending_device_statement_rehearsal(challenge,clock_pin),device_evidence,device_key_sha256)
     # Verification consumes monotonic time. Use projected bounds at the later
     # instant, not the time sampled before checking device possession.
-    now = time.monotonic_ns()
+    now = _mobile_boottime_ns() if local_elapsed else time.monotonic_ns()
     _gov_od_require(now>=clock_evidence["current_mono_ns"],"OD_UTC_MONOTONIC_HOLD")
     clock = _gov_od_clock_bounds(clock_evidence["envelope"],clock_evidence["sent_mono_ns"],
                                  clock_evidence["received_mono_ns"],now)
