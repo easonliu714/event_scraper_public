@@ -5918,3 +5918,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - #247 `e5f2469f808ebda0c4ee54a187adae5c2a3ad3c4`、CP [7763851005](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7763851005)：追加抵達 COMMIT 但結果不確定時仍 HOLD，回傳先算的目標版本，僅允許唯讀核對，不重送。DML／舊 CAS 拒絕行為與 v203 選擇器、首次入庫均保留。隔離 SQLite／CLI 已查驗 COMMIT 前後及關閉故障，未寫成時仍保留舊版。
 - Exact-head CI [49751347112](https://github.com/easonliu714/event_scraper_public/actions/runs/49751347112)／Job 153263283282 **185 PASS**，Native 49751347119 SKIPPED。Artifact 16976576662 已獨立讀回，僅歷史 Smoke 4→4，無新來源活動。
 - 限合成候選回復；真實來源、手機權威、可信 UTC、重啟與正式發布未驗，無正式 GET／Claim／JSON／部署／費用。歷史停滯不回填；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+### 2026-12-16 17:02 自主施工｜V3-G02／G03 #121340 既有候選的到期處理
+
+- #247 `d083d0cdb75148870eefbedac59bbafe84d16a55`、CP [7765200096](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7765200096)：只有非空、完整、唯一且已到期的單一來源 LIST 更新可送入既有 SQLite 候選到期核對。舊版期間尚未結束時維持 HOLD，不因新來源縮短時段、缺列或錯誤推定取消；舊 LKG 保留。首次入庫、單獨 LIST 結果與成對來源不變。
+- Exact-head CI [49760714515](https://github.com/easonliu714/event_scraper_public/actions/runs/49760714515)／Job 153294652626 **186 PASS**；Native 49760714516 SKIPPED。Artifact 16980701668 已驗，僅歷史 Smoke 4→4。
+- 限合成候選；真實來源、手機權威、可信 UTC／歷史耗用與正式發布仍未驗收，沒有正式 GET／Claim／正式 JSON／部署／費用。歷史停滯不回填；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
