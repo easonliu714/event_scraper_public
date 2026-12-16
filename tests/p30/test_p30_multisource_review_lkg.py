@@ -5480,6 +5480,37 @@ class MobileCity121340OriginalCliTest(unittest.TestCase):
                 self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot_diff").fetchone(),(0,))
                 self.assertEqual(sql.execute("SELECT payload FROM snapshot").fetchone(),(stored,))
 
+            def run_fault(fault,*args):
+                child="""import runpy,sqlite3,sys
+fault=sys.argv.pop(1)
+connect=sqlite3.connect
+class Fault(sqlite3.Connection):
+    def execute(self, sql, *args, **kwargs):
+        if fault=="after-head-update" and sql.startswith("UPDATE candidate_selection"):
+            raise sqlite3.OperationalError("SYNTHETIC_SELECTOR_UPDATE_FAILURE")
+        return super().execute(sql,*args,**kwargs)
+    def commit(self):
+        super().commit()
+        self.did_commit=True
+        if fault=="after-commit-cleanup":
+            raise sqlite3.OperationalError("SYNTHETIC_COMMIT_ACK_LOST")
+    def rollback(self):
+        super().rollback()
+        if fault=="after-commit-cleanup" and getattr(self,"did_commit",False):
+            raise sqlite3.OperationalError("SYNTHETIC_ROLLBACK_CLEANUP_LOST")
+    def close(self):
+        was_committed=getattr(self,"did_commit",False)
+        super().close()
+        if was_committed and fault in ("after-commit-cleanup","after-close"):
+            raise sqlite3.OperationalError("SYNTHETIC_CLOSE_ACK_LOST")
+def opened(*args,**kwargs):
+    return connect(*args,**kwargs,factory=Fault)
+sqlite3.connect=opened
+runpy.run_module("scripts.p30_multisource_review_lkg",run_name="__main__")
+"""
+                return subprocess.run([sys.executable,"-B","-c",child,fault,*map(str,args)],
+                    cwd=root,capture_output=True,text=True,env={**os.environ,"PYTHONPATH":str(repo)})
+
             def prove(head,revision):
                 return run("--open-data-mobile-catalog-readback","--input",db,"--previous-sha256",head,
                            "--mobile-catalog-proof-revision-sha256",revision)
@@ -5538,3 +5569,137 @@ class MobileCity121340OriginalCliTest(unittest.TestCase):
             with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
                 self.assertEqual(tuple(sql.iterdump()),rows_before)
                 self.assertEqual(sql.execute("SELECT snapshot_sha256 FROM candidate_head").fetchone(),(pin,))
+
+            def select(head,action,expected):
+                return run("--open-data-mobile-catalog-selection","--input",db,"--previous-sha256",head,
+                           "--mobile-catalog-selection-action",action,"--mobile-catalog-selection-pin",expected)
+
+            def successful(head,action,expected):
+                response=select(head,action,expected)
+                self.assertEqual(response.returncode,0,response.stderr)
+                return json.loads(response.stdout)
+
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                def history():
+                    return (sql.execute("SELECT * FROM snapshot ORDER BY snapshot_sha256").fetchall(),
+                            sql.execute("SELECT * FROM snapshot_diff ORDER BY to_sha256").fetchall(),
+                            sql.execute("SELECT * FROM candidate_head").fetchall())
+                original_history=history()
+                self.assertEqual(sql.execute("PRAGMA user_version").fetchone(),(202,))
+                self.assertIn("MOBILE_CANDIDATE_SELECTION_MIGRATION_REQUIRED_HOLD",
+                              select(pin,"readback","0"*64).stderr)
+                self.assertEqual(prove(pin,predecessor).returncode,0)
+                self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",select(predecessor,"migrate","EMPTY").stderr)
+                self.assertEqual(sql.execute("PRAGMA user_version").fetchone(),(202,))
+
+                start=successful(pin,"migrate","EMPTY")
+                self.assertEqual(sql.execute("PRAGMA user_version").fetchone(),(203,))
+                self.assertEqual((start["mode"],start["generation"],start["selected_revision_sha256"]),
+                                 ("CURRENT",0,pin))
+                self.assertIn("MOBILE_CANDIDATE_SELECTION_MIGRATION_HOLD",select(pin,"migrate","EMPTY").stderr)
+
+                current_pin=start["selection_sha256"]
+                ahead=sqlite3.connect(db.as_uri()+"?mode=rw",uri=True,timeout=0,isolation_level=None)
+                with closing(ahead):
+                    ahead.execute("BEGIN IMMEDIATE")
+                    locked=select(pin,"prior",current_pin)
+                    self.assertEqual(locked.returncode,2,locked.stderr)
+                    ahead.rollback()
+                self.assertEqual(successful(pin,"readback",current_pin)["mode"],"CURRENT")
+
+                # Independent expected pin, derived from the pre-operation
+                # head/predecessor, not from a post-error DB snapshot.
+                psel=hashlib.sha256(json.dumps(["EVENTRADAR_V3_ERC2_LOCAL_SELECTION_V1",
+                    pin,predecessor,"PRIOR",1],separators=(",",":")).encode("ascii")).hexdigest()
+                lost=run_fault("after-commit-cleanup","--open-data-mobile-catalog-selection","--input",db,
+                               "--previous-sha256",pin,"--mobile-catalog-selection-action","prior",
+                               "--mobile-catalog-selection-pin",current_pin)
+                self.assertEqual(lost.returncode,2,lost.stderr)
+                self.assertIn("MOBILE_CANDIDATE_SELECTION_COMMIT_UNCERTAIN_READBACK_REQUIRED",lost.stderr)
+                rolled=successful(pin,"readback",psel)
+                self.assertNotEqual(psel,current_pin)
+                self.assertEqual((rolled["mode"],rolled["generation"],rolled["selected_revision_sha256"],
+                                  rolled["selected_board_sha256"]),("PRIOR",1,predecessor,older_report["candidate_sha256"]))
+                self.assertFalse(rolled["selection_rollback_performed"])  # Readback didn't execute rollback.
+                self.assertFalse(rolled["catalog_head_changed"])
+                exact_replay=install("--previous-sha256",pin)
+                self.assertEqual(exact_replay.returncode,0,exact_replay.stderr)
+                replay_report=json.loads(exact_replay.stdout)
+                self.assertEqual((replay_report["decision"],replay_report["revision_sha256"],
+                                  replay_report["candidate_selection_sha256"],replay_report["candidate_selection_mode"]),
+                                 ("MOBILE_LIST_ONLY_CANDIDATE_READBACK",pin,psel,"PRIOR"))
+                self.assertIn("MOBILE_CANDIDATE_SELECTION_PIN_HOLD",select(pin,"prior",current_pin).stderr)
+                self.assertEqual(successful(pin,"readback",psel)["selected_revision_sha256"],predecessor)
+                self.assertEqual(history(),original_history)
+
+                latest=successful(pin,"reselect-current",psel)
+                latest_pin=latest["selection_sha256"]
+                self.assertNotIn(latest_pin,(current_pin,psel))
+                self.assertEqual((latest["mode"],latest["generation"],latest["selected_revision_sha256"]),
+                                 ("RESELECTED_CURRENT",2,pin))
+                self.assertIn("MOBILE_CANDIDATE_SELECTION_PRIOR_HOLD",select(pin,"prior",latest_pin).stderr)
+                self.assertEqual(history(),original_history)
+
+                valid_time="2026-12-15T05:00:00Z"
+                changed=original(151940,"culture.json",dict(culture_raw,Venue="新合成場地"),valid_time,valid_time)
+                private_json(envelope,{**pair,"as_of":valid_time,"culture151940":changed})
+                forced=run_fault("after-head-update","--open-data-review-board","--mobile-catalog",
+                                 "--mobile-taipei-original-pair","--input",envelope,"--output",db,
+                                 "--previous-sha256",pin)
+                self.assertEqual(forced.returncode,2,forced.stderr)
+                self.assertIn("SYNTHETIC_SELECTOR_UPDATE_FAILURE",forced.stderr)
+                self.assertEqual(history(),original_history)
+                self.assertEqual(successful(pin,"readback",latest_pin)["selected_revision_sha256"],pin)
+
+                advanced=install("--previous-sha256",pin)
+                self.assertEqual(advanced.returncode,0,advanced.stderr)
+                updated=json.loads(advanced.stdout)
+                self.assertEqual(updated["previous_revision_sha256"],pin)
+                newhead=updated["revision_sha256"]
+                self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",select(pin,"readback",latest_pin).stderr)
+                self.assertIn("MOBILE_CANDIDATE_SELECTION_PIN_HOLD",select(newhead,"readback",latest_pin).stderr)
+                newpin=updated["candidate_selection_sha256"]
+                self.assertEqual((updated["candidate_selection_mode"],updated["candidate_selection_generation"]),
+                                 ("CURRENT",3))
+                self.assertEqual(sql.execute("SELECT selection_sha256 FROM candidate_selection").fetchone(),(newpin,))
+                read=successful(newhead,"readback",newpin)
+                self.assertEqual((read["mode"],read["generation"],read["selected_revision_sha256"]),
+                                 ("CURRENT",3,newhead))
+                self.assertEqual(history()[2],[(1,newhead)])
+                self.assertEqual(prove(newhead,pin).returncode,0)
+
+                # Independently fix intended new pins from input + the pinned
+                # predecessor before trying an import whose close will fail.
+                from scripts import p30_multisource_review_lkg as core
+                next_time="2026-12-15T06:00:00Z"
+                next_source=original(151940,"culture.json",dict(culture_raw,Venue="最後合成場地"),
+                                     next_time,next_time)
+                intended={**pair,"as_of":next_time,"culture151940":next_source}
+                private_json(envelope,intended)
+                before_close_fault=history()
+                clock_data={}
+                candidate=core._mobile_candidate_taipei_original_pair(intended,envelope,db,
+                                                                     candidate_clocks=clock_data)
+                new_raw=core._mobile_export_json(candidate)
+                old_board=sql.execute("SELECT payload,payload_sha256 FROM snapshot WHERE snapshot_sha256=?",
+                                      (newhead,)).fetchone()
+                board_pin=hashlib.sha256(new_raw).hexdigest()
+                clock_pin=hashlib.sha256(core._mobile_export_json(clock_data)).hexdigest()
+                computed_diff=core.diff_open_data_review_boards(prior_raw=old_board[0],prior_sha256=old_board[1],
+                                                                 candidate_raw=new_raw,candidate_sha256=board_pin)
+                diff_pin=hashlib.sha256(core._mobile_export_json(computed_diff)).hexdigest()
+                def hash_receipt(parts):
+                    return hashlib.sha256(json.dumps(parts,separators=(",",":")).encode("ascii")).hexdigest()
+                intended_head=hash_receipt(["V3_G02_PINNED_LIST_ONLY_CANDIDATE",newhead,board_pin,clock_pin,diff_pin])
+                intended_sel=hash_receipt(["EVENTRADAR_V3_ERC2_LOCAL_SELECTION_V1",intended_head,
+                                           intended_head,"CURRENT",4])
+                uncertain=run_fault("after-close","--open-data-review-board","--mobile-catalog",
+                                    "--mobile-taipei-original-pair","--input",envelope,"--output",db,
+                                    "--previous-sha256",newhead)
+                self.assertEqual(uncertain.returncode,2,uncertain.stderr)
+                self.assertIn("MOBILE_CANDIDATE_IMPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED",uncertain.stderr)
+                recovered=successful(intended_head,"readback",intended_sel)
+                self.assertEqual((recovered["selected_board_sha256"],recovered["generation"]),(board_pin,4))
+                self.assertEqual(history()[2],[(1,intended_head)])
+                self.assertEqual((len(history()[0]),len(history()[1])),
+                                 (len(before_close_fault[0])+1,len(before_close_fault[1])+1))

@@ -2206,6 +2206,10 @@ def main():
     ap.add_argument("--mobile-readiness-ledger", type=Path)
     open_data.add_argument("--open-data-mobile-catalog-readback", action="store_true",
                            help="Read the pinned private LIST_ONLY review catalog; no transport")
+    open_data.add_argument("--open-data-mobile-catalog-selection", action="store_true",
+                           help="Operate the isolated catalog's version selection, not its ingestion head")
+    ap.add_argument("--mobile-catalog-selection-action", choices=("migrate","readback","prior","reselect-current"))
+    ap.add_argument("--mobile-catalog-selection-pin", help="Expected selection SHA or EMPTY for explicit migration")
     ap.add_argument("--mobile-catalog-proof-revision-sha256",
                     help="Local metadata proof for the pinned current revision or its immediate predecessor")
     direct_list = ap.add_mutually_exclusive_group()
@@ -2249,6 +2253,10 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
+    selector_args=(args.mobile_catalog_selection_action,args.mobile_catalog_selection_pin)
+    if args.open_data_mobile_catalog_selection!=all(v is not None for v in selector_args) or (
+            not args.open_data_mobile_catalog_selection and any(v is not None for v in selector_args)):
+        ap.error("catalog selection requires its explicit action and expected selection pin")
     if args.mobile_catalog_proof_revision_sha256 is not None and not args.open_data_mobile_catalog_readback:
         ap.error("--mobile-catalog-proof-revision-sha256 requires --open-data-mobile-catalog-readback")
     if args.mobile_export_readback_sha256 is not None and not args.open_data_mobile_export:
@@ -2278,7 +2286,7 @@ def main():
         return 2 if result["evidence_rejected"] else 0
     if any(v is not None for v in readiness):
         ap.error("mobile readiness evidence requires --open-data-mobile-readiness")
-    if args.mobile_catalog or args.open_data_mobile_catalog_readback:
+    if args.mobile_catalog or args.open_data_mobile_catalog_readback or args.open_data_mobile_catalog_selection:
         import sys
         if any(v is not None for v in (args.previous_plan,args.tainex_native_audits_dir,
                 args.archive_sha256,args.registry_sha256,args.mobile_manifest_sha256,
@@ -2286,7 +2294,12 @@ def main():
                 args.mobile_backup,args.mobile_bundle_sha256,args.mobile_batch_input_sha256)) or args.open_data_list_only:
             ap.error("candidate catalog does not accept other input flags")
         try:
-            if args.open_data_mobile_catalog_readback:
+            if args.open_data_mobile_catalog_selection:
+                if args.output is not None:
+                    ap.error("candidate catalog selection reports to stdout only")
+                result=select_mobile_candidate_catalog_revision(args.input,args.previous_sha256,
+                    args.mobile_catalog_selection_action,args.mobile_catalog_selection_pin)
+            elif args.open_data_mobile_catalog_readback:
                 if args.output is not None:
                     ap.error("candidate catalog readback is stdout only")
                 result=read_mobile_candidate_catalog(args.input,args.previous_sha256,
@@ -5008,6 +5021,12 @@ def review_mobile_operator_readiness(lab_root, manifest_pin, challenge, *,
 
 _MOBILE_CANDIDATE_CONTROL = ("V3_G02_PINNED_LIST_ONLY_CANDIDATE", "NOT_ACTIVE", "DISABLED")
 _MOBILE_CANDIDATE_DB_VERSION = 202
+_MOBILE_CANDIDATE_SELECTION_DB_VERSION = 203
+_MOBILE_CANDIDATE_SELECTION_SCHEMA = (
+    "CREATE TABLE candidate_selection(singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+    "catalog_head_sha256 TEXT NOT NULL REFERENCES snapshot, selected_sha256 TEXT NOT NULL REFERENCES snapshot, "
+    "mode TEXT NOT NULL, generation INTEGER NOT NULL, selection_sha256 TEXT NOT NULL)"
+)
 _MOBILE_CANDIDATE_APPLICATION_ID = 0x45524332  # ERC2, not the capture Ledger or synthetic lab.
 _MOBILE_CANDIDATE_SCHEMA = (
     "CREATE TABLE control(scope TEXT NOT NULL, pilot TEXT NOT NULL, publisher TEXT NOT NULL)",
@@ -5047,7 +5066,8 @@ def _mobile_candidate_require_header(path):
         header=stream.read(100)
     _gov_od_require(len(header)==100 and header[:16]==b"SQLite format 3\x00"
                     and header[18:20]==b"\x02\x02"
-                    and int.from_bytes(header[60:64],"big")==_MOBILE_CANDIDATE_DB_VERSION
+                    and int.from_bytes(header[60:64],"big") in
+                        (_MOBILE_CANDIDATE_DB_VERSION,_MOBILE_CANDIDATE_SELECTION_DB_VERSION)
                     and int.from_bytes(header[68:72],"big")==_MOBILE_CANDIDATE_APPLICATION_ID,
                     "MOBILE_CANDIDATE_HEADER_HOLD")
 
@@ -5129,13 +5149,17 @@ def _mobile_candidate_source_advances(old_board,old_clocks,new_board,new_clocks)
 
 def _mobile_candidate_catalog_head(db, expected):
     require=_gov_od_require
-    require(db.execute("PRAGMA user_version").fetchone()==(_MOBILE_CANDIDATE_DB_VERSION,)
+    (version,)=db.execute("PRAGMA user_version").fetchone()
+    require(version in (_MOBILE_CANDIDATE_DB_VERSION,_MOBILE_CANDIDATE_SELECTION_DB_VERSION)
             and db.execute("PRAGMA application_id").fetchone()==(_MOBILE_CANDIDATE_APPLICATION_ID,)
             and db.execute("PRAGMA journal_mode").fetchone()==("wal",)
             and db.execute("PRAGMA quick_check").fetchone()==("ok",),
             "MOBILE_CANDIDATE_SCHEMA_OR_INTEGRITY_HOLD")
     schema=db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY sql").fetchall()
-    require(schema==[(sql,) for sql in sorted(_MOBILE_CANDIDATE_SCHEMA)]
+    definitions=_MOBILE_CANDIDATE_SCHEMA
+    if version==_MOBILE_CANDIDATE_SELECTION_DB_VERSION:
+        definitions+=(_MOBILE_CANDIDATE_SELECTION_SCHEMA,)
+    require(schema==[(sql,) for sql in sorted(definitions)]
             and db.execute("SELECT scope,pilot,publisher FROM control LIMIT 2").fetchall()
                     ==[_MOBILE_CANDIDATE_CONTROL],"MOBILE_CANDIDATE_BINDING_HOLD")
     heads=db.execute("SELECT singleton,snapshot_sha256 FROM candidate_head LIMIT 2").fetchall()
@@ -5175,6 +5199,8 @@ def _mobile_candidate_catalog_head(db, expected):
             result=board,raw,previous,board_sha,clock_raw,len(history)
         current=previous
     require(seen==history.keys(),"MOBILE_CANDIDATE_DRIFT_HOLD")
+    if version==_MOBILE_CANDIDATE_SELECTION_DB_VERSION:
+        _mobile_candidate_selection_row(db,expected,result[2])
     return result
 
 
@@ -5280,8 +5306,10 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
     require(len(raw)<=_ISOLATED_SNAPSHOT_MAX_BYTES,"MOBILE_CANDIDATE_INPUT_SIZE_HOLD")
     digest=_mobile_export_sha(raw)
     _open_data_review_preview_components(raw,digest)
-    with _mobile_candidate_private_target(target,expected) as database, contextlib.closing(
-            sqlite3.connect(database.as_uri()+"?mode=rw",uri=True,timeout=0,isolation_level=None)) as db:
+    uncertainty="MOBILE_CANDIDATE_IMPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED"
+    with _mobile_candidate_private_target(target,expected) as database, _mobile_candidate_safe_close(
+            sqlite3.connect(database.as_uri()+"?mode=rw",uri=True,timeout=0,isolation_level=None),
+            uncertainty) as (db,mark_committed):
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
@@ -5289,6 +5317,7 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
             require(db.execute("PRAGMA journal_mode=WAL").fetchone()==("wal",),
                     "MOBILE_CANDIDATE_WAL_HOLD")
         db.execute("BEGIN IMMEDIATE")
+        selection_metadata={}
         try:
             if expected is None:
                 require(db.execute("SELECT COUNT(*) FROM sqlite_schema").fetchone()==(0,),
@@ -5305,7 +5334,11 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
             else:
                 prior,old,parent,prior_sha,prior_clocks,count=_mobile_candidate_catalog_head(db,expected)
                 if digest==prior_sha and clock_raw==prior_clocks:
-                    return _mobile_candidate_catalog_report(prior,expected,parent,prior_sha,"READBACK")
+                    if db.execute("PRAGMA user_version").fetchone()==(_MOBILE_CANDIDATE_SELECTION_DB_VERSION,):
+                        generation,mode,_,selector_pin=_mobile_candidate_selection_row(db,expected,parent)
+                        selection_metadata=_mobile_candidate_import_selection_report(selector_pin,mode,generation)
+                    return {**_mobile_candidate_catalog_report(prior,expected,parent,prior_sha,"READBACK"),
+                            **selection_metadata}
                 require(count<16,"MOBILE_CANDIDATE_REVISION_CAP_HOLD")
                 _mobile_candidate_source_advances(prior,prior_clocks,result,clock_raw)
                 difference=diff_open_data_review_boards(prior_raw=old,prior_sha256=prior_sha,
@@ -5325,14 +5358,168 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
                 require(db.execute("UPDATE candidate_head SET snapshot_sha256=? "
                                    "WHERE singleton=1 AND snapshot_sha256=?",(revision,expected)).rowcount==1,
                         "MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
-            db.commit()
-        except BaseException:
-            db.rollback()
+                if db.execute("PRAGMA user_version").fetchone()==(_MOBILE_CANDIDATE_SELECTION_DB_VERSION,):
+                    generation,_,_,selector_pin=_mobile_candidate_selection_row(db,expected,parent)
+                    new_pin=_mobile_candidate_selection_update(db,expected,selector_pin,revision,revision,
+                                                               "CURRENT",generation+1)
+                    selection_metadata=_mobile_candidate_import_selection_report(new_pin,"CURRENT",generation+1)
+            try:
+                db.commit()
+            except sqlite3.Error as exc:
+                if selection_metadata:
+                    raise ValueError(uncertainty) from exc
+                raise
+            if selection_metadata:
+                mark_committed()
+        except BaseException as exc:
+            _mobile_candidate_rollback_preserving_uncertainty(db,exc,uncertainty)
             raise
         if expected is None:
             require(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()==(0,0,0),
                     "MOBILE_CANDIDATE_CHECKPOINT_HOLD")
-    return _mobile_candidate_catalog_report(result,revision,expected,digest,"STORED")
+    return {**_mobile_candidate_catalog_report(result,revision,expected,digest,"STORED"),
+            **selection_metadata}
+
+
+@contextlib.contextmanager
+def _mobile_candidate_safe_close(db, uncertainty):
+    # Preserve a confirmed commit ambiguity even if cleanup also fails. Before
+    # the commit boundary, close/rollback errors retain the existing behavior.
+    committed=False
+    def mark_committed():
+        nonlocal committed
+        committed=True
+    try:
+        yield db,mark_committed
+    except BaseException as original:
+        try:
+            db.close()
+        except sqlite3.Error:
+            if not isinstance(original,ValueError) or str(original)!=uncertainty:
+                raise
+        raise
+    else:
+        try:
+            db.close()
+        except sqlite3.Error as exc:
+            if committed:
+                raise ValueError(uncertainty) from exc
+            raise
+
+
+def _mobile_candidate_rollback_preserving_uncertainty(db, original, uncertainty):
+    try:
+        db.rollback()
+    except sqlite3.Error:
+        if not isinstance(original,ValueError) or str(original)!=uncertainty:
+            raise
+
+
+def _mobile_candidate_import_selection_report(pin,mode,generation):
+    return {"candidate_selection_sha256":pin,"candidate_selection_mode":mode,
+            "candidate_selection_generation":generation}
+
+
+def _mobile_candidate_selection_digest(head, selected, mode, generation):
+    return _gov_od_hash(["EVENTRADAR_V3_ERC2_LOCAL_SELECTION_V1",head,selected,mode,generation])
+
+
+def _mobile_candidate_selection_row(db, head, parent):
+    found=db.execute("SELECT singleton,catalog_head_sha256,selected_sha256,mode,generation,selection_sha256 "
+                     "FROM candidate_selection LIMIT 2").fetchall()
+    require=_gov_od_require
+    require(len(found)==1,"MOBILE_CANDIDATE_SELECTION_BINDING_HOLD")
+    one,anchor,selected,mode,generation,pin=found[0]
+    target=(head if mode in ("CURRENT","RESELECTED_CURRENT") else parent)
+    require(one==1 and anchor==head and mode in ("CURRENT","PRIOR","RESELECTED_CURRENT")
+            and (mode=="CURRENT" or parent is not None) and selected==target
+            and _gov_od_digest(selected) and type(generation) is int and 0<=generation<=2**63-2
+            and pin==_mobile_candidate_selection_digest(head,selected,mode,generation),
+            "MOBILE_CANDIDATE_SELECTION_BINDING_HOLD")
+    return generation,mode,selected,pin
+
+
+def _mobile_candidate_selection_update(db, old_head, old_pin, head, selected, mode, generation):
+    require=_gov_od_require
+    require(0<=generation<=2**63-2,"MOBILE_CANDIDATE_SELECTION_GENERATION_HOLD")
+    pin=_mobile_candidate_selection_digest(head,selected,mode,generation)
+    require(db.execute("UPDATE candidate_selection SET catalog_head_sha256=?,selected_sha256=?,mode=?,"
+                       "generation=?,selection_sha256=? WHERE singleton=1 AND catalog_head_sha256=? "
+                       "AND selection_sha256=?",
+                       (head,selected,mode,generation,pin,old_head,old_pin)).rowcount==1,
+            "MOBILE_CANDIDATE_SELECTION_PIN_HOLD")
+    return pin
+
+
+def select_mobile_candidate_catalog_revision(path, expected_head, action, expected_selection):
+    """Move only the local candidate selector. Verify the same catalog's complete lineage first."""
+    require=_gov_od_require
+    is_migration=action=="migrate"
+    is_readback=action=="readback"
+    require(_gov_od_digest(expected_head) and
+            ((is_migration and expected_selection=="EMPTY") or
+             (action in ("readback","prior","reselect-current") and _gov_od_digest(expected_selection))),
+            "MOBILE_CANDIDATE_SELECTION_PIN_HOLD")
+    target=_mobile_candidate_catalog_path(path,Path.cwd())
+    _mobile_candidate_require_header(target)
+    sqlite_mode="ro" if is_readback else "rw"
+    uncertainty="MOBILE_CANDIDATE_SELECTION_COMMIT_UNCERTAIN_READBACK_REQUIRED"
+    with _mobile_candidate_safe_close(sqlite3.connect(target.as_uri()+"?mode="+sqlite_mode,uri=True,
+                                      timeout=0,isolation_level=None),uncertainty) as (db,mark_committed):
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA foreign_keys=ON")
+        if is_readback:
+            db.execute("PRAGMA query_only=ON")
+        else:
+            db.execute("PRAGMA synchronous=FULL")
+        db.execute("BEGIN" if is_readback else "BEGIN IMMEDIATE")
+        try:
+            _,_,parent,head_board,_,_=_mobile_candidate_catalog_head(db,expected_head)
+            (version,)=db.execute("PRAGMA user_version").fetchone()
+            if is_migration:
+                require(version==_MOBILE_CANDIDATE_DB_VERSION,"MOBILE_CANDIDATE_SELECTION_MIGRATION_HOLD")
+                generation,mode,selected=0,"CURRENT",expected_head
+                pin=_mobile_candidate_selection_digest(expected_head,selected,mode,generation)
+                db.execute(_MOBILE_CANDIDATE_SELECTION_SCHEMA)
+                db.execute("INSERT INTO candidate_selection VALUES (1,?,?,?,?,?)",
+                           (expected_head,selected,mode,generation,pin))
+                db.execute(f"PRAGMA user_version={_MOBILE_CANDIDATE_SELECTION_DB_VERSION}")
+            else:
+                require(version==_MOBILE_CANDIDATE_SELECTION_DB_VERSION,
+                        "MOBILE_CANDIDATE_SELECTION_MIGRATION_REQUIRED_HOLD")
+                generation,mode,selected,pin=_mobile_candidate_selection_row(db,expected_head,parent)
+                require(pin==expected_selection,"MOBILE_CANDIDATE_SELECTION_PIN_HOLD")
+                if not is_readback:
+                    if action=="prior":
+                        require(mode=="CURRENT" and parent is not None,"MOBILE_CANDIDATE_SELECTION_PRIOR_HOLD")
+                        selected,mode=parent,"PRIOR"
+                    else:
+                        require(mode=="PRIOR","MOBILE_CANDIDATE_SELECTION_RESELECT_HOLD")
+                        selected,mode=expected_head,"RESELECTED_CURRENT"
+                    generation+=1
+                    pin=_mobile_candidate_selection_update(db,expected_head,expected_selection,
+                                                           expected_head,selected,mode,generation)
+            require(_mobile_candidate_selection_row(db,expected_head,parent)==(generation,mode,selected,pin),
+                    "MOBILE_CANDIDATE_SELECTION_BINDING_HOLD")
+            selected_board=head_board
+            if selected!=expected_head:
+                (selected_board,)=db.execute("SELECT payload_sha256 FROM snapshot WHERE snapshot_sha256=?",
+                                             (selected,)).fetchone()
+            if not is_readback:
+                try:
+                    db.commit()
+                except sqlite3.Error as exc:
+                    raise ValueError(uncertainty) from exc
+                mark_committed()
+        except BaseException as exc:
+            _mobile_candidate_rollback_preserving_uncertainty(db,exc,uncertainty)
+            raise
+    return {"kind":"EVENTRADAR_V3_ERC2_LOCAL_SELECTION_V1","result":"LOCAL_CANDIDATE_SELECTION_"+action.upper(),
+            "verified_head_revision_sha256":expected_head,"selected_revision_sha256":selected,
+            "selected_board_sha256":selected_board,"selection_sha256":pin,"mode":mode,"generation":generation,
+            "selection_rollback_performed":action=="prior","catalog_head_changed":False,
+            "production_authority":False,"pilot":"NOT_ACTIVE","publisher":"DISABLED",
+            "native_get":0,"source_claims":0,"published_delta":0,"release_state":HOLD}
 
 
 def read_mobile_candidate_catalog(path, expected, *, proof_revision=None):
