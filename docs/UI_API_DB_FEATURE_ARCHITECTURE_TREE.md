@@ -10687,3 +10687,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G03｜同一 ERC2 Catalog 候選 LKG 選取／回復（Owner 直接交辦，2026-12-16 12:44:53 +08:00 接續）
 
 #247 `20e7f63c7422b399f056065540697be44efaa19d`／[CP 7759997676](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7759997676)：合成雙來源驗證同一 SQLite 的明確 V202→203、前版回復／重新選取、兩把摘要 CAS、同內容重播不重置及新版本原子重置；不回寫 ingest head 或 Diff。提交不確定時依預先摘要唯讀核對、不重送。保留 `72a566e` 的自然 CI `49723021432` FAIL；只移除既有 Node 測試的 EOF 依賴，不推定 Hosted 根因、不重跑。修復 exact 本次自然 CI `49723811807`／`153173466553` SUCCESS（181），native `49723811802` SKIPPED；Artifact `16964159498` 僅歷史 REVIEW 重啟。沒有活動內容 JSON、真實來源／Claim、正式權威、部署或發布。不是自主時槽成果，不改歷史分母；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G02 → G03｜首次 LIST 入庫提交不確定時只讀回（12/16 14:02:40 +08:00 既有排程）
+
+#247 `f0ff3658a12cbe06f6f683ee101dc4a159a5a32d`／[CP 7761157947](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7761157947)：合成 #121340 LIST 走實際 CLI，同一 ERC2 SQLite 首次安裝在連結後若同步或清理失敗，回報預先推導的候選版本摘要，僅准用現有唯讀入口以該摘要檢查、不重送。連結前失敗或競爭占位不覆蓋；持續硬連結則讀回 HOLD，現有讀回不代表斷電持久性。V202 追加交易另留缺口，未變更。獨立覆核、自然 CI `49732201910`／`153200707459` SUCCESS（182），native `49732201976` SKIPPED；Artifact `16968641643` 僅歷史 REVIEW/LKG 4→4，未取得新 FIELD。無真實原件、GET／Claim、手機正式權威、正式資料改動、部署或發布；不回補舊時槽。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
