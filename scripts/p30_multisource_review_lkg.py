@@ -2226,6 +2226,8 @@ def main():
                     help="Import one privately preserved, pinned Culture Express JSON LIST without a derived file")
     direct_list.add_argument("--mobile-taipei-original-pair", action="store_true",
                     help="Import the two pinned Taipei LIST originals as one isolated candidate")
+    ap.add_argument("--mobile-city121340-manifest-sha256",
+                    help="Independently retained exact private Taipei LIST manifest digest (not acquisition proof)")
     ap.add_argument("--mobile-catalog", action="store_true",
                     help="Store a pinned review-board projection in the isolated candidate SQLite catalog")
     open_data.add_argument("--open-data-mobile-batch-fixture", action="store_true",
@@ -2268,6 +2270,8 @@ def main():
         ap.error("--mobile-catalog-proof-revision-sha256 requires --open-data-mobile-catalog-readback")
     if args.mobile_export_readback_sha256 is not None and not args.open_data_mobile_export:
         ap.error("--mobile-export-readback-sha256 requires --open-data-mobile-export")
+    if args.mobile_city121340_manifest_sha256 is not None and not args.mobile_city121340_original:
+        ap.error("--mobile-city121340-manifest-sha256 requires --mobile-city121340-original")
     if args.mobile_city121340_original and not args.mobile_catalog:
         ap.error("--mobile-city121340-original requires --mobile-catalog")
     if args.mobile_culture151940_original and not args.mobile_catalog:
@@ -2320,11 +2324,20 @@ def main():
                 if (args.mobile_city121340_original or args.mobile_culture151940_original
                         or args.mobile_taipei_original_pair):
                     original_manifest=args.input.absolute()
-                    manifest=_ce_json(_mobile_candidate_city_original_bytes(original_manifest,16384))
+                    manifest_pin=args.mobile_city121340_manifest_sha256
+                    if manifest_pin is not None:
+                        _gov_od_require(_gov_od_digest(manifest_pin),"MOBILE_CITY_INDEPENDENT_MANIFEST_PIN_HOLD")
+                    manifest_raw=_mobile_candidate_city_original_bytes(original_manifest,16384)
+                    if manifest_pin is not None:
+                        _gov_od_require(_mobile_export_sha(manifest_raw)==manifest_pin,
+                                        "MOBILE_CITY_INDEPENDENT_MANIFEST_PIN_HOLD")
+                    manifest=_ce_json(manifest_raw)
                     result=write_mobile_candidate_catalog(
                         manifest,args.output,args.previous_sha256,city_original_manifest=original_manifest,
                         culture_original=args.mobile_culture151940_original,
                         taipei_original_pair=args.mobile_taipei_original_pair)
+                    if manifest_pin is not None:
+                        result={**result,"independent_manifest_sha256":manifest_pin}
                 else:
                     manifest=_ce_json(_tourism_read(args.input,16384))
                     result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)

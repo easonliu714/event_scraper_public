@@ -5238,6 +5238,105 @@ class ArchivedCandidateQuality(unittest.TestCase):
 
 
 class MobileCity121340OriginalCliTest(unittest.TestCase):
+    def test_direct_city_import_can_require_independently_retained_manifest_bytes(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+
+        repo=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            private=root/"private"
+            private.mkdir(mode=0o700)
+            original=private/"source.json"
+            manifest=private/"manifest.json"
+            isolated=root/"_isolated_review"
+            target=isolated/".eventradar-v3-candidate/catalog.db"
+            raw=json.dumps([{"DataSN":"CITY123","title":"合成測試活動","地點":"合成場館",
+                "活動開始時間":"2026-12-01","活動結束時間":"2026-12-31"}],
+                ensure_ascii=False).encode()
+            raw_pin=hashlib.sha256(raw).hexdigest()
+            original.write_bytes(raw)
+            original.chmod(0o600)
+
+            def stage(observed, as_of=None, *, raw_hash=raw_pin):
+                body=(json.dumps(dict(catalogue="https://data.gov.tw/dataset/121340",
+                    list_file=original.name,list_sha256=raw_hash,observed_at=observed,
+                    as_of=as_of or observed),sort_keys=True)+"\n").encode()
+                manifest.write_bytes(body)
+                manifest.chmod(0o600)
+                return hashlib.sha256(body).hexdigest()
+
+            def run(*args, city=True):
+                flags=["--open-data-review-board","--mobile-catalog",
+                       "--mobile-city121340-original" if city else "--mobile-culture151940-original",
+                       "--input",str(manifest),"--output",str(target)]
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                    *flags,*args],cwd=root,capture_output=True,text=True,
+                    env={**os.environ,"PYTHONPATH":str(repo)},timeout=10)
+
+            def stored():
+                with closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True)) as db:
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(),("ok",))
+                    return (db.execute("SELECT * FROM candidate_head").fetchall(),
+                            db.execute("SELECT * FROM snapshot ORDER BY rowid").fetchall(),
+                            db.execute("SELECT * FROM snapshot_diff").fetchall())
+
+            option="--mobile-city121340-manifest-sha256"
+            reason="MOBILE_CITY_INDEPENDENT_MANIFEST_PIN_HOLD"
+            original_pin=stage("2026-12-15T09:00:00Z")
+            stale_pin=stage("2026-12-12T09:00:00Z","2026-12-15T09:00:00Z")
+            for pin in (original_pin,"not-a-digest"):
+                denied=run(option,pin)
+                self.assertEqual((denied.returncode,denied.stdout,denied.stderr.strip()),(2,"",reason))
+                self.assertFalse(isolated.exists())
+            wrong_scope=run(option,stale_pin,city=False)
+            self.assertEqual(wrong_scope.returncode,2)
+            self.assertIn("requires --mobile-city121340-original",wrong_scope.stderr)
+            self.assertFalse(isolated.exists())
+
+            fresh_pin=stage("2026-12-15T09:00:00Z")
+            self.assertEqual(fresh_pin,original_pin)
+            first=run(option,fresh_pin)
+            self.assertEqual(first.returncode,0,first.stderr)
+            initial=json.loads(first.stdout)
+            self.assertEqual(initial["independent_manifest_sha256"],fresh_pin)
+            self.assertEqual(initial["input_authority"],"PRESERVED_FILES_UNATTESTED_ACQUISITION")
+            self.assertEqual((initial["production_authority"],initial["native_get"],
+                              initial["source_claims"],initial["published_delta"]),(False,0,0,0))
+            prior=initial["revision_sha256"]
+            before=stored()
+            self.assertEqual((len(before[1]),len(before[2])),(1,0))
+
+            # A later evaluation alone does not make the retained original fresh.
+            stale_pin=stage("2026-12-15T09:00:00Z","2026-12-18T09:00:00Z")
+            stale=run(option,stale_pin,"--previous-sha256",prior)
+            self.assertEqual((stale.returncode,stale.stderr.strip()),
+                             (2,"CITY121340_MANIFEST_CLOCK_OR_SIZE_HOLD"))
+            self.assertEqual(stored(),before)
+            edited=stage("2026-12-18T09:00:00Z")
+            denied=run(option,stale_pin,"--previous-sha256",prior)
+            self.assertEqual((denied.returncode,denied.stdout,denied.stderr.strip()),(2,"",reason))
+            self.assertEqual(stored(),before)
+
+            # Even matching the manifest does not allow replacing the raw bytes.
+            original.write_bytes(raw+b" ")
+            denied=run(option,edited,"--previous-sha256",prior)
+            self.assertEqual((denied.returncode,denied.stderr.strip()),(2,"TOURISM_ORIGINAL_SHA_HOLD"))
+            self.assertEqual(stored(),before)
+            original.write_bytes(raw)
+            append=run(option,edited,"--previous-sha256",prior)
+            self.assertEqual(append.returncode,0,append.stderr)
+            result=json.loads(append.stdout)
+            self.assertEqual(result["independent_manifest_sha256"],edited)
+            self.assertEqual(result["previous_revision_sha256"],prior)
+            self.assertEqual((len(stored()[1]),len(stored()[2])),(2,1))
+            self.assertEqual(stored()[1][0],before[1][0])
+            self.assertEqual(original.read_bytes(),raw)
+            self.assertEqual(hashlib.sha256(manifest.read_bytes()).hexdigest(),edited)
+
     def test_existing_city_catalog_can_advance_when_every_prior_event_has_ended(self):
         import os
         import sqlite3
