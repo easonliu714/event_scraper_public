@@ -5892,3 +5892,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G03｜引號密集合成候選可審閱回復前後版（2026-12-15 21:02:40Z 排程時槽）
 
 #247 `ff8da6579fa1a07ea6efbb725b5f2d71055f5965`／[CP 7749912828](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7749912828)：修正既有 SQLite 候選 HTML 文字節點的引號膨脹，12 筆合成內容可在原上限內開啟目前版及回復前版的離線預覽；保留 &／角括號跳脫、屬性、CSP、原 ZIP 和 SQLite／LKG 摘要。& 極端密集的個案仍依原 64 KiB 上限 HOLD。獨立覆核；自然 CI `49647644205`／`152911386287` SUCCESS（181 項），native `49647644222` SKIPPED；Artifact `16929632601` 僅歷史 REVIEW 重啟。沒有正式權威、來源 GET／Claim、真實活動增量、正式資料修改、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G03｜同一 ERC2 Catalog 的版本／Diff 唯讀證明（2026-12-16 12:44:53 +08:00 Owner 直接交辦）
+
+#247 `a8c92862b6841f84b105501ab6744516599baac7`／[CP 7759725806](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7759725806)：雙 LIST 合成三版由同一 SQLite Catalog 驗證。指定摘要須是外部目前版錨點的目前版或直接前版；唯讀 JSON 只交付版本、Board 及 Diff 摘要，不含活動或明細，不更改指標／執行回復。G03 部分完成。獨立覆核；自然 CI `49721747551`／`153166717711` SUCCESS（181 項），native `49721747605` SKIPPED；Artifact `16963738622` 僅歷史 REVIEW 重啟。非自主排程成果，不追補歷史缺輪；無正式 GET／Claim、手機權威、新活動、正式資料改動、部署或發布。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
