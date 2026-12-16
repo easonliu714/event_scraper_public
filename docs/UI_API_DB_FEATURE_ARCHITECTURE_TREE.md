@@ -10709,3 +10709,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - #247 `d083d0cdb75148870eefbedac59bbafe84d16a55`、CP [7765200096](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7765200096)：只有非空、完整、唯一且已到期的單一來源 LIST 更新可送入既有 SQLite 候選到期核對。舊版期間尚未結束時維持 HOLD，不因新來源縮短時段、缺列或錯誤推定取消；舊 LKG 保留。首次入庫、單獨 LIST 結果與成對來源不變。
 - Exact-head CI [49760714515](https://github.com/easonliu714/event_scraper_public/actions/runs/49760714515)／Job 153294652626 **186 PASS**；Native 49760714516 SKIPPED。Artifact 16980701668 已驗，僅歷史 Smoke 4→4。
 - 限合成候選；真實來源、手機權威、可信 UTC／歷史耗用與正式發布仍未驗收，沒有正式 GET／Claim／正式 JSON／部署／費用。歷史停滯不回填；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+### 2026-12-16 18:02 自主施工｜V3-G01 手機休眠用時的隔離驗證
+
+- #247 `bcdd8df16433f05a9c4789173f3e16c9bcf5b394`、CP [7767135817](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7767135817)：新增計入休眠的 BOOTTIME。本機一次性挑戰綁定同程序、帳本工作階段與版本；回覆及驗簽後取樣，不接受外部替換時間樣本或降級。舊格式保留為演練。
+- Exact-head CI [49772964906](https://github.com/easonliu714/event_scraper_public/actions/runs/49772964906)／Job 153336142958 **187 PASS**，Native 49772964989 SKIPPED。Artifact 16986311802 獨立讀回，僅歷史 Smoke 4→4。
+- 只驗實際 Linux 取樣、模擬休眠、合成簽章及 SQLite。未驗正式手機、實機休眠或重啟、可信 UTC 供應者與最新帳本歷史；沒有正式 GET／Claim／正式 JSON／部署／發布／費用，歷史時槽不回填。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
