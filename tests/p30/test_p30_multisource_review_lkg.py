@@ -4260,7 +4260,7 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
             if node:=shutil.which("node"):
                 model=r"""
                 const assert = require("node:assert/strict"), vm = require("node:vm");
-                const raw = JSON.parse(require("node:fs").readFileSync(0,"utf8"));
+                const raw = JSON.parse(process.argv[1]);
                 const el = () => ({value:"", hidden:true, listeners:{},
                   addEventListener(name,callback){this.listeners[name]=callback;}, focus(){}});
                 const ids = {};
@@ -4295,9 +4295,12 @@ runpy.run_module('scripts.p30_multisource_review_lkg',run_name='__main__')
                 get("review-reset").listeners.click();
                 assert.deepEqual(visible(),["1","1","1","2","3"]);
                 """
-                checked=subprocess.run([node,"-e",model],input=json.dumps({
-                  "script":current_script,"cards":cards,"differences":differences
-                }),capture_output=True,text=True,timeout=8)
+                payload=json.dumps({"script":current_script,"cards":cards,"differences":differences})
+                # A finite synthetic argv value requires no parent pipe bytes
+                # or EOF. Keep Node's process deadline and the VM bound.
+                self.assertLessEqual(len(payload.encode("utf-8")),16*1024)
+                checked=subprocess.run([node,"-e",model,"--",payload],stdin=subprocess.DEVNULL,
+                                       capture_output=True,text=True,timeout=8)
                 self.assertEqual(checked.returncode,0,checked.stderr)
             self.assertRegex(report,r'data-version="current" data-source="1" data-change="added" data-event="3">.*SYNTHETIC-3')
             self.assertRegex(report,r'data-version="prior" data-source="1" data-change="removed" data-event="2">.*SYNTHETIC-2')
