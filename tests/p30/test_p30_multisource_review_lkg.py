@@ -5479,3 +5479,62 @@ class MobileCity121340OriginalCliTest(unittest.TestCase):
                 self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot").fetchone(),(1,))
                 self.assertEqual(sql.execute("SELECT COUNT(*) FROM snapshot_diff").fetchone(),(0,))
                 self.assertEqual(sql.execute("SELECT payload FROM snapshot").fetchone(),(stored,))
+
+            def prove(head,revision):
+                return run("--open-data-mobile-catalog-readback","--input",db,"--previous-sha256",head,
+                           "--mobile-catalog-proof-revision-sha256",revision)
+
+            initial_proof=prove(pin,pin)
+            self.assertEqual(initial_proof.returncode,0,initial_proof.stderr)
+            self.assertIsNone(json.loads(initial_proof.stdout)["head_transition_diff_sha256"])
+            initial_revision=pin
+            older_report=before
+            for hour in (3,4):
+                next_clock=f"2026-12-15T0{hour}:00:00Z"
+                coherent=original(151940,"culture.json",dict(culture_raw,Venue=f"更新合成場地 {hour}"),
+                                  next_clock,next_clock)
+                private_json(envelope,{**pair,"as_of":next_clock,"culture151940":coherent})
+                advanced=install("--previous-sha256",pin)
+                self.assertEqual(advanced.returncode,0,advanced.stderr)
+                older_report,data=(before if hour==3 else data),json.loads(advanced.stdout)
+                pin=data["revision_sha256"]
+
+            predecessor=data["previous_revision_sha256"]
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                expected_diff=hashlib.sha256(sql.execute(
+                    "SELECT change_record FROM snapshot_diff WHERE to_sha256=? AND from_sha256=?",
+                    (pin,predecessor)).fetchone()[0]).hexdigest()
+                rows_before=tuple(sql.iterdump())
+            for revision,relation,board in (
+                (pin,"CURRENT",data["candidate_sha256"]),
+                (predecessor,"IMMEDIATE_PREDECESSOR",older_report["candidate_sha256"]),
+            ):
+                checked=prove(pin,revision)
+                self.assertEqual(checked.returncode,0,checked.stderr)
+                result=json.loads(checked.stdout)
+                self.assertEqual(result["kind"],"EVENTRADAR_V3_ERC2_REVISION_PROOF_V1")
+                self.assertEqual((result["verified_head_revision_sha256"],result["head_parent_revision_sha256"],
+                                  result["head_transition_diff_sha256"]),(pin,predecessor,expected_diff))
+                self.assertEqual((result["proved_revision_relation"],result["proved_revision_sha256"],
+                                  result["proved_board_sha256"]),(relation,revision,board))
+                self.assertEqual((result["head_changed"],result["rollback_performed"],
+                                  result["production_authority"]),(False,False,False))
+                self.assertNotIn("合成共同活動",checked.stdout)
+                self.assertNotIn("TAIPEI121340:X",checked.stdout)
+                self.assertNotIn("RAW-PAIR-SENTINEL",checked.stdout)
+                self.assertNotIn("fields_changed",checked.stdout)
+
+            for head,revision,reason in (
+                (predecessor,predecessor,"MOBILE_CANDIDATE_PRIOR_PIN_HOLD"),
+                (pin,initial_revision,"MOBILE_CANDIDATE_PROOF_REVISION_HOLD"),
+                (pin,data["candidate_sha256"],"MOBILE_CANDIDATE_PROOF_REVISION_HOLD"),
+                (pin,"not-a-digest","MOBILE_CANDIDATE_PROOF_REVISION_HOLD"),
+            ):
+                with self.subTest(reason=reason,revision=revision):
+                    held=prove(head,revision)
+                    self.assertEqual(held.returncode,2,held.stderr)
+                    self.assertIn(reason,held.stderr)
+                    self.assertFalse(held.stdout)
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as sql:
+                self.assertEqual(tuple(sql.iterdump()),rows_before)
+                self.assertEqual(sql.execute("SELECT snapshot_sha256 FROM candidate_head").fetchone(),(pin,))

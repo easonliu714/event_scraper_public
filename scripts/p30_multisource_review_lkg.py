@@ -2206,6 +2206,8 @@ def main():
     ap.add_argument("--mobile-readiness-ledger", type=Path)
     open_data.add_argument("--open-data-mobile-catalog-readback", action="store_true",
                            help="Read the pinned private LIST_ONLY review catalog; no transport")
+    ap.add_argument("--mobile-catalog-proof-revision-sha256",
+                    help="Local metadata proof for the pinned current revision or its immediate predecessor")
     direct_list = ap.add_mutually_exclusive_group()
     direct_list.add_argument("--mobile-city121340-original", action="store_true",
                     help="Import one privately preserved, pinned Taipei JSON LIST without a derived file")
@@ -2247,6 +2249,8 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
+    if args.mobile_catalog_proof_revision_sha256 is not None and not args.open_data_mobile_catalog_readback:
+        ap.error("--mobile-catalog-proof-revision-sha256 requires --open-data-mobile-catalog-readback")
     if args.mobile_export_readback_sha256 is not None and not args.open_data_mobile_export:
         ap.error("--mobile-export-readback-sha256 requires --open-data-mobile-export")
     if args.mobile_city121340_original and not args.mobile_catalog:
@@ -2285,7 +2289,8 @@ def main():
             if args.open_data_mobile_catalog_readback:
                 if args.output is not None:
                     ap.error("candidate catalog readback is stdout only")
-                result=read_mobile_candidate_catalog(args.input,args.previous_sha256)
+                result=read_mobile_candidate_catalog(args.input,args.previous_sha256,
+                    proof_revision=args.mobile_catalog_proof_revision_sha256)
             else:
                 if args.output is None:
                     ap.error("candidate catalog requires --output")
@@ -5330,7 +5335,7 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
     return _mobile_candidate_catalog_report(result,revision,expected,digest,"STORED")
 
 
-def read_mobile_candidate_catalog(path, expected):
+def read_mobile_candidate_catalog(path, expected, *, proof_revision=None):
     """Fresh-process READBACK, with canonical board and immediate predecessor revalidation."""
     _gov_od_require(_gov_od_digest(expected),"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
     target=_mobile_candidate_catalog_path(path,Path.cwd())
@@ -5340,6 +5345,34 @@ def read_mobile_candidate_catalog(path, expected):
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         board,_,prior,digest,_,_=_mobile_candidate_catalog_head(db,expected)
+        if proof_revision is not None:
+            # The currently retained pin is mandatory, including for a read
+            # of the previous revision. Do not turn an ancestor into a head.
+            _gov_od_require(_gov_od_digest(proof_revision) and proof_revision in (expected,prior),
+                            "MOBILE_CANDIDATE_PROOF_REVISION_HOLD")
+            relation="CURRENT" if proof_revision==expected else "IMMEDIATE_PREDECESSOR"
+            proved_digest=digest
+            diff_pin=None
+            if prior is not None:
+                (diff_raw,)=db.execute("SELECT change_record FROM snapshot_diff WHERE to_sha256=? AND from_sha256=?",
+                                       (expected,prior)).fetchone()
+                diff_pin=_mobile_export_sha(diff_raw)
+                if relation=="IMMEDIATE_PREDECESSOR":
+                    (proved_digest,)=db.execute("SELECT payload_sha256 FROM snapshot WHERE snapshot_sha256=?",
+                                               (prior,)).fetchone()
+            # Only the identity envelope leaves SQLite. The previous/current
+            # activity payloads and row-level Diff stay inside the catalog.
+            return {"kind":"EVENTRADAR_V3_ERC2_REVISION_PROOF_V1",
+                    "decision":"MOBILE_CANDIDATE_REVISION_PROOF_READONLY",
+                    "scope":_MOBILE_CANDIDATE_CONTROL[0],
+                    "verified_head_revision_sha256":expected,
+                    "head_board_sha256":digest,"head_parent_revision_sha256":prior,
+                    "head_transition_diff_sha256":diff_pin,
+                    "proved_revision_relation":relation,"proved_revision_sha256":proof_revision,
+                    "proved_board_sha256":proved_digest,
+                    "head_changed":False,"rollback_performed":False,
+                    "production_authority":False,"pilot":"NOT_ACTIVE","publisher":"DISABLED",
+                    "native_get":0,"source_claims":0,"published_delta":0,"release_state":HOLD}
     return _mobile_candidate_catalog_report(board,expected,prior,digest,"READBACK")
 
 
