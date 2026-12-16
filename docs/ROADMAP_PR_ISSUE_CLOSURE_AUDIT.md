@@ -5897,3 +5897,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 ### V3-G03｜同一 ERC2 Catalog 的版本／Diff 唯讀證明（2026-12-16 12:44:53 +08:00 Owner 直接交辦）
 
 #247 `a8c92862b6841f84b105501ab6744516599baac7`／[CP 7759725806](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7759725806)：雙 LIST 合成三版由同一 SQLite Catalog 驗證。指定摘要須是外部目前版錨點的目前版或直接前版；唯讀 JSON 只交付版本、Board 及 Diff 摘要，不含活動或明細，不更改指標／執行回復。G03 部分完成。獨立覆核；自然 CI `49721747551`／`153166717711` SUCCESS（181 項），native `49721747605` SKIPPED；Artifact `16963738622` 僅歷史 REVIEW 重啟。非自主排程成果，不追補歷史缺輪；無正式 GET／Claim、手機權威、新活動、正式資料改動、部署或發布。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+
+### V3-G03｜同一 ERC2 Catalog 候選 LKG 選取／回復（Owner 直接交辦，2026-12-16 12:44:53 +08:00 接續）
+
+#247 `20e7f63c7422b399f056065540697be44efaa19d`／[CP 7759997676](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7759997676)：合成雙來源驗證同一 SQLite 的明確 V202→203、前版回復／重新選取、兩把摘要 CAS、同內容重播不重置及新版本原子重置；不回寫 ingest head 或 Diff。提交不確定時依預先摘要唯讀核對、不重送。保留 `72a566e` 的自然 CI `49723021432` FAIL；只移除既有 Node 測試的 EOF 依賴，不推定 Hosted 根因、不重跑。修復 exact 本次自然 CI `49723811807`／`153173466553` SUCCESS（181），native `49723811802` SKIPPED；Artifact `16964159498` 僅歷史 REVIEW 重啟。沒有活動內容 JSON、真實來源／Claim、正式權威、部署或發布。不是自主時槽成果，不改歷史分母；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
