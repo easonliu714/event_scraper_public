@@ -2321,6 +2321,11 @@ def main():
                 else:
                     manifest=_ce_json(_tourism_read(args.input,16384))
                     result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)
+        except _MobileCandidateBootstrapUncertain as exc:
+            print(json.dumps({"decision":str(exc),"expected_revision_sha256":exc.expected_revision,
+                              "next_action":"READBACK_ONLY_DO_NOT_REPLAY","production_authority":False,
+                              "pilot":"NOT_ACTIVE","publisher":"DISABLED"},sort_keys=True),file=sys.stderr)
+            return 2
         except (OSError,ValueError,sqlite3.Error,TypeError,AttributeError) as exc:
             reason=str(exc)
             print(reason if re.fullmatch(r"[A-Z0-9_]{1,90}",reason)
@@ -5072,8 +5077,16 @@ def _mobile_candidate_require_header(path):
                     "MOBILE_CANDIDATE_HEADER_HOLD")
 
 
+class _MobileCandidateBootstrapUncertain(ValueError):
+    """The no-clobber install ran, but durable completion could not be reported."""
+
+    def __init__(self, expected_revision):
+        super().__init__("MOBILE_CANDIDATE_BOOTSTRAP_COMMIT_UNCERTAIN_READBACK_REQUIRED")
+        self.expected_revision=expected_revision
+
+
 @contextlib.contextmanager
-def _mobile_candidate_private_target(target, expected):
+def _mobile_candidate_private_target(target, expected, *, bootstrap_revision):
     if expected is not None:
         _mobile_candidate_require_header(target)
         yield target
@@ -5085,6 +5098,7 @@ def _mobile_candidate_private_target(target, expected):
     fd,name=tempfile.mkstemp(prefix=".candidate-catalog-",dir=target.parent)
     os.close(fd)
     stage=Path(name)
+    installed=False
     try:
         yield stage
         _mobile_candidate_require_header(stage)
@@ -5095,13 +5109,24 @@ def _mobile_candidate_private_target(target, expected):
             os.fsync(stream.fileno())
         # No-clobber install. If final already exists, leave it unchanged.
         os.link(stage,target,follow_symlinks=False)
+        installed=True
         stage.unlink()
         # Commit the newly created file and both private directory entries.
         for directory in (target.parent,target.parent.parent,target.parent.parent.parent):
             _tainex_sync_directory(directory)
+    except OSError as exc:
+        if installed:
+            # Never delete or replace the final link after the commit boundary.
+            raise _MobileCandidateBootstrapUncertain(bootstrap_revision) from exc
+        raise
     finally:
-        for ext in ("","-wal","-shm","-journal"):
-            stage.with_name(stage.name+ext).unlink(missing_ok=True)
+        try:
+            for ext in ("","-wal","-shm","-journal"):
+                stage.with_name(stage.name+ext).unlink(missing_ok=True)
+        except OSError as exc:
+            if installed:
+                raise _MobileCandidateBootstrapUncertain(bootstrap_revision) from exc
+            raise
 
 
 def _mobile_candidate_clock_bindings(board, clock_raw):
@@ -5307,7 +5332,8 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
     digest=_mobile_export_sha(raw)
     _open_data_review_preview_components(raw,digest)
     uncertainty="MOBILE_CANDIDATE_IMPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED"
-    with _mobile_candidate_private_target(target,expected) as database, _mobile_candidate_safe_close(
+    bootstrap_revision=(_mobile_candidate_revision(None,digest,clock_raw,None) if expected is None else None)
+    with _mobile_candidate_private_target(target,expected,bootstrap_revision=bootstrap_revision) as database, _mobile_candidate_safe_close(
             sqlite3.connect(database.as_uri()+"?mode=rw",uri=True,timeout=0,isolation_level=None),
             uncertainty) as (db,mark_committed):
         db.execute("PRAGMA trusted_schema=OFF")
@@ -5327,7 +5353,7 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
                 db.execute(f"PRAGMA user_version={_MOBILE_CANDIDATE_DB_VERSION}")
                 db.execute(f"PRAGMA application_id={_MOBILE_CANDIDATE_APPLICATION_ID}")
                 db.execute("INSERT INTO control VALUES (?,?,?)",_MOBILE_CANDIDATE_CONTROL)
-                revision=_mobile_candidate_revision(None,digest,clock_raw,None)
+                revision=bootstrap_revision
                 db.execute("INSERT INTO snapshot VALUES (?,NULL,?,?,?,'CANDIDATE_ONLY')",
                            (revision,digest,raw,clock_raw))
                 db.execute("INSERT INTO candidate_head VALUES (1,?)",(revision,))

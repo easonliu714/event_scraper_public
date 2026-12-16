@@ -5070,6 +5070,109 @@ class ArchivedCandidateQuality(unittest.TestCase):
 
 
 class MobileCity121340OriginalCliTest(unittest.TestCase):
+    def test_first_catalog_install_reports_readback_pin_only_after_no_clobber_link(self):
+        import os
+        import subprocess
+        import sys
+
+        repo=Path(__file__).resolve().parents[2]
+        fault_script=r"""
+import errno, os, sys
+from pathlib import Path
+from unittest.mock import patch
+from scripts import p30_multisource_review_lkg as src
+fault=sys.argv.pop(1)
+target=Path(sys.argv[-1]).absolute()
+if fault=="before_link":
+    real=os.link
+    def fail_link(old,new,*args,**kwargs):
+        if Path(new)==target:
+            assert Path(old).is_file() and not target.exists()
+            raise OSError(errno.EIO,"PRIVATE-PRELINK-DETAIL")
+        return real(old,new,*args,**kwargs)
+    obj,method,wrapper=os,"link",fail_link
+elif fault=="racing_link":
+    real=os.link
+    def race_link(old,new,*args,**kwargs):
+        if Path(new)==target:
+            with target.open("xb") as winner:
+                winner.write(b"COMPETING_INSTALL_BYTES")
+        return real(old,new,*args,**kwargs)
+    obj,method,wrapper=os,"link",race_link
+else:
+    real=src._tainex_sync_directory
+    def fail_sync(path):
+        if Path(path)==target.parent:
+            assert target.is_file() and target.stat().st_nlink==1
+            raise OSError(errno.EIO,"PRIVATE-POSTLINK-SYNC-DETAIL")
+        return real(path)
+    obj,method,wrapper=src,"_tainex_sync_directory",fail_sync
+with patch.object(obj,method,side_effect=wrapper):
+    sys.exit(int(src.main() or 0))
+"""
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            private=root/"private"
+            private.mkdir(mode=0o700)
+            database=root/"_isolated_review/.eventradar-v3-candidate/catalog.db"
+            original=private/"source.json"
+            manifest=private/"manifest.json"
+            raw=json.dumps([{"DataSN":"LOCAL-1","title":"入庫驗收活動","地點":"驗收場館",
+                             "活動開始時間":"2026-12-18","活動結束時間":"2026-12-19"}],
+                           ensure_ascii=False).encode()
+            original.write_bytes(raw)
+            original.chmod(0o600)
+            manifest.write_text(json.dumps(dict(
+                catalogue="https://data.gov.tw/dataset/121340",list_file=original.name,
+                list_sha256=hashlib.sha256(raw).hexdigest(),
+                observed_at="2026-12-15T01:00:00Z",as_of="2026-12-15T02:00:00Z")))
+            manifest.chmod(0o600)
+            flags=("--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                   "--input",str(manifest),"--output",str(database))
+            def run(*args):
+                return subprocess.run([sys.executable,"-B",*args],cwd=root,capture_output=True,
+                                      text=True,env={**os.environ,"PYTHONPATH":str(repo)},timeout=10)
+            for fault in ("before_link","racing_link"):
+                refused=run("-c",fault_script,fault,*flags)
+                self.assertEqual((refused.returncode,refused.stdout),(2,""),refused.stderr)
+                self.assertEqual(refused.stderr.strip(),"MOBILE_CANDIDATE_INPUT_OR_OUTPUT_HOLD")
+                if fault=="racing_link":
+                    self.assertEqual(database.read_bytes(),b"COMPETING_INSTALL_BYTES")
+                    database.unlink()  # synthetic competing file only
+                self.assertFalse(database.exists())
+                self.assertFalse(list(database.parent.glob(".candidate-catalog-*")))
+            uncertain=run("-c",fault_script,"after_link",*flags)
+            self.assertEqual((uncertain.returncode,uncertain.stdout),(2,""),uncertain.stderr)
+            self.assertTrue(database.is_file())
+            self.assertFalse(list(database.parent.glob(".candidate-catalog-*")))
+            self.assertNotIn("PRIVATE-",uncertain.stderr)
+            receipt=json.loads(uncertain.stderr)
+            pin=receipt["expected_revision_sha256"]
+            self.assertRegex(pin,r"^[0-9a-f]{64}$")
+            self.assertEqual(receipt,{
+                "decision":"MOBILE_CANDIDATE_BOOTSTRAP_COMMIT_UNCERTAIN_READBACK_REQUIRED",
+                "expected_revision_sha256":pin,"next_action":"READBACK_ONLY_DO_NOT_REPLAY",
+                "production_authority":False,"pilot":"NOT_ACTIVE","publisher":"DISABLED",
+            })
+            observed=run("-m","scripts.p30_multisource_review_lkg",
+                         "--open-data-mobile-catalog-readback","--input",str(database),
+                         "--previous-sha256",pin)
+            self.assertEqual(observed.returncode,0,observed.stderr)
+            self.assertEqual(json.loads(observed.stdout)["revision_sha256"],pin)
+            mismatch=run("-m","scripts.p30_multisource_review_lkg",
+                         "--open-data-mobile-catalog-readback","--input",str(database),
+                         "--previous-sha256","0"*64)
+            self.assertEqual(mismatch.returncode,2,mismatch.stdout)
+            self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",mismatch.stderr)
+            retry=run("-m","scripts.p30_multisource_review_lkg",*flags)
+            self.assertEqual(retry.returncode,2,retry.stdout)
+            self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",retry.stderr)
+            verify=run("-m","scripts.p30_multisource_review_lkg",
+                       "--open-data-mobile-catalog-readback","--input",str(database),
+                       "--previous-sha256",pin)
+            self.assertEqual(verify.stdout,observed.stdout)
+            self.assertEqual(original.read_bytes(),raw)
+
     def test_private_original_ingests_without_intermediate_and_replays_legacy_projection(self):
         import os
         import sqlite3
