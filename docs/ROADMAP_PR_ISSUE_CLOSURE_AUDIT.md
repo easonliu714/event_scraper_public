@@ -5930,3 +5930,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - #247 `bcdd8df16433f05a9c4789173f3e16c9bcf5b394`、CP [7767135817](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7767135817)：新增計入休眠的 BOOTTIME。本機一次性挑戰綁定同程序、帳本工作階段與版本；回覆及驗簽後取樣，不接受外部替換時間樣本或降級。舊格式保留為演練。
 - Exact-head CI [49772964906](https://github.com/easonliu714/event_scraper_public/actions/runs/49772964906)／Job 153336142958 **187 PASS**，Native 49772964989 SKIPPED。Artifact 16986311802 獨立讀回，僅歷史 Smoke 4→4。
 - 只驗實際 Linux 取樣、模擬休眠、合成簽章及 SQLite。未驗正式手機、實機休眠或重啟、可信 UTC 供應者與最新帳本歷史；沒有正式 GET／Claim／正式 JSON／部署／發布／費用，歷史時槽不回填。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+### 2026-12-16 19:02 自主施工｜V3-G02 臺北活動候選入庫收據
+
+- #247 `46b74a7eb679dfa50cb550138252ca4b113ed6c0`、CP [7768665659](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7768665659)：#121340 可明確指定獨立保留的清單收據摘要，先比對未解析的同一份私有位元組，再依原規格核對 LIST 雜湊、觀測與評估時間；摘要不符不開始 SQLite 交易。用於比對本次收據，不證明來源合法或可信 UTC，不改既有格式、未指定摘要的舊候選或其他來源。
+- Exact-head CI [49783044359](https://github.com/easonliu714/event_scraper_public/actions/runs/49783044359)／Job 153370943531 **188 PASS**，Native 49783044309 SKIPPED。Artifact 16992256587 已獨立讀回，僅歷史 Smoke 4→4。
+- 限隔離合成候選；真實原件、手機權威、歷史耗用與可信 UTC 仍未驗收。沒有正式 GET／Claim／正式 JSON／部署／發布／額外費用，歷史時槽不回填。維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
