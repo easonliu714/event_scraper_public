@@ -5234,8 +5234,12 @@ def _mobile_candidate_private_target(target, expected, *, bootstrap_revision):
         # Commit the newly created file and both private directory entries.
         for directory in (target.parent,target.parent.parent,target.parent.parent.parent):
             _tainex_sync_directory(directory)
-    except OSError as exc:
-        if installed:
+    except (OSError,ValueError) as exc:
+        # Directory sync wraps an underlying syscall error in a HOLD. Once
+        # linked, that still needs the exact readback pin, not a blind retry.
+        wrapped_sync_hold=str(exc) in {"TAINEX_DIRECTORY_FSYNC_HOLD",
+                                       "TAINEX_DIRECTORY_FSYNC_UNSUPPORTED_HOLD"}
+        if installed and (isinstance(exc,OSError) or wrapped_sync_hold):
             # Never delete or replace the final link after the commit boundary.
             raise _MobileCandidateBootstrapUncertain(bootstrap_revision) from exc
         raise

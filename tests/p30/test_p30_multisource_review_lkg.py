@@ -5645,7 +5645,7 @@ with patch.object(source.sqlite3,"connect",side_effect=lambda *a,**kw: Candidate
 
         repo=Path(__file__).resolve().parents[2]
         fault_script=r"""
-import errno, os, sys
+import errno, os, stat, sys
 from pathlib import Path
 from unittest.mock import patch
 from scripts import p30_multisource_review_lkg as src
@@ -5668,13 +5668,19 @@ elif fault=="racing_link":
         return real(old,new,*args,**kwargs)
     obj,method,wrapper=os,"link",race_link
 else:
-    real=src._tainex_sync_directory
-    def fail_sync(path):
-        if Path(path)==target.parent:
-            assert target.is_file() and target.stat().st_nlink==1
-            raise OSError(errno.EIO,"PRIVATE-POSTLINK-SYNC-DETAIL")
-        return real(path)
-    obj,method,wrapper=src,"_tainex_sync_directory",fail_sync
+    real=os.fsync
+    def fail_sync(fd):
+        st=os.fstat(fd)
+        if fault=="before_link_file_sync" and stat.S_ISREG(st.st_mode):
+            assert not target.exists()
+            raise OSError(errno.EIO,"PRIVATE-PRELINK-SYNC-DETAIL")
+        if fault=="after_link" and stat.S_ISDIR(st.st_mode):
+            expected=target.parent.stat()
+            if (st.st_dev,st.st_ino)==(expected.st_dev,expected.st_ino):
+                assert target.is_file() and target.stat().st_nlink==1
+                raise OSError(errno.EIO,"PRIVATE-POSTLINK-SYNC-DETAIL")
+        return real(fd)
+    obj,method,wrapper=os,"fsync",fail_sync
 with patch.object(obj,method,side_effect=wrapper):
     sys.exit(int(src.main() or 0))
 """
@@ -5700,7 +5706,7 @@ with patch.object(obj,method,side_effect=wrapper):
             def run(*args):
                 return subprocess.run([sys.executable,"-B",*args],cwd=root,capture_output=True,
                                       text=True,env={**os.environ,"PYTHONPATH":str(repo)},timeout=10)
-            for fault in ("before_link","racing_link"):
+            for fault in ("before_link","before_link_file_sync","racing_link"):
                 refused=run("-c",fault_script,fault,*flags)
                 self.assertEqual((refused.returncode,refused.stdout),(2,""),refused.stderr)
                 self.assertEqual(refused.stderr.strip(),"MOBILE_CANDIDATE_INPUT_OR_OUTPUT_HOLD")
