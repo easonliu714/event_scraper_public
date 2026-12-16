@@ -1295,7 +1295,8 @@ def _city121340_required_text(value, cap):
     return normalized
 
 
-def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of):
+def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of,
+                                  _retain_expired_evidence=False):
     """Map catalogue fields from a SHA-pinned local file; no native authority."""
     if (catalogue!=_CITY121340_CATALOGUE or not isinstance(raw,bytes) or not 0<len(raw)<=_CE_CAP
             or not isinstance(observed_at,datetime) or observed_at.utcoffset() is None
@@ -1349,10 +1350,16 @@ def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of
         if expired:
             counts["expired_rows"]+=1
     blocked.update(set(accepted)&invalid_ids)
+    # Only existing single-source catalog refreshes may carry an all-ended
+    # evidence set into the board. No empty, invalid, repeated or ambiguous
+    # row can be classified as expiry. The board will drop these from display
+    # and the catalog diff still requires each missing prior period to be over.
+    carry_expired=(_retain_expired_evidence and not blocked and not counts["invalid_rows"]
+                   and len(accepted)==counts["expired_rows"]==len(rows))
     out=[]
     for key,(title,location,precision,start,end) in sorted(accepted.items()):
         is_day=precision=="LIST_CALENDAR_DAYS_ONLY"
-        if key in blocked or (end<today if is_day else end<=as_of):
+        if key in blocked or (not carry_expired and (end<today if is_day else end<=as_of)):
             continue
         suffix="date" if is_day else "at"
         row={"title":title,"location":location,"date":"未確認","price":"未確認","type":"活動",
@@ -1365,7 +1372,7 @@ def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of
         _mark_open_data_list_only({"review_rows":[row]},"NOT_ATTEMPTED",precision)
         out.append(row)
     counts["ambiguous_ids"]=len(blocked)
-    counts["candidate_rows"]=len(out)
+    counts["candidate_rows"]=0 if carry_expired else len(out)
     if not out:
         raise ValueError("CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD")
     return {"kind":_CITY121340_KIND,"catalogue":_CITY121340_CATALOGUE,"license":_TOURISM_LICENSE,
@@ -5280,8 +5287,9 @@ def _mobile_candidate_city_original_bytes(path, cap):
     return _mobile_export_bytes(path,cap)
 
 
-def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, culture_original=False):
-    """Validate one pinned Taipei LIST and produce its legacy snapshot bytes."""
+def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, culture_original=False,
+                                      retain_city_expired_evidence=False):
+    """Validate one pinned Taipei LIST for the private candidate board."""
     _gov_od_require(isinstance(manifest,dict) and set(manifest)==
                     {"catalogue","list_file","list_sha256","observed_at","as_of"},
                     "MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
@@ -5295,20 +5303,22 @@ def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, cultur
                     "MOBILE_CITY_ORIGINAL_COLLISION_HOLD")
     as_of=_od_review_clock(manifest["as_of"])
     parser=cultureexpress_151940_list_review if culture_original else taipei_city_121340_list_review
+    options={} if culture_original else {"_retain_expired_evidence":retain_city_expired_evidence}
     candidate=parser(raw=_mobile_candidate_city_original_bytes(original,_CE_CAP),
         catalogue=manifest["catalogue"],list_sha256=manifest["list_sha256"],
-        observed_at=_od_review_clock(manifest["observed_at"]),as_of=as_of)
-    # Match the SHA of the standard write_isolated LIST snapshot, so either
-    # entry point can recognize identical input without replaying a revision.
+        observed_at=_od_review_clock(manifest["observed_at"]),as_of=as_of,**options)
+    # For normal active inputs match the standard write_isolated LIST bytes,
+    # so either entry can recognize identical input without a new revision.
     snap=(json.dumps(candidate,ensure_ascii=False,indent=2,sort_keys=True)+"\n").encode("utf-8")
     _gov_od_require(len(snap)<=_ISOLATED_SNAPSHOT_MAX_BYTES,"MOBILE_CANDIDATE_INPUT_SIZE_HOLD")
     return snap,_mobile_export_sha(snap),as_of
 
 
 def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidate_clocks,
-                                    culture_original=False):
+                                    culture_original=False,retain_city_expired_evidence=False):
     snap,digest,as_of=_mobile_candidate_taipei_snapshot(
-        manifest,manifest_path,target,culture_original=culture_original)
+        manifest,manifest_path,target,culture_original=culture_original,
+        retain_city_expired_evidence=retain_city_expired_evidence)
     return _build_open_data_review_board([(snap,digest)],as_of,candidate_clocks=candidate_clocks)
 
 
@@ -5352,7 +5362,8 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
                                                       candidate_clocks=clock_data)
     else:
         result=_mobile_candidate_city_original(manifest,city_original_manifest,target,
-                                               candidate_clocks=clock_data,culture_original=culture_original)
+                                               candidate_clocks=clock_data,culture_original=culture_original,
+                                               retain_city_expired_evidence=expected is not None)
     clock_raw=_mobile_export_json(clock_data)
     _mobile_candidate_clock_bindings(result,clock_raw)
     raw=_mobile_export_json(result)

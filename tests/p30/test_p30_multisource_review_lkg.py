@@ -5142,6 +5142,118 @@ class ArchivedCandidateQuality(unittest.TestCase):
 
 
 class MobileCity121340OriginalCliTest(unittest.TestCase):
+    def test_existing_city_catalog_can_advance_when_every_prior_event_has_ended(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+
+        repo=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            private=root/"private"
+            private.mkdir(mode=0o700)
+            original=private/"source.json"
+            manifest=private/"manifest.json"
+            target=root/"_isolated_review/.eventradar-v3-candidate/catalog.db"
+            standalone=root/"_isolated_review/standalone.json"
+            fixed={"title":"合成測試活動","地點":"合成場館"}
+            timestamp=dict(fixed,DataSN="EXACT",**{
+                "活動開始時間":"2026-12-18T18:30:00+08:00","活動結束時間":"2026-12-18T23:59:58+08:00"})
+            calendar=dict(fixed,DataSN="CALENDAR",**{
+                "活動開始時間":"2026-12-17","活動結束時間":"2026-12-18"})
+            def stage(rows,as_of,*,bad_pin=False):
+                raw=json.dumps(rows,ensure_ascii=False).encode()
+                original.write_bytes(raw)
+                original.chmod(0o600)
+                manifest.write_text(json.dumps(dict(catalogue="https://data.gov.tw/dataset/121340",
+                    list_file=original.name,list_sha256="0"*64 if bad_pin else hashlib.sha256(raw).hexdigest(),
+                    observed_at=as_of,as_of=as_of)))
+                manifest.chmod(0o600)
+                return raw
+            def run(*args):
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                                       *map(str,args)],cwd=root,capture_output=True,text=True,
+                                      env={**os.environ,"PYTHONPATH":str(repo)},timeout=10)
+            flags=("--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                   "--input",manifest,"--output",target)
+            def stored():
+                with closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True)) as db:
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(),("ok",))
+                    return (db.execute("SELECT * FROM candidate_head").fetchall(),
+                            db.execute("SELECT * FROM snapshot ORDER BY rowid").fetchall(),
+                            db.execute("SELECT * FROM snapshot_diff").fetchall())
+            def holds(reason=None):
+                fail=run(*flags,"--previous-sha256",prior)
+                self.assertEqual((fail.returncode,fail.stdout),(2,""),fail.stderr)
+                if reason:
+                    self.assertEqual(fail.stderr.strip(),reason)
+                self.assertEqual(stored(),before)
+            stage([timestamp,calendar],"2026-12-18T15:59:57Z")
+            first=run(*flags)
+            self.assertEqual(first.returncode,0,first.stderr)
+            prior=json.loads(first.stdout)["revision_sha256"]
+            before=stored()
+            self.assertEqual(len(before[1]),1)
+            self.assertEqual(len(json.loads(before[1][0][3])["cards"]),2)
+
+            # Both replacement rows claim expiry, but the pinned past date-only
+            # event still has one second left in Taiwan. No premature retirement.
+            shortened=dict(calendar,**{"活動結束時間":"2026-12-17"})
+            stage([timestamp,shortened],"2026-12-18T15:59:59Z")
+            holds("OD_DIFF_EMPTY_UNEXPIRED_PRIOR_RETAIN_LKG_HOLD")
+            now="2026-12-18T16:00:00Z"
+            for unproven in ([],[timestamp,dict(calendar,title="")],
+                             [timestamp,calendar,dict(calendar,title="衝突")],
+                             [timestamp,calendar,calendar]):
+                stage(unproven,now)
+                holds("CITY121340_UNVERIFIED_JSON_ENVELOPE_OR_ROW_CAP_HOLD" if not unproven
+                      else "CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD")
+            stage([timestamp,calendar],now,bad_pin=True)
+            holds("TOURISM_ORIGINAL_SHA_HOLD")
+
+            original_bytes=stage([timestamp,calendar],now)
+            raw_snapshot=run("--taipei-121340","--open-data-list-only",
+                             "--input",manifest,"--output",standalone)
+            self.assertEqual(raw_snapshot.returncode,1,raw_snapshot.stderr)
+            self.assertIn("CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD",raw_snapshot.stderr)
+            self.assertFalse(standalone.exists())
+            fresh_path=root/"other"
+            fresh_path.mkdir()
+            fresh=subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",
+                    "--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                    "--input",str(manifest),"--output",
+                    str(fresh_path/"_isolated_review/.eventradar-v3-candidate/catalog.db")],
+                    cwd=fresh_path,capture_output=True,text=True,
+                    env={**os.environ,"PYTHONPATH":str(repo)},timeout=10)
+            self.assertEqual(fresh.returncode,2,fresh.stdout)
+            self.assertIn("CITY121340_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD",fresh.stderr)
+
+            accepted=run(*flags,"--previous-sha256",prior)
+            self.assertEqual(accepted.returncode,0,accepted.stderr)
+            record=json.loads(accepted.stdout)
+            head=record["revision_sha256"]
+            self.assertNotEqual(head,prior)
+            self.assertEqual(record["previous_revision_sha256"],prior)
+            self.assertEqual(record["coverage"],{"sources":1,"input_rows":2,"expired_rows":2,
+                "display_cards":0,"retained_source_rows":0,"possible_duplicate_groups":0})
+            self.assertEqual((record["native_get"],record["published_delta"]),(0,0))
+            after=stored()
+            self.assertEqual((len(after[1]),len(after[2])),(2,1))
+            self.assertEqual(after[1][0],before[1][0])
+            self.assertEqual(json.loads(after[1][1][3])["cards"],[])
+            change=json.loads(after[2][0][3])
+            self.assertEqual(change["lkg_action"],"RETAIN_PINNED_PRIOR")
+            self.assertEqual(change["counts"]["expired"],2)
+            self.assertEqual(change["counts"]["not_observed"],0)
+            self.assertEqual({row["state"] for row in change["changes"]},{"EXPIRED_BY_PRIOR_PERIOD"})
+            result=run("--open-data-mobile-catalog-readback","--input",target,"--previous-sha256",head,
+                       "--mobile-catalog-proof-revision-sha256",prior)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(stored(),after)
+            self.assertEqual(original.read_bytes(),original_bytes)
+
     def test_mobile_candidate_v202_append_uncertainty_receipt_requires_exact_readback(self):
         import contextlib
         import os
