@@ -1295,6 +1295,13 @@ def _city121340_required_text(value, cap):
     return normalized
 
 
+_CITY121340_COUNT_FIELDS = (
+    "input_rows","id_present","title_present","location_present","period_present",
+    "required_fields_complete","invalid_rows","expired_rows","ambiguous_ids",
+    "duplicate_identical_rows","candidate_rows","price_verified","showtimes_verified",
+)
+
+
 def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of,
                                   _retain_expired_evidence=False):
     """Map catalogue fields from a SHA-pinned local file; no native authority."""
@@ -1309,9 +1316,7 @@ def taipei_city_121340_list_review(*,raw,list_sha256,catalogue,observed_at,as_of
         raise ValueError("CITY121340_UNVERIFIED_JSON_ENVELOPE_OR_ROW_CAP_HOLD")
     today=as_of.astimezone(_TOURISM_TZ).date()
     accepted,invalid_ids,blocked={},set(),set()
-    counts={k:0 for k in ("id_present","title_present","location_present","period_present",
-                           "required_fields_complete","invalid_rows","expired_rows","ambiguous_ids",
-                           "duplicate_identical_rows","candidate_rows","price_verified","showtimes_verified")}
+    counts=dict.fromkeys(_CITY121340_COUNT_FIELDS,0)
     counts["input_rows"]=len(rows)
     for row in rows:
         if not isinstance(row,dict):
@@ -2332,12 +2337,15 @@ def main():
                         _gov_od_require(_mobile_export_sha(manifest_raw)==manifest_pin,
                                         "MOBILE_CITY_INDEPENDENT_MANIFEST_PIN_HOLD")
                     manifest=_ce_json(manifest_raw)
+                    city_input_quality={} if manifest_pin is not None else None
                     result=write_mobile_candidate_catalog(
                         manifest,args.output,args.previous_sha256,city_original_manifest=original_manifest,
                         culture_original=args.mobile_culture151940_original,
-                        taipei_original_pair=args.mobile_taipei_original_pair)
+                        taipei_original_pair=args.mobile_taipei_original_pair,
+                        city_input_quality=city_input_quality)
                     if manifest_pin is not None:
-                        result={**result,"independent_manifest_sha256":manifest_pin}
+                        result={**result,"independent_manifest_sha256":manifest_pin,
+                                "source_field_quality":city_input_quality}
                 else:
                     manifest=_ce_json(_tourism_read(args.input,16384))
                     result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)
@@ -5365,7 +5373,7 @@ def _mobile_candidate_city_original_bytes(path, cap):
 
 
 def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, culture_original=False,
-                                      retain_city_expired_evidence=False):
+                                      retain_city_expired_evidence=False, city_input_quality=None):
     """Validate one pinned Taipei LIST for the private candidate board."""
     _gov_od_require(isinstance(manifest,dict) and set(manifest)==
                     {"catalogue","list_file","list_sha256","observed_at","as_of"},
@@ -5388,14 +5396,22 @@ def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, cultur
     # so either entry can recognize identical input without a new revision.
     snap=(json.dumps(candidate,ensure_ascii=False,indent=2,sort_keys=True)+"\n").encode("utf-8")
     _gov_od_require(len(snap)<=_ISOLATED_SNAPSHOT_MAX_BYTES,"MOBILE_CANDIDATE_INPUT_SIZE_HOLD")
-    return snap,_mobile_export_sha(snap),as_of
+    digest=_mobile_export_sha(snap)
+    if city_input_quality is not None:
+        # These are aggregate counts from this parse, not reconstructible from
+        # the filtered board. Never produce a receipt for database-only reads.
+        city_input_quality.update(scope="REQUEST_LOCAL_NOT_STORED_AS_RECEIPT",
+            source_id="TAIPEI121340",list_sha256=candidate["list_sha256"],source_snapshot_sha256=digest,
+            counts={key:candidate["coverage"][key] for key in _CITY121340_COUNT_FIELDS})
+    return snap,digest,as_of
 
 
 def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidate_clocks,
-                                    culture_original=False,retain_city_expired_evidence=False):
+                                    culture_original=False,retain_city_expired_evidence=False,
+                                    city_input_quality=None):
     snap,digest,as_of=_mobile_candidate_taipei_snapshot(
         manifest,manifest_path,target,culture_original=culture_original,
-        retain_city_expired_evidence=retain_city_expired_evidence)
+        retain_city_expired_evidence=retain_city_expired_evidence,city_input_quality=city_input_quality)
     return _build_open_data_review_board([(snap,digest)],as_of,candidate_clocks=candidate_clocks)
 
 
@@ -5422,13 +5438,16 @@ def _mobile_candidate_taipei_original_pair(manifest, manifest_path, target, *, c
 
 
 def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_manifest=None,
-                                   culture_original=False,taipei_original_pair=False):
+                                   culture_original=False,taipei_original_pair=False,city_input_quality=None):
     """Install a validated BOARD in the review catalog; never open the phone source ledger."""
     require=_gov_od_require
     require(expected is None or _gov_od_digest(expected),"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
     require(not (culture_original and taipei_original_pair)
             and (not (culture_original or taipei_original_pair) or city_original_manifest is not None),
             "MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
+    require(city_input_quality is None or (type(city_input_quality) is dict
+            and city_original_manifest is not None and not (culture_original or taipei_original_pair)),
+            "MOBILE_CITY_FIELD_QUALITY_SCOPE_HOLD")
     root=Path.cwd()
     target=_mobile_candidate_catalog_path(path,root,create=expected is None)
     clock_data={}
@@ -5440,7 +5459,8 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
     else:
         result=_mobile_candidate_city_original(manifest,city_original_manifest,target,
                                                candidate_clocks=clock_data,culture_original=culture_original,
-                                               retain_city_expired_evidence=expected is not None)
+                                               retain_city_expired_evidence=expected is not None,
+                                               city_input_quality=city_input_quality)
     clock_raw=_mobile_export_json(clock_data)
     _mobile_candidate_clock_bindings(result,clock_raw)
     raw=_mobile_export_json(result)

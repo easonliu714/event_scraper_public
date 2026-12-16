@@ -5238,6 +5238,93 @@ class ArchivedCandidateQuality(unittest.TestCase):
 
 
 class MobileCity121340OriginalCliTest(unittest.TestCase):
+    def test_independently_pinned_city_import_reports_raw_field_quality_without_changing_catalog(self):
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+        from contextlib import closing
+
+        repo=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            private=root/"private"
+            private.mkdir(mode=0o700)
+            original,manifest=(private/name for name in ("source.json","manifest.json"))
+            target=root/"_isolated_review/.eventradar-v3-candidate/catalog.db"
+            good={"DataSN":"CITY-QUALITY1","title":"合成活動不出現在收據","地點":"合成場館",
+                  "活動開始時間":"2026-12-01","活動結束時間":"2026-12-31"}
+            raw=json.dumps([good,{**good,"DataSN":"BAD-TITLE","title":None},
+                {**good,"DataSN":"BAD-PLACE","地點":None},
+                {**good,"DataSN":"EXPIRED-PREV","活動結束時間":"2026-12-14"},
+                {**good,"DataSN":"AMBIGUOUS-PREV"},
+                {**good,"DataSN":"AMBIGUOUS-PREV","title":"另一個只供隔離測試的名字"},
+                dict(good),None],ensure_ascii=False).encode()
+            raw_pin=hashlib.sha256(raw).hexdigest()
+            moment="2026-12-15T09:00:00Z"
+            manifest_raw=json.dumps(dict(catalogue="https://data.gov.tw/dataset/121340",
+                list_file=original.name,list_sha256=raw_pin,observed_at=moment,as_of=moment)).encode()
+            for path,body in ((original,raw),(manifest,manifest_raw)):
+                path.write_bytes(body)
+                path.chmod(0o600)
+            manifest_pin=hashlib.sha256(manifest_raw).hexdigest()
+            binding=("--mobile-city121340-manifest-sha256",manifest_pin)
+            direct=("--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                    "--input",str(manifest),"--output",str(target))
+
+            def cli(*args):
+                return subprocess.run([sys.executable,"-B","-m","scripts.p30_multisource_review_lkg",*args],
+                    cwd=root,capture_output=True,text=True,env={**os.environ,"PYTHONPATH":str(repo)},timeout=10)
+
+            def db_state():
+                with closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True)) as db:
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(),("ok",))
+                    return (db.execute("SELECT * FROM candidate_head").fetchall(),
+                            db.execute("SELECT * FROM snapshot").fetchall(),
+                            db.execute("SELECT * FROM snapshot_diff").fetchall())
+
+            run=cli(*direct,*binding)
+            self.assertEqual(run.returncode,0,run.stderr)
+            result=json.loads(run.stdout)
+            revision=result["revision_sha256"]
+            expected_counts={"input_rows":8,"id_present":7,"title_present":6,"location_present":6,
+                "period_present":7,"required_fields_complete":5,"invalid_rows":3,"expired_rows":1,
+                "ambiguous_ids":1,"duplicate_identical_rows":1,"candidate_rows":1,
+                "price_verified":0,"showtimes_verified":0}
+            quality=result["source_field_quality"]
+            self.assertEqual(quality,{"scope":"REQUEST_LOCAL_NOT_STORED_AS_RECEIPT",
+                "source_id":"TAIPEI121340","list_sha256":raw_pin,
+                "source_snapshot_sha256":quality["source_snapshot_sha256"],"counts":expected_counts})
+            self.assertEqual(result["coverage"]["input_rows"],1)
+            self.assertEqual((result["production_authority"],result["independently_accepted_fields"],
+                              result["native_get"],result["published_delta"]),(False,0,0,0))
+            for forbidden in (good["title"],good["DataSN"],good["地點"],str(original)):
+                self.assertNotIn(forbidden,run.stdout)
+            before=db_state()
+            payload=json.loads(before[1][0][3])
+            self.assertEqual(quality["source_snapshot_sha256"],payload["inputs"][0]["snapshot_sha256"])
+            self.assertNotIn("source_field_quality",payload)
+
+            # Only this verified reparse can freshly report the same raw counts.
+            replay=cli(*direct,*binding,"--previous-sha256",revision)
+            self.assertEqual(replay.returncode,0,replay.stderr)
+            body=json.loads(replay.stdout)
+            self.assertEqual(body["decision"],"MOBILE_LIST_ONLY_CANDIDATE_READBACK")
+            self.assertEqual(body["source_field_quality"],quality)
+            for result_without_input_binding in (
+                cli(*direct,"--previous-sha256",revision),
+                cli("--open-data-mobile-catalog-readback","--input",str(target),"--previous-sha256",revision)):
+                self.assertEqual(result_without_input_binding.returncode,0,result_without_input_binding.stderr)
+                unbound=json.loads(result_without_input_binding.stdout)
+                self.assertEqual(unbound["revision_sha256"],revision)
+                self.assertNotIn("source_field_quality",unbound)
+            denied=cli(*direct,binding[0],"0"*64,"--previous-sha256",revision)
+            self.assertEqual((denied.returncode,denied.stdout,denied.stderr.strip()),
+                             (2,"","MOBILE_CITY_INDEPENDENT_MANIFEST_PIN_HOLD"))
+            self.assertEqual(db_state(),before)
+            self.assertEqual(original.read_bytes(),raw)
+            self.assertEqual(manifest.read_bytes(),manifest_raw)
+
     def test_direct_city_import_can_require_independently_retained_manifest_bytes(self):
         import os
         import sqlite3
