@@ -5942,3 +5942,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 #247 `5d467921870f50fa2e2c17c8b27fb498e7613ffa`（唯一父版 `46b74a7eb679dfa50cb550138252ca4b113ed6c0`）新增獨立收據摘要已比對後的單次原始列品質計數。合成結果為 8 列原始輸入、1 列可用候選；缺失、到期、歧義與重複分開統計，無活動欄位內容。收據只由本次解析產生，綁 LIST 與來源快照摘要，不冒稱 SQLite 讀回補足原始欄位或可信來源。舊版候選、SQLite 格式、版本身分不變。
 
 [CP7770029261](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7770029261)；原生 exact-head CI [49792175530](https://github.com/easonliu714/event_scraper_public/actions/runs/49792175530)／Job 153402294470 **189 PASS**，Native 49792175476 SKIPPED；原始 Artifact 16996735584 只驗歷史 4→4、不含本輪真實來源。獨立驗證確認 Source/Test、CI 及候選範圍。下一步仍須真實且具授權的原始清單或正式手機准入證據。可信 UTC、歷史權威、正式 GET／Claim／發布未放行；NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION，不回填既有漏槽。
+
+### 2026-12-16 21:02 Asia/Taipei — #121340 offline bootstrap readback and Termux operator candidate
+
+- [CP7771934534](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7771934534): #247 `9e556359` preserves the exact existing-catalog readback instruction after a post-link directory fsync error is wrapped in a HOLD. Actual pre-link fsync/collision still stops with no clobber; no automatic replay. Previous source other paths and historical records unchanged.
+- Independent actual synthetic SQLite syscall and CLI checks plus exact natural [CI 49804514556](https://github.com/easonliu714/event_scraper_public/actions/runs/49804514556) 189 passed; native skipped, verified 4→4 artifact historical only. The offline #121340 Python/Termux candidate was independently re-extracted and verified on Linux; no real inputs or capture path bundled.
+- No actual #121340 LIST/GET/Claim, Android physical phone, authoritative UTC or history, accepted FIELD, main/data/deploy, fees or publication. NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION. Wait for lawful private source evidence and genuine mobile authority; preserve historical gaps without backfill.
