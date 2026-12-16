@@ -2321,7 +2321,7 @@ def main():
                 else:
                     manifest=_ce_json(_tourism_read(args.input,16384))
                     result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)
-        except _MobileCandidateBootstrapUncertain as exc:
+        except (_MobileCandidateBootstrapUncertain,_MobileCandidateAppendUncertain) as exc:
             print(json.dumps({"decision":str(exc),"expected_revision_sha256":exc.expected_revision,
                               "next_action":"READBACK_ONLY_DO_NOT_REPLAY","production_authority":False,
                               "pilot":"NOT_ACTIVE","publisher":"DISABLED"},sort_keys=True),file=sys.stderr)
@@ -5105,6 +5105,14 @@ class _MobileCandidateBootstrapUncertain(ValueError):
         self.expected_revision=expected_revision
 
 
+class _MobileCandidateAppendUncertain(ValueError):
+    """An existing V202 catalog append reached COMMIT, without confirmed completion."""
+
+    def __init__(self, expected_revision):
+        super().__init__("MOBILE_CANDIDATE_IMPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED")
+        self.expected_revision=expected_revision
+
+
 @contextlib.contextmanager
 def _mobile_candidate_private_target(target, expected, *, bootstrap_revision):
     if expected is not None:
@@ -5409,14 +5417,20 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
                     new_pin=_mobile_candidate_selection_update(db,expected,selector_pin,revision,revision,
                                                                "CURRENT",generation+1)
                     selection_metadata=_mobile_candidate_import_selection_report(new_pin,"CURRENT",generation+1)
+            # Revision was fixed from the prior CAS pin and inputs before any
+            # append DML. Do not probe the target to construct this receipt.
+            append_uncertainty=(_MobileCandidateAppendUncertain(revision)
+                                if expected is not None and not selection_metadata else None)
             try:
                 db.commit()
             except sqlite3.Error as exc:
+                if append_uncertainty is not None:
+                    raise append_uncertainty from exc
                 if selection_metadata:
                     raise ValueError(uncertainty) from exc
                 raise
-            if selection_metadata:
-                mark_committed()
+            if append_uncertainty is not None or selection_metadata:
+                mark_committed(append_uncertainty)
         except BaseException as exc:
             _mobile_candidate_rollback_preserving_uncertainty(db,exc,uncertainty)
             raise
@@ -5431,10 +5445,10 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
 def _mobile_candidate_safe_close(db, uncertainty):
     # Preserve a confirmed commit ambiguity even if cleanup also fails. Before
     # the commit boundary, close/rollback errors retain the existing behavior.
-    committed=False
-    def mark_committed():
-        nonlocal committed
-        committed=True
+    committed_error=None
+    def mark_committed(error=None):
+        nonlocal committed_error
+        committed_error=error if error is not None else ValueError(uncertainty)
     try:
         yield db,mark_committed
     except BaseException as original:
@@ -5448,8 +5462,8 @@ def _mobile_candidate_safe_close(db, uncertainty):
         try:
             db.close()
         except sqlite3.Error as exc:
-            if committed:
-                raise ValueError(uncertainty) from exc
+            if committed_error is not None:
+                raise committed_error from exc
             raise
 
 

@@ -5142,6 +5142,108 @@ class ArchivedCandidateQuality(unittest.TestCase):
 
 
 class MobileCity121340OriginalCliTest(unittest.TestCase):
+    def test_mobile_candidate_v202_append_uncertainty_receipt_requires_exact_readback(self):
+        import contextlib
+        import os
+        import sqlite3
+        import subprocess
+        import sys
+
+        repo=Path(__file__).resolve().parents[2]
+        fault_script=r"""
+import sqlite3,sys
+from unittest.mock import patch
+from scripts import p30_multisource_review_lkg as source
+fault=sys.argv.pop(1)
+connect=sqlite3.connect
+class CandidateConnection:
+    def __init__(self,db): self.db=db
+    def __getattr__(self,key): return getattr(self.db,key)
+    def execute(self,sql,*args):
+        if fault=="dml" and sql.startswith("INSERT INTO snapshot_diff"):
+            raise sqlite3.OperationalError("PRIVATE-DML")
+        return self.db.execute(sql,*args)
+    def commit(self):
+        if fault=="pre_commit": raise sqlite3.OperationalError("PRIVATE-BEFORE-COMMIT")
+        self.db.commit()
+        if fault=="post_commit": raise sqlite3.OperationalError("PRIVATE-AFTER-COMMIT")
+    def rollback(self):
+        self.db.rollback()
+        if fault=="post_commit": raise sqlite3.OperationalError("PRIVATE-ROLLBACK")
+    def close(self):
+        self.db.close()
+        if fault in ("post_commit","post_close"): raise sqlite3.OperationalError("PRIVATE-CLOSE")
+with patch.object(source.sqlite3,"connect",side_effect=lambda *a,**kw: CandidateConnection(connect(*a,**kw))):
+    sys.exit(int(source.main() or 0))
+"""
+        with tempfile.TemporaryDirectory() as d:
+            def revise(fault=None):
+                root=Path(d)/(fault or "control")
+                private=root/"private"
+                private.mkdir(mode=0o700,parents=True)
+                original=private/"source.json"
+                manifest=private/"manifest.json"
+                target=root/"_isolated_review/.eventradar-v3-candidate/catalog.db"
+                def stage(hour):
+                    raw=json.dumps([{"DataSN":"LOCAL-APPEND","title":f"候選合成展{hour}","地點":"場館",
+                                     "活動開始時間":"2026-12-18","活動結束時間":"2026-12-19"}],
+                                   ensure_ascii=False).encode()
+                    original.write_bytes(raw)
+                    original.chmod(0o600)
+                    observed=f"2026-12-15T0{hour}:00:00Z"
+                    manifest.write_text(json.dumps(dict(catalogue="https://data.gov.tw/dataset/121340",
+                        list_file=original.name,list_sha256=hashlib.sha256(raw).hexdigest(),
+                        observed_at=observed,as_of=observed)))
+                    manifest.chmod(0o600)
+                def run(*args):
+                    return subprocess.run([sys.executable,"-B",*args],cwd=root,capture_output=True,text=True,
+                        env={**os.environ,"PYTHONPATH":str(repo)},timeout=10)
+                module=("-m","scripts.p30_multisource_review_lkg")
+                flags=("--open-data-review-board","--mobile-catalog","--mobile-city121340-original",
+                       "--input",str(manifest),"--output",str(target))
+                stage(1)
+                prior=run(*module,*flags)
+                self.assertEqual(prior.returncode,0,prior.stderr)
+                previous=json.loads(prior.stdout)["revision_sha256"]
+                stage(2)
+                stale=run(*module,*flags,"--previous-sha256","0"*64)
+                self.assertEqual((stale.returncode,stale.stdout,stale.stderr.strip()),
+                                 (2,"","MOBILE_CANDIDATE_PRIOR_PIN_HOLD"))
+                actual=run(*(("-c",fault_script,fault) if fault else module),*flags,"--previous-sha256",previous)
+                if not fault:
+                    self.assertEqual(actual.returncode,0,actual.stderr)
+                    return previous,json.loads(actual.stdout)["revision_sha256"]
+                self.assertEqual((actual.returncode,actual.stdout),(2,""),actual.stderr)
+                if fault=="dml":
+                    self.assertEqual(actual.stderr.strip(),"MOBILE_CANDIDATE_INPUT_OR_OUTPUT_HOLD")
+                else:
+                    self.assertEqual(json.loads(actual.stderr),{
+                        "decision":"MOBILE_CANDIDATE_IMPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED",
+                        "expected_revision_sha256":expected,"next_action":"READBACK_ONLY_DO_NOT_REPLAY",
+                        "production_authority":False,"pilot":"NOT_ACTIVE","publisher":"DISABLED",
+                    })
+                self.assertEqual(previous,control_prior)
+                stored=fault in ("post_commit","post_close")
+                def readback(pin):
+                    return run(*module,"--open-data-mobile-catalog-readback","--input",str(target),
+                               "--previous-sha256",pin)
+                refused=readback(previous if stored else expected)
+                self.assertEqual(refused.returncode,2,refused.stdout)
+                self.assertIn("MOBILE_CANDIDATE_PRIOR_PIN_HOLD",refused.stderr)
+                retained=expected if stored else previous
+                good=readback(retained)
+                self.assertEqual(good.returncode,0,good.stderr)
+                self.assertEqual(json.loads(good.stdout)["revision_sha256"],retained)
+                with contextlib.closing(sqlite3.connect(target.as_uri()+"?mode=ro",uri=True)) as db:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone(),(202,))
+                    self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(),("ok",))
+                    self.assertEqual(db.execute("SELECT count(*) FROM snapshot").fetchone(),(2 if stored else 1,))
+                    self.assertEqual(db.execute("SELECT count(*) FROM snapshot_diff").fetchone(),(1 if stored else 0,))
+            control_prior,expected=revise()
+            for fault in ("dml","pre_commit","post_commit","post_close"):
+                with self.subTest(fault=fault):
+                    revise(fault)
+
     def test_first_catalog_install_reports_readback_pin_only_after_no_clobber_link(self):
         import os
         import subprocess
