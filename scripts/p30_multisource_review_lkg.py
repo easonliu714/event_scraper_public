@@ -3973,42 +3973,57 @@ def validate_government_open_data_registry(raw, expected_sha256):
 def _gov_od_history_rows(raw, expected_pin):
     """Validate the independently pinned archive projection, not the originals.
 
-    An upper bound must come from the verifier, never from the local clock.
-    Missing bounds keep even known debits in the safety window indefinitely.
-    Archive and alias completeness are still external acceptance conditions.
+    V1 is one debit per dataset. V2 can preserve separate host debits, each
+    with its own latest possible UTC bound. Archive and alias completeness
+    remain external acceptance conditions; a pin is not transport authority.
     """
     _gov_od_require(type(raw) is bytes and 0 < len(raw) <= 65536
                     and _gov_od_digest(expected_pin)
                     and hashlib.sha256(raw).hexdigest() == expected_pin,
                     "OD_HISTORY_PIN_HOLD")
     doc = _ce_json(raw)
-    _gov_od_require(type(doc) is dict and set(doc) == {"kind", "entries"}
-                    and doc["kind"] == "EVENTRADAR_OD_HISTORY_V1"
-                    and type(doc["entries"]) is list and 3 <= len(doc["entries"]) <= 128,
-                    "OD_HISTORY_FORMAT_HOLD")
+    require = _gov_od_require
+    fmt = "OD_HISTORY_FORMAT_HOLD"
+    require(type(doc) is dict and set(doc) == {"kind", "entries"}
+            and doc["kind"] in ("EVENTRADAR_OD_HISTORY_V1", "EVENTRADAR_OD_HISTORY_V2")
+            and type(doc["entries"]) is list and 3 <= len(doc["entries"]) <= 128, fmt)
+    multi = doc["kind"] == "EVENTRADAR_OD_HISTORY_V2"
+    debit_keys = {"host", "count", "upper", "receipt"}
+    row_keys = {"dataset", "aliases"} | ({"debits"} if multi else debit_keys)
     rows, used_aliases = {}, set()
     for row in doc["entries"]:
-        _gov_od_require(type(row) is dict and set(row) == {
-            "dataset", "aliases", "host", "count", "upper", "receipt"}, "OD_HISTORY_FORMAT_HOLD")
-        d, aliases, host, count, upper, receipt = (row[k] for k in
-            ("dataset", "aliases", "host", "count", "upper", "receipt"))
-        _gov_od_require(type(aliases) is list and len(aliases) <= 32
-                        and all(type(a) is str and _gov_od_DATASET.fullmatch(a)
-                                for a in [d, *aliases])
-                        and len(set([d, *aliases])) == len(aliases) + 1
-                        and used_aliases.isdisjoint([d, *aliases])
-                        and (host is None or (type(host) is str and (host in BLOCKED_HOSTS or _gov_od_ORIGIN.fullmatch(host))))
-                        and (upper is None or (type(upper) is int and 0 < upper <= 2**63-1))
-                        and ((count is None and host is None and receipt is None)
-                             or (type(count) is int and 1 <= count <= 4 and host is not None
-                                 and _gov_od_digest(receipt))), "OD_HISTORY_FORMAT_HOLD")
-        used_aliases.update([d, *aliases])
-        rows[d] = row
-    _gov_od_require(BLOCKED_DATASETS <= rows.keys()
-                    and rows["tainex"]["count"] is None
-                    and rows["7778"]["count"] == rows["123038"]["count"] == 1
-                    and rows["7778"]["host"] == "media.taiwan.net.tw"
-                    and rows["123038"]["host"] == "data.ntpc.gov.tw", "OD_HISTORY_COVERAGE_HOLD")
+        require(type(row) is dict and set(row) == row_keys, fmt)
+        dataset, aliases = row["dataset"], row["aliases"]
+        require(type(aliases) is list and len(aliases) <= 32
+                and all(type(a) is str and _gov_od_DATASET.fullmatch(a)
+                        for a in [dataset, *aliases])
+                and len(set([dataset, *aliases])) == len(aliases) + 1
+                and used_aliases.isdisjoint([dataset, *aliases]), fmt)
+        debits = row["debits"] if multi else [{k: row[k] for k in debit_keys}]
+        require(type(debits) is list and 1 <= len(debits) <= 2, fmt)
+        hosts, total = set(), 0
+        for debit in debits:
+            require(type(debit) is dict and set(debit) == debit_keys, fmt)
+            host, count, upper, receipt = (debit[k] for k in ("host", "count", "upper", "receipt"))
+            require((upper is None or (type(upper) is int and 0 < upper <= 2**63-1))
+                    and ((count is None and len(debits) == 1 and host is None and receipt is None)
+                         or (type(count) is int and 1 <= count <= 4
+                             and type(host) is str
+                             and (host in BLOCKED_HOSTS or _gov_od_ORIGIN.fullmatch(host))
+                             and _gov_od_digest(receipt))), fmt)
+            require(host not in hosts, fmt)
+            hosts.add(host)
+            # A shared evidence receipt is not a shared request budget.
+            total += count or 0
+        require(total <= 4, fmt)
+        used_aliases.update([dataset, *aliases])
+        rows[dataset] = {"dataset": dataset, "aliases": aliases, "debits": debits}
+    coverage = "OD_HISTORY_COVERAGE_HOLD"
+    require(BLOCKED_DATASETS <= rows.keys(), coverage)
+    for dataset, host, count in (("tainex", None, None), ("7778", "media.taiwan.net.tw", 1),
+                                 ("123038", "data.ntpc.gov.tw", 1)):
+        debits = rows[dataset]["debits"]
+        require(len(debits) == 1 and (debits[0]["host"], debits[0]["count"]) == (host, count), coverage)
     return tuple(rows.values())
 
 
@@ -4165,16 +4180,21 @@ class GovOpenDataLedger:
             # Frozen identifiers never age out; quota debits do.
             _gov_od_require(keys.isdisjoint([row["dataset"], *row["aliases"]]),
                             "OD_HISTORY_NEVER_RERUN_HOLD")
-            upper, count = row["upper"], row["count"]
-            _gov_od_require(upper is not None, "OD_HISTORY_TIME_UNVERIFIED_HOLD")
-            _gov_od_require(count is not None or upper <= lower-7*DAY,
-                            "OD_HISTORY_UNKNOWN_QUOTA_HOLD")
-            _gov_od_require(lower >= upper + plan.minimum_interval, "OD_HISTORY_DELAY_HOLD")
-        return (
-            sum(r["count"] or 0 for r in rows if r["upper"] > lower-DAY),
-            sum(r["count"] or 0 for r in rows if r["upper"] > lower-7*DAY),
-            sum(r["count"] or 0 for r in rows if r["host"] == host and r["upper"] > lower-DAY),
-        )
+        day_total = week_total = host_day_total = 0
+        for row in rows:
+            for debit in row["debits"]:
+                upper, count = debit["upper"], debit["count"]
+                _gov_od_require(upper is not None, "OD_HISTORY_TIME_UNVERIFIED_HOLD")
+                _gov_od_require(count is not None or upper <= lower-7*DAY,
+                                "OD_HISTORY_UNKNOWN_QUOTA_HOLD")
+                _gov_od_require(lower >= upper + plan.minimum_interval, "OD_HISTORY_DELAY_HOLD")
+                if upper > lower-7*DAY:
+                    week_total += count
+                    if upper > lower-DAY:
+                        day_total += count
+                        if debit["host"] == host:
+                            host_day_total += count
+        return day_total, week_total, host_day_total
 
     def claim_pending(self, *, plan, seq, clock, detail_id=None, expected_revision=None):
         _gov_od_require(isinstance(plan, FirstCapturePlan) and isinstance(clock, TrustedClockBounds)

@@ -3838,6 +3838,78 @@ class MobileV3RetiredHistory(unittest.TestCase):
         raw = json.dumps({"kind":"EVENTRADAR_OD_HISTORY_V1","entries":entries}).encode()
         return raw, hashlib.sha256(raw).hexdigest()
 
+    def multi_packet(self, *, extra=(), unknown_upper=ACT.effective_at-7*DAY):
+        raw, _ = self.packet(unknown_upper=unknown_upper)
+        v1 = json.loads(raw)
+        entries = [dict(dataset=r.pop("dataset"), aliases=r.pop("aliases"), debits=[r])
+                   for r in v1["entries"]]
+        raw = json.dumps({"kind":"EVENTRADAR_OD_HISTORY_V2","entries":[*entries,*extra]}).encode()
+        return raw, hashlib.sha256(raw).hexdigest()
+
+    def test_multi_host_archive_keeps_both_debits_and_their_own_sliding_edges(self):
+        older, fresher = ACT.effective_at-400, ACT.effective_at-100
+        debit = lambda host, upper: dict(host=host, count=2, upper=upper, receipt="c"*64)
+        entry = dict(dataset="prior-multi", aliases=["old-multi"],
+                     debits=[debit("first.gov.tw", older), debit("second.gov.tw", fresher)])
+        # They deliberately share one evidence digest; both debits must count.
+        extra = [dict(dataset="prior-other", aliases=[], debits=[debit("second.gov.tw", fresher)])]
+        raw, pin = self.multi_packet(extra=[entry, *extra])
+        with tempfile.TemporaryDirectory() as root:
+            with GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw,
+                                   expected_history_pin=pin) as ledger:
+                ledger_id = ledger.ledger_id
+                self.assertEqual(ledger._historical_quota(P(1), "second.gov.tw", ACT.effective_at),
+                                 (8, 8, 4))
+                with self.assertRaisesRegex(ValueError, "OD_ROLLING_QUOTA"):
+                    ledger.claim_pending(plan=P(1), seq=0, clock=C(0))
+                self.assertEqual(ledger.readback(), [])
+            with self.assertRaisesRegex(ValueError, "OD_HISTORY_PIN"):
+                GovOpenDataLedger(root, ACT, expected_id=ledger_id, expected_history_pin="f"*64)
+            with GovOpenDataLedger(root, ACT, expected_id=ledger_id, expected_history_pin=pin) as ledger:
+                t = ACT.effective_at + DAY - 400
+                self.assertEqual(ledger._historical_quota(P(1), "first.gov.tw", t), (6, 8, 0))
+                self.assertEqual(ledger._historical_quota(P(1), "second.gov.tw", t), (6, 8, 4))
+                self.assertEqual(ledger._historical_quota(P(1), "second.gov.tw", t+6*DAY), (0, 6, 0))
+                with self.assertRaisesRegex(ValueError, "OD_ROLLING_QUOTA"):
+                    ledger.claim_pending(plan=P(1, host="second.gov.tw"), seq=0, clock=C(DAY-400))
+                with self.assertRaisesRegex(ValueError, "OD_HISTORY_NEVER_RERUN"):
+                    ledger.claim_pending(plan=FirstCapturePlan("gov:999","d"*64,"https://other.gov.tw/list",
+                                         alias_keys=("old-multi",)), seq=0, clock=C(8*DAY))
+                self.assertEqual(ledger.readback(), [])
+                receipt = ledger.claim_pending(plan=P(1, host="first.gov.tw"), seq=0, clock=C(DAY-400))
+                self.assertIs(receipt["production_authority"], False)
+                self.assertEqual(ledger.readback()[0]["state"], "PENDING")
+
+    def test_multi_host_archive_rejects_partial_unknown_and_holds_opaque_recency(self):
+        stamp = ACT.effective_at-100
+        a = dict(host="first.gov.tw", count=2, upper=stamp, receipt="c"*64)
+        b = dict(host="second.gov.tw", count=2, upper=stamp, receipt="d"*64)
+        opaque = dict(host=None, count=None, upper=stamp, receipt=None)
+        bad = (
+            (a,a), (a,dict(b,count=3)), (a,opaque), (),
+            (a,dict(b,host="third.gov.tw"),b), (dict(a,count=True),),
+        )
+        for debits in bad:
+            with self.subTest(debits=debits), tempfile.TemporaryDirectory() as root:
+                raw, pin = self.multi_packet(extra=[dict(dataset="prior-multi", aliases=[], debits=debits)])
+                with self.assertRaisesRegex(ValueError, "OD_HISTORY_FORMAT"):
+                    GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw,
+                                      expected_history_pin=pin)
+                self.assertFalse((Path(root)/"od-ledger.db").exists())
+        for unknown_upper, reason in ((None, "TIME_UNVERIFIED"),
+                                      (ACT.effective_at-7*DAY+1, "UNKNOWN_QUOTA")):
+            with self.subTest(unknown_upper=unknown_upper), tempfile.TemporaryDirectory() as root:
+                raw, pin = self.multi_packet(unknown_upper=unknown_upper,
+                    extra=[dict(dataset="prior-multi", aliases=[], debits=[a,b])])
+                with GovOpenDataLedger(root, ACT, bootstrap_offline=True, history_payload=raw,
+                                       expected_history_pin=pin) as ledger:
+                    with self.assertRaisesRegex(ValueError, "OD_HISTORY_"+reason):
+                        ledger.claim_pending(plan=P(1), seq=0, clock=C(0))
+                    self.assertEqual(ledger.readback(), [])
+                    if unknown_upper is not None:
+                        self.assertIs(ledger.claim_pending(plan=P(1),seq=0,clock=C(1))[
+                                      "production_authority"], False)
+
     def test_independent_pin_required_on_reopen_and_alias_never_ages_out(self):
         raw, anchor = self.packet()
         with tempfile.TemporaryDirectory() as root:
