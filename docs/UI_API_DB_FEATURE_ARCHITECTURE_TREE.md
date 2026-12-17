@@ -10739,3 +10739,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - [CP7789996873](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7789996873): Draft #249 `c90dd635` only accepts the latest local file read; invalid newest data preserves the last valid preview, and returning to the formal list invalidates a pending read. Replacing a preview closes only the old detail, not Settings. The pinned offline shell pair advanced 19 to 20.
 - [Natural exact-head CI 49937798065](https://github.com/easonliu714/event_scraper_public/actions/runs/49937798065) succeeded, with independent source and modeled PWA verification. Artifact 17064465645 metadata verified only; native browser, Android, and Pages not run.
 - Owner-directed coding and review after 07:43; guarded nonforce GitHub delivery in the existing 08:02 slot. Keep all eight 00:02–07:02 zero-delivery records. No source GET/Claim, formal data, or release changes; ERC2 full export HOLD, NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION.
+
+### 2026-12-17｜V3-G04：候選 PWA 保留上一份可用活動清單
+- [Draft #249](https://github.com/easonliu714/event_scraper_public/pull/249) exact head `3c0500e2579a501759be1f0df78d657433b4ed65`：刷新遇到無效標題或格式不符的顯示欄位，先拒收，不清空已顯示清單、不改上一份更新時間、不將錯誤資料傳給本機快照。合法空清單及缺少選填欄位仍可讀取；離線殼配對更新至 v21。
+- [自然 CI 49982347967](https://github.com/easonliu714/event_scraper_public/actions/runs/49982347967) 通過；獨立比對三個異動檔案與 exact-head 日誌。[Checkpoint 7796191453](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7796191453) 已讀回。Artifact 17083496342 僅核對索引，非原生瀏覽器或 Android 驗收。
+- 13:02 既有 Writer 時槽產出 Draft 工程；本筆僅同步治理，不計產品增量，不回填歷史零交付時槽。未改正式資料、main、來源授權或發布規則。既有 HOLD、NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 不變。
