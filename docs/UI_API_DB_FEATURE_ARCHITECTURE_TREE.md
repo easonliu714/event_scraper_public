@@ -10744,3 +10744,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - [Draft #249](https://github.com/easonliu714/event_scraper_public/pull/249) exact head `3c0500e2579a501759be1f0df78d657433b4ed65`：刷新遇到無效標題或格式不符的顯示欄位，先拒收，不清空已顯示清單、不改上一份更新時間、不將錯誤資料傳給本機快照。合法空清單及缺少選填欄位仍可讀取；離線殼配對更新至 v21。
 - [自然 CI 49982347967](https://github.com/easonliu714/event_scraper_public/actions/runs/49982347967) 通過；獨立比對三個異動檔案與 exact-head 日誌。[Checkpoint 7796191453](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7796191453) 已讀回。Artifact 17083496342 僅核對索引，非原生瀏覽器或 Android 驗收。
 - 13:02 既有 Writer 時槽產出 Draft 工程；本筆僅同步治理，不計產品增量，不回填歷史零交付時槽。未改正式資料、main、來源授權或發布規則。既有 HOLD、NOT_ACTIVE、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION 不變。
+
+### 2026-12-17｜V3-G01：單機復原的 Android 合成冒煙驗證
+- 18:58 Owner 實機回報：隔離工具 ZIP SHA-256 `0412ae07dfddf9a408dc76b17be15e3bab79c1a416174b2a1c04d492f2c73878` 與九個清單成員核對通過。Termux 合成資料流程由 `LAB` 到 `LOCAL_INTEGRITY`；回報復原後為 `RESTORE_REPORTED`，持續 HOLD，重新初始化被拒。
+- 僅驗合成的單機復原與阻擋行為。未執行任何正式來源 GET 或 Claim；不構成正式帳本或可信時間驗收，亦未改動正式信任或復原風險標準。政府資料試行維持 NOT_ACTIVE；保留既有 HOLD、NEVER_RERUN、HARD_HOLD_NO_PUBLICATION。
+- 本條為 Owner 實機證據及治理同步，不計每小時自主產品增量，不回填歷史時槽。
