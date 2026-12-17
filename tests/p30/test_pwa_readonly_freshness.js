@@ -78,6 +78,65 @@ function browserContext(clock, fetch) {
   };
 }
 
+async function testFormalRefreshShapeContract(html) {
+  const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
+  const current = {
+    title: "Last known usable card", url: "https://example.invalid/event/usable",
+    platform: "Fixture", type: "Test", scraped_at: "2026-12-15T01:00:00Z"
+  };
+  const future = { ...current, title: "Last known renewed card",
+    url: "https://example.invalid/event/renewed", scraped_at: "2026-12-16T01:00:00Z",
+    location: null, description: null, date: "" };
+  const clock = makeClock();
+  const observed = [];
+  let feed = [current];
+  let calls = 0;
+  const ui = browserContext(clock, async url => {
+    assert.match(url, /^data\.json\?t=\d+$/);
+    calls++;
+    return response(JSON.parse(JSON.stringify(feed)));
+  });
+  ui.context.EventRadarV3Local = { observe: rows => observed.push(rows.map(row => row.title).join("|")) };
+  ui.context.document.getElementById("search").value = "last known";
+  vm.runInContext(inline, ui.context);
+  await ui.context.init();
+  assert.equal(calls, 1);
+  const list = ui.nodes.get("event-list");
+  const originalMarkup = list.innerHTML;
+  const originalStamp = ui.nodes.get("update-time").textContent;
+  assert.match(originalMarkup, /Last known usable card/);
+  assert.deepEqual(observed, [current.title]);
+
+  const malformedRows = [42, 0, null, undefined, " "].map(title => ({ title }));
+  for (const key of ["date", "location", "type", "platform", "url", "img_url",
+    "description", "price", "scraped_at"]) malformedRows.push({ [key]: { toString: null } });
+  malformedRows.push({ location: [] });
+  for (const malformed of malformedRows) {
+    feed = [future, { ...future, scraped_at: "2026-12-17T01:00:00Z", ...malformed }];
+    const before = calls;
+    await ui.context.init();
+    assert.equal(calls, before + 1, "schema errors are terminal without refetch");
+    assert.equal(list.innerHTML, originalMarkup, "whole malformed feed keeps the visible prior list");
+    assert.equal(ui.nodes.get("update-time").textContent, originalStamp + "（暫未能重新讀取）");
+    assert.equal(ui.context.localStorage.getItem("lastDataTime"), current.scraped_at);
+    assert.deepEqual(observed, [current.title], "never publish a partial snapshot to the observer");
+    assert.equal(vm.runInContext("allEvents.length", ui.context), 1);
+    assert.doesNotThrow(() => ui.context.applyFilters(), "search still works on the preserved data");
+    assert.equal(list.innerHTML, originalMarkup);
+  }
+
+  feed = [future];
+  await ui.context.init();
+  assert.match(list.innerHTML, /Last known renewed card/, "legacy optional unknowns remain compatible");
+  assert.deepEqual(observed, [current.title, future.title]);
+  feed = [];
+  await ui.context.init();
+  assert.match(list.innerHTML, /沒有符合條件的活動/);
+  assert.equal(ui.nodes.get("update-time").textContent, "無活動更新時間");
+  assert.deepEqual(observed, [current.title, future.title, ""], "a genuine empty feed is accepted");
+  console.log("PASS PUB_OD_02_INVALID_ROW_REFRESH_PRESERVES_LKG");
+}
+
 async function testBoundedReads(html, js) {
   // Both halves: pending headers and unresolved body; a late old result cannot win.
   for (const [name, phase, opposite] of [
@@ -1393,7 +1452,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-19";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-20";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1875,6 +1934,7 @@ async function main() {
   assert.doesNotMatch(js, /repository_dispatch|workflow_dispatch|api\\.github\\.com|Authorization\\s*:|github_pat_|ghp_/);
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
   await testCandidateFileSelectionOrder(html);
+  await testFormalRefreshShapeContract(html);
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-20">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-21">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -634,7 +634,14 @@
                 }
                 const events = await res.json();
                 if (signal.aborted) break;
-                if (!Array.isArray(events) || events.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+                // Titles are searchable text; the consumed display fields must not be
+                // compound values that would be coerced during rendering or date sorting.
+                // Reject a malformed feed before replacing the last good list.
+                const displayFields = ['date', 'location', 'type', 'platform', 'url',
+                    'img_url', 'description', 'price', 'scraped_at'];
+                if (!Array.isArray(events) || events.some(row => !row || typeof row !== 'object'
+                    || Array.isArray(row) || typeof row.title !== 'string' || !row.title.trim()
+                    || displayFields.some(key => row[key] !== null && typeof row[key] === 'object'))) {
                     const error = new Error('FORMAL_FEED_SCHEMA');
                     error.terminal = true;
                     throw error;
