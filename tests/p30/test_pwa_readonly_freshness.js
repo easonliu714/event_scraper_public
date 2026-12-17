@@ -1695,13 +1695,16 @@ async function testCandidateFileSelectionOrder(html) {
     return html.slice(a,b);
   };
   assert.match(html,/id="candidate-file-input"[^>]*onchange="loadCandidateReview\(event\)"/);
+  assert.match(html,/id="candidate-review-search"[\s\S]*?oninput="updateCandidateReviewFilters\(\)"/);
+  assert.match(html,/id="candidate-review-category" onchange="updateCandidateReviewFilters\(\)"/);
   const nodes = new Map();
   const createNode = () => ({
-    hidden:false, style:{}, textContent:"", children:[],
+    hidden:false, style:{}, textContent:"", value:"", children:[], listeners:{},
     classList:Object.assign(new Set(),{remove(name){this.delete(name);}}),
     replaceChildren(...children){this.children=children;},
     append(...children){this.children.push(...children);},
-    addEventListener(){}
+    removeAttribute(key){delete this[key];},
+    addEventListener(type,fn){this.listeners[type]=fn;}
   });
   const node=id=>{if(!nodes.has(id)) nodes.set(id,createNode()); return nodes.get(id);};
   let suspended=0, formalRenders=0;
@@ -1712,8 +1715,7 @@ async function testCandidateFileSelectionOrder(html) {
     renderList(){formalRenders++;},renderPagination(){}
   });
   vm.runInContext(cut("let candidateReviewActive = false;","    let allEvents = [];")+
-    cut("function candidateReviewField(","    function openCandidateDetail(")+
-    cut("function closeCandidateReview()","    // UI budget for the entire same-origin read"),context);
+    cut("function candidateReviewField(","    // UI budget for the entire same-origin read"),context);
   const msg=node("candidate-review-msg"), cards=node("candidate-review-cards");
   const json=(title,count=1)=>JSON.stringify(Array.from({length:count},(_,i)=>({
     title:title+(i?"："+i:""),platform:"fixture",url:"https://example.invalid/events/"+i,
@@ -1721,7 +1723,8 @@ async function testCandidateFileSelectionOrder(html) {
       formal_field_pass:false,golden_accepted:false,hold_reasons:["fixture"]}
   })));
   const select=(body,size=100)=>context.loadCandidateReview({target:{value:"frontend-local-file",files:[{size,text:()=>body}]}});
-  const title=()=>cards.children[0]?.children.at(-1).children[1].textContent;
+  const visibleCards=()=>cards.children.filter(card=>!card.hidden);
+  const title=()=>visibleCards()[0]?.children.at(-1).children[1].textContent;
   const changing=delayed();
   const first=select(changing.promise);
   await select(json("較新的選擇",2));
@@ -1783,6 +1786,64 @@ async function testCandidateFileSelectionOrder(html) {
   await valid;
   assert.equal(title(),"取消選檔不影響正在讀取");
   console.log("PASS CANDIDATE_LATEST_LOCAL_SELECTION_EXIT_AND_REJECTED_SCHEMA");
+
+  // Imported consumer fixture only; no publisher, exporter, transport or real evidence.
+  const fixture=JSON.parse(json("測試活動",3));
+  const bindField=(row,key,value,role)=>{
+    row[key]=value;
+    row._candidate.sources=[row.url];
+    row._candidate.field_evidence ??= {};
+    row._candidate.field_evidence[key]={
+      source:row.url, observed_at:"2026-01-01T00:00:00Z", value, role, decision:"REVIEW"
+    };
+  };
+  fixture[0].title="合成 ＳＴＡＧＥ A"; fixture[0].type="音樂";
+  bindField(fixture[0],"date","2026-12-31","EVENT_DATE");
+  bindField(fixture[0],"location","測試場地甲","EVENT_VENUE");
+  fixture[1].title="合成市集"; fixture[1].type=" 市集 ";
+  fixture[1].location="無收據的場地";
+  fixture[2].title="合成 ＳＴＡＧＥ C"; fixture[2].type="音樂";
+  bindField(fixture[2],"location","測試場地乙","EVENT_VENUE");
+  await select(JSON.stringify(fixture));
+  const query=node("candidate-review-search"), category=node("candidate-review-category");
+  assert.deepEqual(Array.from(category.children,x=>x.value).sort(),["","市集","音樂"].sort());
+  assert.match(node("candidate-review-count").textContent,/3／3/);
+  const originalCards=cards.children.slice();
+  query.value="stage 場地乙"; category.value="音樂";
+  context.updateCandidateReviewFilters();
+  assert.equal(visibleCards().length,1);
+  assert.equal(title(),"合成 ＳＴＡＧＥ C");
+  originalCards.forEach((card,i)=>assert.equal(cards.children[i],card,
+    "filters only change visibility, never recreate image nodes"));
+  visibleCards()[0].listeners.click();
+  assert.equal(node("m-title").textContent,"合成 ＳＴＡＧＥ C","detail keeps the canonical row index");
+  assert.equal(node("m-location").textContent,"測試場地乙");
+  assert.equal(node("m-price").textContent,"未確認","no assumed ticket price");
+  assert.equal(node("m-date").textContent,"未確認","no assumed date");
+  node("settings-modal").classList.add("open");
+  query.value="無收據的場地"; category.value="";
+  context.updateCandidateReviewFilters();
+  assert.equal(visibleCards().length,0,"an unproven venue is not searchable");
+  assert.match(node("candidate-review-count").textContent,/未變更原清單/);
+  assert.equal(node("detail-modal").classList.has("open"),false);
+  assert.equal(node("settings-modal").classList.has("open"),true);
+  query.value="2026-12-31"; category.value="音樂";
+  context.updateCandidateReviewFilters();
+  assert.equal(title(),"合成 ＳＴＡＧＥ A");
+  assert.equal(visibleCards().length,1);
+  const retained=visibleCards()[0];
+  await select('[]');
+  assert.equal(visibleCards()[0],retained,"bare unproven empty array cannot replace candidate LKG");
+  assert.equal(query.value,"2026-12-31");
+  assert.equal(category.value,"音樂");
+  assert.equal(formalRenders,1,"candidate selection and filtering do not render or mutate formal feed");
+  context.closeCandidateReview();
+  assert.equal(query.value,"");
+  assert.equal(category.value,"");
+  assert.equal(cards.children.length,0,"closed preview releases the prior card subtree");
+  assert.equal(node("#event-list").hidden,false);
+  assert.equal(formalRenders,2);
+  console.log("PASS CANDIDATE_SEARCH_CATEGORY_PROVENANCE_DETAILS_AND_LKG");
 }
 
 async function main() {

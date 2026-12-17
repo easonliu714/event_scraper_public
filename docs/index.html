@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-21">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-22">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -246,7 +246,14 @@
     <p style="font-size:0.85rem;color:#fef3c7;margin:6px 0">只讀取這次由您手動選取的本機 JSON。未取得 Golden／正式發布許可，不代表活動可售或即時有票。</p>
     <button type="button" onclick="closeCandidateReview()" style="padding:8px 12px;border-radius:7px;background:#334155;color:white;border:0">返回正式活動清單</button>
   </div>
-  <p id="candidate-review-count" style="color:#fcd34d"></p>
+  <label for="candidate-review-search">搜尋候選活動</label>
+  <input id="candidate-review-search" class="search-box" type="search"
+      placeholder="輸入活動、平台、日期或場地" oninput="updateCandidateReviewFilters()">
+  <label for="candidate-review-category">候選活動分類</label>
+  <select id="candidate-review-category" onchange="updateCandidateReviewFilters()">
+    <option value="">全部分類</option>
+  </select>
+  <p id="candidate-review-count" role="status" style="color:#fcd34d"></p>
   <div id="candidate-review-cards" aria-live="polite"></div>
 </section>
 
@@ -486,7 +493,7 @@
                 const holds = Object.values(fields).map(x => x.hold).filter(Boolean);
                 return {
                     title: row.title, url: row.url, platform: row.platform,
-                    type: typeof row.type === 'string' ? row.type : '其他',
+                    type: typeof row.type === 'string' && row.type.trim() ? row.type.trim() : '其他',
                     date: fields.date.value,
                     location: fields.location.value,
                     price: fields.price.value,
@@ -501,6 +508,7 @@
             if (candidateReviewActive) document.getElementById('detail-modal').classList.remove('open');
             candidateReviewRows = items;
             candidateReviewActive = true;
+            resetCandidateReviewFilters();
             window.EventRadarV3Local?.suspend();
             for (const sel of ['#event-list', '.pagination', '.filter-section', '.list-header', '#search'])
                 document.querySelector(sel).hidden = true;
@@ -521,11 +529,54 @@
         } catch (_) { return false; }
     }
 
+    function resetCandidateReviewFilters() {
+        document.getElementById('candidate-review-search').value = '';
+        const select = document.getElementById('candidate-review-category');
+        const categories = [...new Set(candidateReviewRows.map(row => row.type))]
+            .sort((a, b) => a.localeCompare(b, 'zh-TW'));
+        select.replaceChildren(...['', ...categories].map(category => {
+            const option = document.createElement('option');
+            option.value = category;
+            option.textContent = category || '全部分類';
+            return option;
+        }));
+        select.value = '';
+    }
+
+    function updateCandidateReviewFilters() {
+        if (!candidateReviewActive) return;
+        document.getElementById('detail-modal').classList.remove('open');
+        applyCandidateReviewFilters();
+    }
+
+    function candidateSearchText(value) {
+        return value.normalize('NFKC').toLowerCase();
+    }
+
+    function applyCandidateReviewFilters() {
+        const cards = document.getElementById('candidate-review-cards').children;
+        const terms = candidateSearchText(document.getElementById('candidate-review-search').value)
+            .trim().split(/\s+/).filter(Boolean);
+        const category = document.getElementById('candidate-review-category').value;
+        let visible = 0;
+        candidateReviewRows.forEach((eventItem, i) => {
+            const searchable = [eventItem.title, eventItem.platform, eventItem.type,
+                eventItem.date === '未確認' ? '' : eventItem.date,
+                eventItem.location === '未確認' ? '' : eventItem.location].map(candidateSearchText);
+            const matches = (!category || eventItem.type === category)
+                && terms.every(term => searchable.some(field => field.includes(term)));
+            // Filters only change visibility; do not recreate cards or reassign image URLs.
+            cards[i].hidden = !matches;
+            if (matches) visible++;
+        });
+        document.getElementById('candidate-review-count').textContent = visible === 0
+            ? '沒有符合條件的候選活動（未變更原清單）'
+            : '顯示 ' + visible + '／' + candidateReviewRows.length + ' 筆候選（全部 REVIEW／不表示可售）';
+    }
+
     function renderCandidateReview() {
         const root = document.getElementById('candidate-review-cards');
         root.replaceChildren();
-        document.getElementById('candidate-review-count').textContent =
-            '顯示 ' + candidateReviewRows.length + ' 筆候選（全部 REVIEW／不表示可售）';
         candidateReviewRows.forEach((eventItem, i) => {
             const card = document.createElement('button');
             card.type = 'button';
@@ -556,6 +607,7 @@
             card.addEventListener('click', () => openCandidateDetail(i));
             root.append(card);
         });
+        applyCandidateReviewFilters();
     }
 
     function openCandidateDetail(i) {
@@ -597,6 +649,8 @@
         closeModal();
         candidateReviewActive = false;
         candidateReviewRows = [];
+        document.getElementById('candidate-review-cards').replaceChildren();
+        resetCandidateReviewFilters();
         const evidence = document.getElementById('m-candidate-evidence');
         evidence.replaceChildren(); evidence.hidden = true;
         for (const sel of ['#event-list', '.pagination', '.filter-section', '.list-header', '#search'])
