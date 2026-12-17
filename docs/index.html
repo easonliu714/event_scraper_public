@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-19">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-20">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -312,6 +312,7 @@
     // Stage B: candidate file is never added to allEvents, localStorage, notification or docs/data.json.
     let candidateReviewActive = false;
     let candidateReviewRows = [];
+    let candidateReviewSelection = 0;
     let allEvents = [];
     let filteredEvents = [];
     let currentPage = 1;
@@ -450,10 +451,14 @@
         const file = input.files && input.files[0];
         input.value = '';
         if (!file) return;
+        // Only the latest file selection may update the current preview.
+        const selection = ++candidateReviewSelection;
         const msg = document.getElementById('candidate-review-msg');
         try {
             if (file.size > 2 * 1024 * 1024) throw new Error('候選檔案超過 2 MB');
-            const parsed = JSON.parse(await file.text());
+            const content = await file.text();
+            if (selection !== candidateReviewSelection) return;
+            const parsed = JSON.parse(content);
             if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 500)
                 throw new Error('必須是 1～500 筆活動的 JSON 陣列');
             const items = parsed.map((row, i) => {
@@ -493,6 +498,7 @@
                     decision: meta.decision
                 };
             });
+            if (candidateReviewActive) document.getElementById('detail-modal').classList.remove('open');
             candidateReviewRows = items;
             candidateReviewActive = true;
             window.EventRadarV3Local?.suspend();
@@ -502,6 +508,7 @@
             document.getElementById('candidate-review-msg').textContent = '候選預覽已載入 ' + items.length + ' 筆（未發布）';
             renderCandidateReview();
         } catch (e) {
+            if (selection !== candidateReviewSelection) return;
             msg.textContent = '匯入拒絕：' + String(e.message || e);
             // A rejected file does not modify existing formal records or active review state.
         }
@@ -586,6 +593,7 @@
     }
 
     function closeCandidateReview() {
+        ++candidateReviewSelection;
         closeModal();
         candidateReviewActive = false;
         candidateReviewRows = [];

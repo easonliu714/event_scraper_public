@@ -1393,7 +1393,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-18";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-19";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1628,6 +1628,104 @@ async function testOfflineColdShell(html,js) {
   console.log("PASS V3_G04_OPT_IN_ATOMIC_SHELL_COLD_START_LKG_NODE_MODEL");
 }
 
+
+async function testCandidateFileSelectionOrder(html) {
+  const cut = (start, end) => {
+    const a=html.indexOf(start), b=html.indexOf(end,a+start.length);
+    assert.ok(a>=0 && b>a);
+    return html.slice(a,b);
+  };
+  assert.match(html,/id="candidate-file-input"[^>]*onchange="loadCandidateReview\(event\)"/);
+  const nodes = new Map();
+  const createNode = () => ({
+    hidden:false, style:{}, textContent:"", children:[],
+    classList:Object.assign(new Set(),{remove(name){this.delete(name);}}),
+    replaceChildren(...children){this.children=children;},
+    append(...children){this.children.push(...children);},
+    addEventListener(){}
+  });
+  const node=id=>{if(!nodes.has(id)) nodes.set(id,createNode()); return nodes.get(id);};
+  let suspended=0, formalRenders=0;
+  const context=vm.createContext({
+    URL, window:{EventRadarV3Local:{suspend(){suspended++;}}},
+    document:{getElementById:node,querySelector:node,createElement:createNode},
+    closeModal(){for(const overlay of ["detail-modal","settings-modal"]) node(overlay).classList.remove("open");},
+    renderList(){formalRenders++;},renderPagination(){}
+  });
+  vm.runInContext(cut("let candidateReviewActive = false;","    let allEvents = [];")+
+    cut("function candidateReviewField(","    function openCandidateDetail(")+
+    cut("function closeCandidateReview()","    // UI budget for the entire same-origin read"),context);
+  const msg=node("candidate-review-msg"), cards=node("candidate-review-cards");
+  const json=(title,count=1)=>JSON.stringify(Array.from({length:count},(_,i)=>({
+    title:title+(i?"："+i:""),platform:"fixture",url:"https://example.invalid/events/"+i,
+    _candidate:{scope:"CANDIDATE_PREVIEW_ONLY",decision:"REVIEW",published:false,
+      formal_field_pass:false,golden_accepted:false,hold_reasons:["fixture"]}
+  })));
+  const select=(body,size=100)=>context.loadCandidateReview({target:{value:"frontend-local-file",files:[{size,text:()=>body}]}});
+  const title=()=>cards.children[0]?.children.at(-1).children[1].textContent;
+  const changing=delayed();
+  const first=select(changing.promise);
+  await select(json("較新的選擇",2));
+  const newestMessage=msg.textContent;
+  changing.resolve(json("較舊的選擇"));
+  await first;
+  assert.equal(title(),"較新的選擇","later completion cannot overwrite the latest selected candidate");
+  assert.equal(msg.textContent,newestMessage);
+  assert.equal(suspended,1,"a stale file cannot re-enter candidate mode");
+
+  const lateMalformed=delayed();
+  const previous=select(lateMalformed.promise);
+  node("detail-modal").classList.add("open");
+  node("settings-modal").classList.add("open");
+  await select(json("下一份有效清單"));
+  lateMalformed.resolve("{");
+  await previous;
+  assert.equal(title(),"下一份有效清單");
+  assert.match(msg.textContent,/已載入 1 筆/,"obsolete errors cannot replace the active status");
+  assert.equal(node("detail-modal").classList.has("open"),false,"replacement closes only the stale detail");
+  assert.equal(node("settings-modal").classList.has("open"),true,"replacement leaves settings open");
+
+  const olderValid=delayed();
+  const heldRead=select(olderValid.promise);
+  node("detail-modal").classList.add("open");
+  await select('{"events":[]}');
+  assert.equal(title(),"下一份有效清單","the latest wrong schema preserves the usable candidate");
+  assert.match(msg.textContent,/匯入拒絕/);
+  const rejectedMessage=msg.textContent;
+  olderValid.resolve(json("不得以較早檔案替代目前有效清單"));
+  await heldRead;
+  assert.equal(title(),"下一份有效清單");
+  assert.equal(msg.textContent,rejectedMessage);
+  assert.equal(node("detail-modal").classList.has("open"),true,"rejected input leaves the current detail open");
+
+  let rejectOldRead;
+  const failedFile=new Promise((_,reject)=>{rejectOldRead=reject;});
+  const oldRead=select(failedFile);
+  await select(json("讀取失敗不影響新的有效清單"));
+  rejectOldRead(new Error("fixture old read failure"));
+  await oldRead;
+  assert.match(msg.textContent,/已載入 1 筆/,"a superseded file read rejection is silent");
+  assert.equal(title(),"讀取失敗不影響新的有效清單");
+
+  const afterExit=delayed();
+  const exiting=select(afterExit.promise);
+  context.closeCandidateReview();
+  afterExit.resolve(json("離開後才讀完"));
+  await exiting;
+  assert.equal(node("candidate-review-list").hidden,true);
+  assert.equal(node("#event-list").hidden,false);
+  assert.equal(msg.textContent,"");
+  assert.equal(formalRenders,1);
+
+  const latestValid=delayed();
+  const valid=select(latestValid.promise);
+  await context.loadCandidateReview({target:{value:"",files:[]}});
+  latestValid.resolve(json("取消選檔不影響正在讀取"));
+  await valid;
+  assert.equal(title(),"取消選檔不影響正在讀取");
+  console.log("PASS CANDIDATE_LATEST_LOCAL_SELECTION_EXIT_AND_REJECTED_SCHEMA");
+}
+
 async function main() {
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
@@ -1776,6 +1874,7 @@ async function main() {
   assert.ok(statusReads >= 4, "read-only status/data remain refreshed");
   assert.doesNotMatch(js, /repository_dispatch|workflow_dispatch|api\\.github\\.com|Authorization\\s*:|github_pat_|ghp_/);
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
+  await testCandidateFileSelectionOrder(html);
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);

@@ -1106,9 +1106,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-19";
-  const htmlSha = "f6f2dd26d9f51125776814dfd16d7a4ae4ef9ed33a6c5d10ad8b14caeb1f1670";
-  const jsSha = "b561d90d4e78d7f0ae2477b4fd1ee8378c7802a9ad975c2a75b49f5f62e36727";
+  const version = "ER-V3-G04-20";
+  const htmlSha = "e4600e81e0cd8645919eb8f5775a9504ec151332d160d9847c2516504125c8a0";
+  const jsSha = "2a7f2fd2b75bd91aa5c1d2b3ab9926006a0fe44317e7f7133aa3a688b680c893";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1129,7 +1129,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-13','pwa-freshness.js?v3_offline_worker=ER-V3-G04-14',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-15','pwa-freshness.js?v3_offline_worker=ER-V3-G04-16',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-17',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-18'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-18',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-19'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
