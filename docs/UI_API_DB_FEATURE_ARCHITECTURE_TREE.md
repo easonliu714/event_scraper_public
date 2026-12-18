@@ -10756,3 +10756,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - #249 `850d1823c5fb45f99b84c9530f9050de6dcce634`：現有手動 REVIEW JSON 匯入後可搜尋與切換分類；只改原卡片可見性，不重新指定圖片網址，不修改正式活動資料。詳情保持原有來源憑據；未知日期、場地、票價不推測，無效檔與裸空陣列保留原候選及篩選。僅三個候選 PWA Source/Test 路徑。
 - [自然 exact-HEAD CI 50184880038](https://github.com/easonliu714/event_scraper_public/actions/runs/50184880038) 成功，三檔與 Git 物件獨立讀回；[Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7824776963)。僅合成消費端模型驗證，未做瀏覽器／Android 實測，不是 ERC2 匯出或正式來源驗收，不回填歷史排程成果。
 - #247 未變，既有正式准入、HOLD、來源權限、歷史耗用和禁止發布規則未改；無正式 GET／Claim／發布。
+
+### 2026-12-18 Asia/Taipei — ERC2 candidate catalog coverage validation
+
+- [CP7840393570](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7840393570): Owner-directed Draft #247 `d2e7e0b8` validates only the existing catalog coverage counters at admission and readback. The six counters are bounded integers and reconcile with the existing declared inputs, activities, groups and retained rows. Invalid coverage returns a constant HOLD; existing valid catalog data and release boundary are unchanged.
+- [Exact natural CI 50295271138](https://github.com/easonliu714/event_scraper_public/actions/runs/50295271138) succeeded, with independent exact source and validation review; artifact 17226410881 metadata only. A declarative candidate picker contract was prepared separately, not deployed or implemented as an exporter.
+- No retry of the stopped R1, selected-content output, formal source GET/Claim, publication, Android acceptance, or mobile authority change. ERC2 complete export HOLD; NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION. Preserve autonomous history without backfill.
