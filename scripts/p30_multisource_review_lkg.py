@@ -5315,6 +5315,16 @@ def _mobile_candidate_source_advances(old_board,old_clocks,new_board,new_clocks)
         _gov_od_require(advance,"MOBILE_CANDIDATE_SOURCE_DOWNSHIFT_HOLD")
 
 
+def _mobile_candidate_lkg_change(prior_raw, prior_sha, raw, digest):
+    difference=diff_open_data_review_boards(prior_raw=prior_raw,prior_sha256=prior_sha,
+                                            candidate_raw=raw,candidate_sha256=digest)
+    # Absence from a bounded LIST is not cancellation evidence. Apply the
+    # same rule before accepting a write or trusting a retained revision.
+    _gov_od_require(difference["counts"]["not_observed"]==0,
+                    "MOBILE_CANDIDATE_UNOBSERVED_ACTIVE_RETAIN_LKG_HOLD")
+    return _mobile_export_json(difference)
+
+
 def _mobile_candidate_catalog_head(db, expected):
     require=_gov_od_require
     (version,)=db.execute("PRAGMA user_version").fetchone()
@@ -5357,9 +5367,7 @@ def _mobile_candidate_catalog_head(db, expected):
             older=history[previous]
             older_board=_mobile_candidate_validated_board(older[2],older[1])
             _mobile_candidate_source_advances(older_board,older[3],board,clock_raw)
-            delta=diff_open_data_review_boards(prior_raw=older[2],prior_sha256=older[1],
-                                               candidate_raw=raw,candidate_sha256=board_sha)
-            change=_mobile_export_json(delta)
+            change=_mobile_candidate_lkg_change(older[2],older[1],raw,board_sha)
             require(diff==(previous,"LIST_ONLY_REVIEW_DIFF",change),"MOBILE_CANDIDATE_DRIFT_HOLD")
         require(current==_mobile_candidate_revision(previous,board_sha,clock_raw,change),
                 "MOBILE_CANDIDATE_REVISION_BINDING_HOLD")
@@ -5526,15 +5534,7 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
                             **selection_metadata}
                 require(count<16,"MOBILE_CANDIDATE_REVISION_CAP_HOLD")
                 _mobile_candidate_source_advances(prior,prior_clocks,result,clock_raw)
-                difference=diff_open_data_review_boards(prior_raw=old,prior_sha256=prior_sha,
-                                                         candidate_raw=raw,candidate_sha256=digest)
-                # Absence from a bounded LIST is not cancellation evidence.
-                # Do not select a partial refresh over still-active prior rows.
-                # Leave historic revisions readable and let verified expiry
-                # advance under the existing date/period rules.
-                require(difference["counts"]["not_observed"]==0,
-                        "MOBILE_CANDIDATE_UNOBSERVED_ACTIVE_RETAIN_LKG_HOLD")
-                change=_mobile_export_json(difference)
+                change=_mobile_candidate_lkg_change(old,prior_sha,raw,digest)
                 revision=_mobile_candidate_revision(expected,digest,clock_raw,change)
                 db.execute("INSERT INTO snapshot VALUES (?,?,?,?,?,'CANDIDATE_ONLY')",
                            (revision,expected,digest,raw,clock_raw))

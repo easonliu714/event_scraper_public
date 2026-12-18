@@ -3334,6 +3334,37 @@ class MobilePinnedListCandidateCatalogTest(unittest.TestCase):
                     ValueError,r"^MOBILE_CANDIDATE_COVERAGE_HOLD$"):
                 validate({**board,"coverage":counters})
 
+    def test_catalog_readback_applies_same_retain_lkg_check_as_append(self):
+        from scripts import p30_multisource_review_lkg as src
+        original=src.diff_open_data_review_boards
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"_isolated_review").mkdir(mode=0o700)
+            self.source(root,"2026-12-12T10:00:00Z","場地一")
+            before=json.loads(self.store(root).stdout)["revision_sha256"]
+            self.source(root,"2026-12-12T10:01:00Z","場地二")
+            latest=self.store(root,before)
+            self.assertEqual(latest.returncode,0,latest.stderr)
+            pinned=json.loads(latest.stdout)["revision_sha256"]
+            expected=self.readback(root,pinned)
+            self.assertEqual(expected.returncode,0,expected.stderr)
+
+            def omitted_activity(**kwargs):
+                # Inject an ordinary source omission at the diff validator
+                # boundary, leaving this real canonical SQLite fixture intact.
+                diff=original(**kwargs)
+                return {**diff,"counts":{**diff["counts"],"not_observed":1}}
+
+            with patch.object(src.Path,"cwd",return_value=root), patch.object(
+                    src,"diff_open_data_review_boards",side_effect=omitted_activity):
+                with self.assertRaisesRegex(ValueError,
+                        r"^MOBILE_CANDIDATE_UNOBSERVED_ACTIVE_RETAIN_LKG_HOLD$"):
+                    src.read_mobile_candidate_catalog(root/self.target,pinned,proof_revision=before)
+
+            actual=self.readback(root,pinned)
+            self.assertEqual((actual.returncode,actual.stdout,actual.stderr),
+                             (expected.returncode,expected.stdout,expected.stderr))
+
     def test_actual_import_uses_pinned_board_and_new_process_reads_versioned_sqlite(self):
         import sqlite3
         from contextlib import closing
