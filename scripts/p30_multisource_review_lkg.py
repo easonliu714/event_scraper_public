@@ -5253,6 +5253,25 @@ def _mobile_candidate_private_target(target, expected, *, bootstrap_revision):
             raise
 
 
+def _mobile_candidate_validated_board(raw, board_sha):
+    """Validate catalog counters against the existing candidate board contract."""
+    board,_,_,member_count=_open_data_review_preview_components(raw,board_sha)
+    coverage,inputs,cards=board.get("coverage"),board.get("inputs"),board["cards"]
+    keys={"sources","input_rows","expired_rows","display_cards",
+          "possible_duplicate_groups","retained_source_rows"}
+    hold="MOBILE_CANDIDATE_COVERAGE_HOLD"
+    _gov_od_require(type(coverage) is dict and coverage.keys()==keys
+                    and all(type(n) is int and 0<=n<=_CE_MAX_ROWS for n in coverage.values())
+                    and type(inputs) is list and 1<=len(inputs)<=len(_od_board_catalogues()),hold)
+    _gov_od_require(coverage["sources"]==len(inputs)<=coverage["input_rows"]
+                    and coverage["input_rows"]==member_count+coverage["expired_rows"]
+                    and coverage["display_cards"]==len(cards)
+                    and coverage["possible_duplicate_groups"]==sum(
+                        c["group_decision"]=="POSSIBLE_DUPLICATE_REVIEW" for c in cards)
+                    and coverage["retained_source_rows"]==member_count,hold)
+    return board
+
+
 def _mobile_candidate_clock_bindings(board, clock_raw):
     require=_gov_od_require
     require(type(clock_raw) is bytes and 0<len(clock_raw)<=4096,"MOBILE_CANDIDATE_SOURCE_CLOCK_HOLD")
@@ -5327,7 +5346,7 @@ def _mobile_candidate_catalog_head(db, expected):
         seen.add(current)
         previous,board_sha,raw,clock_raw,status=history[current]
         require(status=="CANDIDATE_ONLY","MOBILE_CANDIDATE_DRIFT_HOLD")
-        board,*_=_open_data_review_preview_components(raw,board_sha)
+        board=_mobile_candidate_validated_board(raw,board_sha)
         _mobile_candidate_clock_bindings(board,clock_raw)
         diff=differences.get(current)
         if previous is None:
@@ -5336,7 +5355,7 @@ def _mobile_candidate_catalog_head(db, expected):
         else:
             require(previous in history,"MOBILE_CANDIDATE_PRIOR_MISSING_HOLD")
             older=history[previous]
-            older_board,*_=_open_data_review_preview_components(older[2],older[1])
+            older_board=_mobile_candidate_validated_board(older[2],older[1])
             _mobile_candidate_source_advances(older_board,older[3],board,clock_raw)
             delta=diff_open_data_review_boards(prior_raw=older[2],prior_sha256=older[1],
                                                candidate_raw=raw,candidate_sha256=board_sha)
@@ -5470,7 +5489,7 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
     raw=_mobile_export_json(result)
     require(len(raw)<=_ISOLATED_SNAPSHOT_MAX_BYTES,"MOBILE_CANDIDATE_INPUT_SIZE_HOLD")
     digest=_mobile_export_sha(raw)
-    _open_data_review_preview_components(raw,digest)
+    _mobile_candidate_validated_board(raw,digest)
     uncertainty="MOBILE_CANDIDATE_IMPORT_COMMIT_UNCERTAIN_READBACK_REQUIRED"
     bootstrap_revision=(_mobile_candidate_revision(None,digest,clock_raw,None) if expected is None else None)
     with _mobile_candidate_private_target(target,expected,bootstrap_revision=bootstrap_revision) as database, _mobile_candidate_safe_close(

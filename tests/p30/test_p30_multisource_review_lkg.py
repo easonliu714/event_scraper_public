@@ -3307,6 +3307,33 @@ class MobilePinnedListCandidateCatalogTest(unittest.TestCase):
     def readback(self, root, pin):
         return self.invoke(root,"--open-data-mobile-catalog-readback","--input",self.target,"--previous-sha256",pin)
 
+    def test_catalog_requires_canonical_board_coverage_counters(self):
+        from scripts import p30_multisource_review_lkg as src
+        builder=OpenDataReviewBoardCLI()
+        packets=builder.packets()
+        cases=(OpenDataBoardDiffCLI().board(packets,builder.stamp),
+               OpenDataBoardDiffCLI().board(packets,"2027-01-01T00:00:00+00:00"))
+
+        def validate(board):
+            raw=src._mobile_export_json(board)
+            return src._mobile_candidate_validated_board(raw,hashlib.sha256(raw).hexdigest())
+
+        self.assertTrue(cases[0]["cards"])
+        self.assertFalse(cases[1]["cards"])
+        for board in cases:
+            self.assertEqual(validate(board),board)
+
+        board=cases[0]
+        good=board["coverage"]
+        invalid=[None,[],{**good,"count":0},{k:v for k,v in good.items() if k!="sources"},
+                 {**good,"input_rows":True},{**good,"expired_rows":0.0},
+                 {**good,"input_rows":src._CE_MAX_ROWS+1},{**good,"expired_rows":-1}]
+        invalid.extend({**good,key:good[key]+1} for key in good)
+        for i,counters in enumerate(invalid):
+            with self.subTest(case=i), self.assertRaisesRegex(
+                    ValueError,r"^MOBILE_CANDIDATE_COVERAGE_HOLD$"):
+                validate({**board,"coverage":counters})
+
     def test_actual_import_uses_pinned_board_and_new_process_reads_versioned_sqlite(self):
         import sqlite3
         from contextlib import closing
@@ -3323,7 +3350,12 @@ class MobilePinnedListCandidateCatalogTest(unittest.TestCase):
             old_input=(root/"_isolated_review/taipei-portal.json").read_bytes()
             matched=self.readback(root,pin)
             self.assertEqual(matched.returncode,0,matched.stderr)
-            self.assertEqual(json.loads(matched.stdout)["candidate_sha256"],old["candidate_sha256"])
+            read_report=json.loads(matched.stdout)
+            self.assertEqual(read_report["candidate_sha256"],old["candidate_sha256"])
+            self.assertEqual(read_report["coverage"],old["coverage"])
+            self.assertEqual(read_report["coverage"],
+                             {"sources":1,"input_rows":1,"expired_rows":0,"display_cards":1,
+                              "possible_duplicate_groups":0,"retained_source_rows":1})
             self.assertEqual(json.loads(self.store(root,pin).stdout)["revision_sha256"],pin)
 
             manifest=self.source(root,"2026-12-12T10:01:00Z","場地二")
