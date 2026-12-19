@@ -4854,12 +4854,15 @@ def prepare_mobile_pending_rehearsal(*, ledger, plan, seq, verifier_nonce,
 def verify_mobile_pending_readback_rehearsal(*, ledger_path, pending, witness,
         signature, verifier_public_der, verifier_authority_sha256, expected_latest_witness_sha256,
         expected_previous_witness_sha256, expected_history_sha256, expected_ledger_id,
-        device_evidence, expected_device_key_sha256):
+        device_evidence, expected_device_key_sha256, include_custody_handoff=False):
     """Independent process reads the committed SQLite state and checks latest pin.
 
     Pins must be independently supplied in any eventual authority. Software
     fixture verification proves neither Android key custody nor UTC provisioning.
+    The optional handoff is an output-only rehearsal record for separate custody;
+    it is never accepted as proof or used to release a recovery HOLD.
     """
+    _gov_od_require(type(include_custody_handoff) is bool, "OD_MOBILE_PEND_READBACK_HOLD")
     _gov_od_require(type(pending) is dict and set(pending)=={
         "kind","ledger_id","history_sha256","serial","previous_revision_sha256",
         "pending_revision_sha256","pending_sha256","challenge_sha256","clock_proof_sha256",
@@ -4897,12 +4900,24 @@ def verify_mobile_pending_readback_rehearsal(*, ledger_path, pending, witness,
         db.execute("BEGIN")
         _gov_od_require(db.execute("PRAGMA quick_check").fetchone()==("ok",),"OD_MOBILE_READBACK_INTEGRITY_HOLD")
         revision,row = _mobile_rehearsal_revision(db,expected_ledger_id,expected_history_sha256)
+        pending_row_sha256 = _gov_od_hash(row) if row is not None else None
         _gov_od_require(row is not None and row[10] is None and row[0]==pending["serial"]
-            and _gov_od_hash(row)==pending["pending_sha256"]
+            and pending_row_sha256==pending["pending_sha256"]
             and revision==pending["pending_revision_sha256"],"OD_MOBILE_PEND_READBACK_HOLD")
-    return {"decision":"MOBILE_PEND_WITNESS_REHEARSAL_ONLY","pilot_active":False,
-            "production_authority":False,"native_get":0,"source_claims":0,
-            "published_delta":0,"release_state":HOLD}
+    report = {"decision":"MOBILE_PEND_WITNESS_REHEARSAL_ONLY","pilot_active":False,
+              "production_authority":False,"native_get":0,"source_claims":0,
+              "published_delta":0,"release_state":HOLD}
+    if include_custody_handoff:
+        report["custody_handoff"] = {
+            "kind":"EVENTRADAR_V3_MOBILE_CUSTODY_HANDOFF_REHEARSAL_V1",
+            "serial":row[0],
+            "revision_sha256":revision,
+            "history_sha256":expected_history_sha256,
+            "pending_sha256":pending_row_sha256,
+            "witness_sha256":proof,
+            "previous_witness_sha256":expected_previous_witness_sha256,
+        }
+    return report
 
 
 def _government_activation_rehearsal_file(path):

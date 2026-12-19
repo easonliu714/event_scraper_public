@@ -4243,9 +4243,42 @@ print(json.dumps(verify_mobile_pending_readback_rehearsal(**a)))
                 self.assertEqual(json.loads(result.stdout),{"decision":"MOBILE_PEND_WITNESS_REHEARSAL_ONLY",
                     "native_get":0,"pilot_active":False,"production_authority":False,"published_delta":0,
                     "release_state":src.HOLD,"source_claims":0})
-                self.assertIn("OD_MOBILE_WITNESS_NOT_LATEST_HOLD",
-                              verify(expected_latest_witness_sha256="6"*64).stderr)
-                self.assertIn("OD_MOBILE_PEND_READBACK_HOLD",verify(ledger_path=str(old_db)).stderr)
+                custody_opts = {"include_custody_handoff": True}
+                held_db = journal/"od-ledger.db"
+                before = tuple((p.name, p.read_bytes()) for p in (held_db, journal/"od-ledger.db-wal")
+                               if p.exists())
+                export = verify(**custody_opts)
+                self.assertEqual(export.returncode, 0, export.stderr)
+                custody = json.loads(export.stdout)
+                self.assertEqual(custody.pop("custody_handoff"), {
+                    "kind":"EVENTRADAR_V3_MOBILE_CUSTODY_HANDOFF_REHEARSAL_V1",
+                    "serial":pending["serial"],
+                    "revision_sha256":pending["pending_revision_sha256"],
+                    "history_sha256":history,
+                    "pending_sha256":pending["pending_sha256"],
+                    "witness_sha256":latest,
+                    "previous_witness_sha256":prev_witness,
+                })
+                self.assertEqual(custody, json.loads(result.stdout))
+                for private in (str(root), nonce, ledger.ledger_id, sig,
+                                pending["device_key_sha256"], pending["clock_authority_sha256"],
+                                pending["previous_revision_sha256"], witness["pending_projection_sha256"]):
+                    self.assertNotIn(private, export.stdout)
+                self.assertEqual(verify(**custody_opts).stdout, export.stdout)
+                for changes, hold in (
+                    ({"expected_latest_witness_sha256":"6"*64}, "OD_MOBILE_WITNESS_NOT_LATEST_HOLD"),
+                    ({"expected_previous_witness_sha256":"6"*64}, "OD_MOBILE_WITNESS_BINDING_HOLD"),
+                    ({"expected_history_sha256":"6"*64}, "OD_MOBILE_PEND_READBACK_HOLD"),
+                    ({"ledger_path":str(old_db)}, "OD_MOBILE_PEND_READBACK_HOLD"),
+                    ({"include_custody_handoff":1}, "OD_MOBILE_PEND_READBACK_HOLD"),
+                ):
+                    with self.subTest(hold=hold, fields=tuple(changes)):
+                        denied = verify(**{**custody_opts, **changes})
+                        self.assertNotEqual(denied.returncode, 0)
+                        self.assertEqual(denied.stdout, "")
+                        self.assertIn(hold, denied.stderr)
+                self.assertEqual(before, tuple((p.name, p.read_bytes()) for p in
+                                 (held_db, journal/"od-ledger.db-wal") if p.exists()))
                 self.assertIn("OD_MOBILE_WITNESS_AUTHORITY_HOLD",
                               verify(expected_device_key_sha256="5"*64).stderr)
                 self.assertIn("OD_ATTESTATION_SIGNATURE_HOLD",verify(device_evidence={
