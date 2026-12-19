@@ -2312,6 +2312,36 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
             self.assertEqual((root/"original.json").read_bytes(),raw)
             self.assertEqual(d["input_authority"],"PRESERVED_FILES_UNATTESTED_ACQUISITION")
 
+    def test_blank_required_culture_labels_do_not_qualify_or_replace_lkg(self):
+        mixed_title = "Sa\u0301 文化👩‍🎨"
+        mixed_venue = "合成館 e\u0301"
+        rows = [self.row("BLANK-TITLE", Caption="\u200b\u200d"),
+                self.row("BLANK-VENUE", Venue="\u2800\u3164"),
+                self.row("COMBINING-ONLY", Caption="\u0301"),
+                self.row("AMBIG"), self.row("AMBIG", Venue="\u200b"),
+                self.row("VALID", Caption=mixed_title, Venue=mixed_venue)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = json.dumps(rows, ensure_ascii=False).encode()
+            self.manifest(root, raw)
+            cmd = self.run_cli(root)
+            self.assertEqual(cmd.returncode, 0, cmd.stderr)
+            target = root/"_isolated_review/ce.json"
+            saved = target.read_bytes()
+            d = json.loads(saved)
+            (row,) = d["review_rows"]
+            self.assertEqual(row["_candidate"]["source_event_id"], "VALID")
+            self.assertEqual((row["title"], row["location"]), (mixed_title, mixed_venue))
+            self.assertEqual((d["coverage"]["invalid_rows"], d["coverage"]["ambiguous_ids"]), (4, 1))
+            self.assertEqual((d["native_get"], d["published_delta"]), (0, 0))
+            self.assertEqual((root/"original.json").read_bytes(), raw)
+            invalid_only = json.dumps(rows[:3], ensure_ascii=False).encode()
+            self.manifest(root, invalid_only)
+            retry = self.run_cli(root, "--previous-sha256", hashlib.sha256(saved).hexdigest())
+            self.assertNotEqual(retry.returncode, 0)
+            self.assertIn("CE_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD", retry.stderr)
+            self.assertEqual(target.read_bytes(), saved)
+
     def test_contact_shaped_list_id_is_not_emitted_as_candidate_identity(self):
         # All-zero synthetic patterns, not actual contact numbers. Required
         # event IDs follow the same screening as other public candidate text.

@@ -1144,6 +1144,15 @@ def _ce_safe_text(value, cap):
     return v
 
 
+def _ce_has_visible_label(text):
+    from unicodedata import category
+
+    # Keep the original spelling, joiners and combining marks in valid labels.
+    blank_glyphs = "\u115f\u1160\u2800\u3164\uffa0"
+    return text is not None and any(
+        category(char)[0] in "LNPS" and char not in blank_glyphs for char in text)
+
+
 def _ce_day(value):
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}([-\/])\d{2}\1\d{2}", value):
         raise ValueError("CE_PERIOD_HOLD")
@@ -1202,7 +1211,7 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
             venue=_ce_safe_text(row.get("Venue"),160)
             category=_ce_safe_text(row.get("Category"),80)
             begin,end=(_ce_day(row.get(k)) for k in ("StartDate","EndDate"))
-            if not title or not venue or end<begin:
+            if not _ce_has_visible_label(title) or not _ce_has_visible_label(venue) or end<begin:
                 raise ValueError("CE_REQUIRED_FIELD_HOLD")
         except ValueError:
             counts["invalid_rows"] += 1
@@ -1280,19 +1289,12 @@ def _city121340_period(start,end):
 def _city121340_required_text(value, cap):
     # Canonical Unicode spellings of the same source title/venue identify
     # the same event. Do not compatibility-fold, casefold or change IDs.
-    from unicodedata import category, normalize
+    from unicodedata import normalize
     safe = _ce_safe_text(value, cap)
     if safe is None:
         return None
     normalized = _ce_safe_text(normalize("NFC", safe), cap)
-    # Required labels must contain a visible base, not just zero-width
-    # format characters, orphan marks, or blank glyphs classified as L/S.
-    # Do not remove joins/marks from actual multilingual names or emoji.
-    blank_glyphs = "\u115f\u1160\u2800\u3164\uffa0"
-    if normalized is None or not any(
-            category(char)[0] in "LNPS" and char not in blank_glyphs for char in normalized):
-        return None
-    return normalized
+    return normalized if _ce_has_visible_label(normalized) else None
 
 
 _CITY121340_COUNT_FIELDS = (
