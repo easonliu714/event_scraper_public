@@ -5,12 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-27">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
     <style>
         :root { --bg: #121212; --card: #1e1e1e; --text: #e0e0e0; --accent: #3b82f6; --chip-bg: #2a2a2a; }
         body { margin: 0; font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); padding-bottom: 60px; overscroll-behavior-y: contain; }
+        html:has(meta[name="eventradar-offline-state"][content="cached"])
+            :is(.filter-section,.list-header,.pagination,#event-list,#pull-to-refresh,#search,#candidate-pick,#pwa-freshness) {
+            display:none !important;
+        }
         
         #pull-to-refresh {
             position: fixed; top: -50px; left: 0; width: 100%; height: 50px;
@@ -71,6 +76,13 @@
         .keyword-input { width: 100%; padding: 10px; border-radius: 8px; background: #121212; border: 1px solid #444; color: #fff; margin-bottom: 8px; }
         .tags-container { display: flex; flex-wrap: wrap; gap: 8px; }
         .tag { background: #444; padding: 4px 10px; border-radius: 16px; font-size: 0.85rem; display: flex; gap: 6px; }
+        #v3-local-rows article { padding:12px 0; border-bottom:1px solid #354151; }
+        .v3-activity-detail summary { min-height:44px; line-height:44px; cursor:pointer; }
+        .v3-activity-detail p { margin:4px 0 10px; overflow-wrap:anywhere; white-space:pre-line; }
+        .v3-reminder-options { display:grid; gap:8px; margin-top:12px; }
+        .v3-reminder-option { padding:10px; border:1px solid #496179; border-radius:8px; background:#16202c; }
+        .v3-reminder-option p { margin:6px 0; overflow-wrap:anywhere; }
+        .v3-reminder-option button { min-height:44px; padding:6px 12px; font:inherit; white-space:normal; }
         /* Make the native hidden attribute win over layout display rules. */
         [hidden] { display:none !important; }
     </style>
@@ -98,7 +110,93 @@
       <input id="candidate-file-input" type="file" accept=".json,application/json" onchange="loadCandidateReview(event)" hidden>
       <span id="candidate-review-msg" role="status" style="font-size:0.78rem;color:#fbbf24"></span>
     </div>
+    <button id="v3-local-open" type="button" class="action-btn" aria-controls="v3-local-panel"
+        aria-expanded="false">開啟本機個人化（候選）</button>
 </header>
+
+<section id="v3-offline-banner" hidden aria-label="離線模式"
+    style="max-width:800px;margin:auto;padding:16px;color:#fde68a">
+    離線快照：只顯示此瀏覽器上次保存的活動，不是即時正式資料。
+    <button id="v3-offline-reload" type="button">重新連線查看</button>
+</section>
+
+<p id="v3-local-reminder-count" role="status" aria-live="polite"></p>
+<section id="v3-local-panel" hidden aria-label="本機個人化活動"
+    style="max-width:800px;margin:auto;padding:16px;border-bottom:1px solid #496179">
+    <h2>本機個人化活動</h2>
+    <p>收藏、已讀和偏好只存於這個瀏覽器。不登入、不上傳，不會更改正式清單。</p>
+    <p id="v3-local-status" role="status"></p>
+    <p>想搶票選「售票開始提醒」，想在活動開始時收到提示選「活動開始提醒」。兩種提醒分開設定；缺少可核對的時刻不會自動改用另一種。提醒只記錄在此瀏覽器的通知中心，不會背景推播。</p>
+    <p>提醒依此裝置時間及最近成功讀取的清單判斷。頁面需開在前景；來源更改或超過一天的舊提醒不再觸發。</p>
+    <div id="v3-offline-controls" hidden>
+        <button id="v3-offline-enable" type="button">準備離線開啟</button>
+        <p id="v3-offline-status" role="status">先讀取本機活動快照。只保留啟動畫面，不快取正式資料或推播。</p>
+    </div>
+    <fieldset id="v3-local-controls" disabled style="padding:12px">
+        <legend>找活動</legend>
+        <label>關鍵字 <input type="search" id="v3-local-search" maxlength="100"></label>
+        <label>篩選縣市 <select id="v3-local-filter-region" aria-describedby="v3-local-facet-help">
+            <option value="">不限縣市</option>
+        </select></label>
+        <label>篩選類別 <select id="v3-local-filter-type" aria-describedby="v3-local-facet-help">
+            <option value="">不限類別</option>
+        </select></label>
+        <button id="v3-local-clear-facets" type="button" hidden>清除縣市與類別篩選</button>
+        <p id="v3-local-facet-help">僅篩選這個分頁，不修改已儲存的偏好。選擇「不限」會保留未標示的活動。</p>
+        <label>活動日期（台灣） <input type="date" id="v3-local-filter-day" aria-describedby="v3-local-filter-day-help"></label>
+        <button id="v3-local-clear-day" type="button" hidden>清除日期篩選</button>
+        <p id="v3-local-filter-day-help">依本機快照所載的日期或完整期間篩選；日期未明的活動只在未選日期時顯示。不代表當日有場次或餘票。</p>
+        <label>票價 <select id="v3-local-price">
+            <option value="">不限</option><option value="free">免費</option>
+            <option value="paid">付費</option><option value="unknown">未標示</option>
+        </select></label>
+        <label for="v3-local-sort">排序</label>
+        <select id="v3-local-sort" aria-describedby="v3-local-sort-help">
+            <option value="preferred">符合偏好優先</option>
+            <option value="date">活動日期（早到晚）</option>
+            <option value="title">活動名稱</option>
+        </select>
+        <p id="v3-local-sort-help">按日期時，日期未明排在同組最後。排序只儲存在此瀏覽器。</p>
+        <label><input id="v3-local-favorite" type="checkbox">只看收藏</label>
+        <label><input id="v3-local-unread" type="checkbox">只看未讀</label>
+        <label><input id="v3-local-match" type="checkbox" aria-describedby="v3-local-match-help">只看符合偏好</label>
+        <p id="v3-local-match-help" role="status"></p>
+        <button id="v3-local-clear-match" type="button" hidden>取消只看符合偏好</button>
+        <form id="v3-local-preferences">
+            <label>偏好縣市 <select id="v3-local-regions" multiple size="4"></select></label>
+            <label>偏好類別 <select id="v3-local-types" multiple size="4"></select></label>
+            <label><input id="v3-local-notices" type="checkbox">記錄新符合偏好的活動</label>
+            <button type="submit">儲存到此手機</button>
+        </form>
+    </fieldset>
+    <p id="v3-local-count" role="status" tabindex="-1"></p>
+    <div id="v3-local-rows"></div>
+    <nav id="v3-local-pages" aria-label="活動結果換頁" hidden>
+      <button id="v3-local-previous-page" type="button" aria-controls="v3-local-rows" disabled>上一頁活動</button>
+      <button id="v3-local-next-page" type="button" aria-controls="v3-local-rows" disabled>下一頁活動</button>
+    </nav>
+    <details id="v3-local-missing-favorites" hidden>
+      <summary id="v3-local-missing-favorites-heading">目前未收錄的收藏</summary>
+      <p>這些收藏不在此瀏覽器目前保存的快照中，不代表活動取消。名稱、日期與縣市僅供辨識，來自先前保存的快照。無法分辨時不提供單筆取消；同一活動再出現仍保留收藏。</p>
+      <ul id="v3-local-missing-favorites-list"></ul>
+      <button id="v3-local-more-missing-favorites" type="button" hidden>顯示更多未收錄的收藏</button>
+    </details>
+    <details><summary>本機通知中心（不推播）</summary>
+      <button type="button" id="v3-local-check-reminders">檢查到期提醒</button>
+      <h3>待提醒</h3><div id="v3-local-reminders"></div>
+      <h3>已暫停的提醒</h3>
+      <p>這裡的提醒不會發出通知，也不會依新時間自動設定。</p>
+      <div id="v3-local-paused-reminders"></div>
+      <h3>通知記錄（已讀／未讀）</h3>
+      <label for="v3-local-inbox-filter">通知篩選</label>
+      <select id="v3-local-inbox-filter" aria-describedby="v3-local-inbox-count">
+        <option value="all">全部</option>
+        <option value="unread">未讀</option>
+      </select>
+      <p id="v3-local-inbox-count" role="status"></p>
+      <div id="v3-local-inbox"></div>
+    </details>
+</section>
 
 <!-- PUB-OD-02: formal feed remains the existing data.json; this panel is read-only.
      No token, public dispatch, crawler GET or publication permission is present. -->
@@ -148,7 +246,14 @@
     <p style="font-size:0.85rem;color:#fef3c7;margin:6px 0">只讀取這次由您手動選取的本機 JSON。未取得 Golden／正式發布許可，不代表活動可售或即時有票。</p>
     <button type="button" onclick="closeCandidateReview()" style="padding:8px 12px;border-radius:7px;background:#334155;color:white;border:0">返回正式活動清單</button>
   </div>
-  <p id="candidate-review-count" style="color:#fcd34d"></p>
+  <label for="candidate-review-search">搜尋候選活動</label>
+  <input id="candidate-review-search" class="search-box" type="search"
+      placeholder="輸入活動、平台、日期或場地" oninput="updateCandidateReviewFilters()">
+  <label for="candidate-review-category">候選活動分類</label>
+  <select id="candidate-review-category" onchange="updateCandidateReviewFilters()">
+    <option value="">全部分類</option>
+  </select>
+  <p id="candidate-review-count" role="status" style="color:#fcd34d"></p>
   <div id="candidate-review-cards" aria-live="polite"></div>
 </section>
 
@@ -214,6 +319,7 @@
     // Stage B: candidate file is never added to allEvents, localStorage, notification or docs/data.json.
     let candidateReviewActive = false;
     let candidateReviewRows = [];
+    let candidateReviewSelection = 0;
     let allEvents = [];
     let filteredEvents = [];
     let currentPage = 1;
@@ -304,9 +410,18 @@
         const head = value.split(/[；;\n]/)[0].trim();
         const normal = /^(?:一般票|標準票|一般入場票)\s*[:：]?\s*(.*)$/u.exec(head);
         if (normal && !/服務費|手續費|加價|升級|優惠|折扣|補差額|會員|限資格/u.test(normal[1])) {
-            const amounts = [...normal[1].matchAll(/(?:NT\$\s*)?(\d{1,3}(?:,\d{3})+|\d{3,7})(?!\d)/g)]
-                .map(m => Number(m[1].replace(/,/g, ''))).filter(n => Number.isSafeInteger(n) && n > 0 && n < 1000000);
-            if (amounts.length) return 'NT$' + Math.min(...amounts).toLocaleString('en-US') + ' 起（詳官方）';
+            // A quantity is never a tier. Validate the whole list or both endpoints of one range.
+            const prices = normal[1].replace(/^(?:限量\s*(?:[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\s*張\s*[,，]\s*)?每張\s*/u, '');
+            const range = prices.split(/[~～〜至–—－-]/u, 3);
+            const tiers = range.length === 1 ? prices.split(/[／/、]/u) : range;
+            // A trailing 元 can cover bare amounts only when no separate NT$ item follows them.
+            const sharedYuan = prices.endsWith('元') && !prices.includes('NT$');
+            const lowest = tiers.reduce((min, tier, i) => {
+                const token = /^(NT\$\s*)?([1-9]\d{0,2},\d{3}|[1-9]\d{2,5})\s*(元)?$/u.exec(tier.trim());
+                if (!token || (i === 0 && !token[1] && !token[3] && !sharedYuan)) return NaN;
+                return Math.min(min, Number(token[2].replace(',', '')));
+            }, Infinity);
+            if (range.length <= 2 && Number.isFinite(lowest)) return 'NT$' + lowest.toLocaleString('en-US') + ' 起（詳官方）';
         }
         const presale = /^預售單日\s*NT\$\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(?!\d)/u.exec(head);
         if (presale) {
@@ -352,11 +467,26 @@
         const file = input.files && input.files[0];
         input.value = '';
         if (!file) return;
+        // Only the latest file selection may update the current preview.
+        const selection = ++candidateReviewSelection;
         const msg = document.getElementById('candidate-review-msg');
         try {
             if (file.size > 2 * 1024 * 1024) throw new Error('候選檔案超過 2 MB');
-            const parsed = JSON.parse(await file.text());
-            if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 500)
+            const bytes = await file.arrayBuffer();
+            if (selection !== candidateReviewSelection) return;
+            let content;
+            try {
+                content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch (_) {
+                throw new Error('候選檔案不是有效的 UTF-8');
+            }
+            const parsed = JSON.parse(content);
+            // [] carries no positive evidence of zero candidate activities.
+            // Its rejection cannot clear a preview or claim an empty catalog.
+            if (Array.isArray(parsed) && parsed.length === 0)
+                throw new Error('空清單未附可核對的零活動證據；' +
+                    (candidateReviewActive ? '已保留上一份有效候選。' : '尚未匯入有效候選。'));
+            if (!Array.isArray(parsed) || parsed.length > 500)
                 throw new Error('必須是 1～500 筆活動的 JSON 陣列');
             const items = parsed.map((row, i) => {
                 const meta = row && row._candidate;
@@ -383,7 +513,7 @@
                 const holds = Object.values(fields).map(x => x.hold).filter(Boolean);
                 return {
                     title: row.title, url: row.url, platform: row.platform,
-                    type: typeof row.type === 'string' ? row.type : '其他',
+                    type: typeof row.type === 'string' && row.type.trim() ? row.type.trim() : '其他',
                     date: fields.date.value,
                     location: fields.location.value,
                     price: fields.price.value,
@@ -395,14 +525,19 @@
                     decision: meta.decision
                 };
             });
+            // A successful mode switch retires both formal and older candidate details.
+            document.getElementById('detail-modal').classList.remove('open');
             candidateReviewRows = items;
             candidateReviewActive = true;
+            resetCandidateReviewFilters();
+            window.EventRadarV3Local?.suspend();
             for (const sel of ['#event-list', '.pagination', '.filter-section', '.list-header', '#search'])
                 document.querySelector(sel).hidden = true;
             document.getElementById('candidate-review-list').hidden = false;
             document.getElementById('candidate-review-msg').textContent = '候選預覽已載入 ' + items.length + ' 筆（未發布）';
             renderCandidateReview();
         } catch (e) {
+            if (selection !== candidateReviewSelection) return;
             msg.textContent = '匯入拒絕：' + String(e.message || e);
             // A rejected file does not modify existing formal records or active review state.
         }
@@ -415,11 +550,54 @@
         } catch (_) { return false; }
     }
 
+    function resetCandidateReviewFilters() {
+        document.getElementById('candidate-review-search').value = '';
+        const select = document.getElementById('candidate-review-category');
+        const categories = [...new Set(candidateReviewRows.map(row => row.type))]
+            .sort((a, b) => a.localeCompare(b, 'zh-TW'));
+        select.replaceChildren(...['', ...categories].map(category => {
+            const option = document.createElement('option');
+            option.value = category;
+            option.textContent = category || '全部分類';
+            return option;
+        }));
+        select.value = '';
+    }
+
+    function updateCandidateReviewFilters() {
+        if (!candidateReviewActive) return;
+        document.getElementById('detail-modal').classList.remove('open');
+        applyCandidateReviewFilters();
+    }
+
+    function candidateSearchText(value) {
+        return value.normalize('NFKC').toLowerCase();
+    }
+
+    function applyCandidateReviewFilters() {
+        const cards = document.getElementById('candidate-review-cards').children;
+        const terms = candidateSearchText(document.getElementById('candidate-review-search').value)
+            .trim().split(/\s+/).filter(Boolean);
+        const category = document.getElementById('candidate-review-category').value;
+        let visible = 0;
+        candidateReviewRows.forEach((eventItem, i) => {
+            const searchable = [eventItem.title, eventItem.platform, eventItem.type,
+                eventItem.date === '未確認' ? '' : eventItem.date,
+                eventItem.location === '未確認' ? '' : eventItem.location].map(candidateSearchText);
+            const matches = (!category || eventItem.type === category)
+                && terms.every(term => searchable.some(field => field.includes(term)));
+            // Filters only change visibility; do not recreate cards or reassign image URLs.
+            cards[i].hidden = !matches;
+            if (matches) visible++;
+        });
+        document.getElementById('candidate-review-count').textContent = visible === 0
+            ? '沒有符合條件的候選活動（未變更原清單）'
+            : '顯示 ' + visible + '／' + candidateReviewRows.length + ' 筆候選（全部 REVIEW／不表示可售）';
+    }
+
     function renderCandidateReview() {
         const root = document.getElementById('candidate-review-cards');
         root.replaceChildren();
-        document.getElementById('candidate-review-count').textContent =
-            '顯示 ' + candidateReviewRows.length + ' 筆候選（全部 REVIEW／不表示可售）';
         candidateReviewRows.forEach((eventItem, i) => {
             const card = document.createElement('button');
             card.type = 'button';
@@ -450,6 +628,7 @@
             card.addEventListener('click', () => openCandidateDetail(i));
             root.append(card);
         });
+        applyCandidateReviewFilters();
     }
 
     function openCandidateDetail(i) {
@@ -487,9 +666,12 @@
     }
 
     function closeCandidateReview() {
+        ++candidateReviewSelection;
         closeModal();
         candidateReviewActive = false;
         candidateReviewRows = [];
+        document.getElementById('candidate-review-cards').replaceChildren();
+        resetCandidateReviewFilters();
         const evidence = document.getElementById('m-candidate-evidence');
         evidence.replaceChildren(); evidence.hidden = true;
         for (const sel of ['#event-list', '.pagination', '.filter-section', '.list-header', '#search'])
@@ -527,7 +709,14 @@
                 }
                 const events = await res.json();
                 if (signal.aborted) break;
-                if (!Array.isArray(events) || events.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+                // Titles are searchable text; the consumed display fields must not be
+                // compound values that would be coerced during rendering or date sorting.
+                // Reject a malformed feed before replacing the last good list.
+                const displayFields = ['date', 'location', 'type', 'platform', 'url',
+                    'img_url', 'description', 'price', 'scraped_at'];
+                if (!Array.isArray(events) || events.some(row => !row || typeof row !== 'object'
+                    || Array.isArray(row) || typeof row.title !== 'string' || !row.title.trim()
+                    || displayFields.some(key => row[key] !== null && typeof row[key] === 'object'))) {
                     const error = new Error('FORMAL_FEED_SCHEMA');
                     error.terminal = true;
                     throw error;
@@ -541,14 +730,19 @@
         throw new Error('FORMAL_FEED_DEADLINE');
     }
 
+    let formalObservation=0, plannedObservation=null;
     function init() {
+        if (document.querySelector?.('meta[name="eventradar-offline-state"]')?.content === 'cached')
+            return Promise.resolve(null);
         if (formalInitPending) return formalInitPending;
-        formalInitPending = Promise.resolve().then(() => initFormalFeedOnce())
+        const epoch=++formalObservation;
+        window.EventRadarV3Local?.beginObservation?.(epoch);
+        formalInitPending = Promise.resolve().then(() => initFormalFeedOnce(epoch))
             .finally(() => { formalInitPending = null; });
         return formalInitPending;
     }
 
-    async function initFormalFeedOnce() {
+    async function initFormalFeedOnce(epoch) {
         const controller = new AbortController();
         let timer;
         const deadline = new Promise((_, reject) => {
@@ -576,6 +770,10 @@
             renderChips();
             applyFilters();
             hasLoadedFormalFeed = true;
+            // Personalization is an optional observer of the existing successful
+            // static read, not another fetch or a replacement of formal cards.
+            plannedObservation={epoch,wall:Date.now(),mono:window.performance?.now()};
+            window.EventRadarV3Local?.observe(allEvents, formalCardPriceSummary, isCandidateOfficialUrl, plannedObservation);
         } catch (error) {
             console.error('Formal event refresh failed:', error);
             if (hasLoadedFormalFeed) {
@@ -1044,6 +1242,12 @@
         const statusMap = { 'default': '未詢問', 'granted': '✅ 已開啟', 'denied': '🚫 已封鎖' };
         document.getElementById('notify-status').textContent = `狀態: ${statusMap[p] || '此瀏覽器不支援通知'}`;
     }
+
+    document.getElementById('v3-local-open').addEventListener('click', () => {
+        if (candidateReviewActive) return;
+        window.EventRadarV3Local?.activate(hasLoadedFormalFeed ? allEvents : null, formalCardPriceSummary, isCandidateOfficialUrl,
+            plannedObservation?.epoch===formalObservation ? plannedObservation : undefined);
+    });
 
     init();
 </script>
