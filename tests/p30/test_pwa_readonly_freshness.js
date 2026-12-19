@@ -1708,14 +1708,18 @@ async function testCandidateFileSelectionOrder(html) {
   });
   const node=id=>{if(!nodes.has(id)) nodes.set(id,createNode()); return nodes.get(id);};
   let suspended=0, formalRenders=0;
+  const formalUrl="https://example.invalid/formal-old";
   const context=vm.createContext({
     URL, TextDecoder, window:{EventRadarV3Local:{suspend(){suspended++;}}},
+    allEvents:[{url:formalUrl,title:"正式清單原活動",platform:"fixture",type:"其他"}],
+    readEvents:[formalUrl], formalEventDetailEvidence(){return [];},
     document:{getElementById:node,querySelector:node,createElement:createNode},
     closeModal(){for(const overlay of ["detail-modal","settings-modal"]) node(overlay).classList.remove("open");},
     renderList(){formalRenders++;},renderPagination(){}
   });
   vm.runInContext(cut("let candidateReviewActive = false;","    let allEvents = [];")+
-    cut("function candidateReviewField(","    // UI budget for the entire same-origin read"),context);
+    cut("function candidateReviewField(","    // UI budget for the entire same-origin read")+
+    cut("function openDetail(","    function closeModal("),context);
   const msg=node("candidate-review-msg"), cards=node("candidate-review-cards");
   const json=(title,count=1)=>JSON.stringify(Array.from({length:count},(_,i)=>({
     title:title+(i?"："+i:""),platform:"fixture",url:"https://example.invalid/events/"+i,
@@ -1745,9 +1749,28 @@ async function testCandidateFileSelectionOrder(html) {
   assert.equal(node("candidate-review-list").hidden,true,"an unrecognized envelope grants no authority");
   assert.equal(suspended,0);
 
+  // Users can still open a formal event while their first local file is pending.
+  const firstRejected=delayed();
+  const pendingFailure=select(firstRejected.promise);
+  context.openDetail(formalUrl);
+  assert.equal(node("m-title").textContent,"正式清單原活動");
+  assert.equal(node("detail-modal").classList.has("open"),true);
+  node("settings-modal").classList.add("open");
+  await context.loadCandidateReview({target:{value:"",files:[]}});
+  assert.equal(node("detail-modal").classList.has("open"),true,"cancel is not a mode switch");
+  firstRejected.resolve("{");
+  await pendingFailure;
+  assert.match(msg.textContent,/匯入拒絕/);
+  assert.equal(node("detail-modal").classList.has("open"),true,"failed first import leaves formal details open");
+  assert.equal(node("settings-modal").classList.has("open"),true);
+  assert.equal(formalRenders,1,"actual formal detail rendered once");
+
   const changing=delayed();
   const first=select(changing.promise);
   await select(json("較新的選擇",2));
+  assert.equal(node("detail-modal").classList.has("open"),false,"first successful import retires the open formal detail");
+  assert.equal(node("settings-modal").classList.has("open"),true,"successful import leaves settings open");
+  console.log("PASS CANDIDATE_FIRST_SUCCESS_RETIRE_FORMAL_DETAIL_ONLY");
   const newestMessage=msg.textContent;
   changing.resolve(json("較舊的選擇"));
   await first;
@@ -1797,7 +1820,7 @@ async function testCandidateFileSelectionOrder(html) {
   assert.equal(node("candidate-review-list").hidden,true);
   assert.equal(node("#event-list").hidden,false);
   assert.equal(msg.textContent,"");
-  assert.equal(formalRenders,1);
+  assert.equal(formalRenders,2,"leaving preview returns to the formal context once");
 
   const latestValid=delayed();
   const valid=select(latestValid.promise);
@@ -1898,13 +1921,13 @@ async function testCandidateFileSelectionOrder(html) {
   assert.equal(visibleCards()[0],retained);
   assert.equal(query.value,"2026-12-31");
   assert.equal(category.value,"音樂");
-  assert.equal(formalRenders,1,"candidate selection and filtering do not render or mutate formal feed");
+  assert.equal(formalRenders,2,"candidate selection and filtering do not render or mutate formal feed");
   context.closeCandidateReview();
   assert.equal(query.value,"");
   assert.equal(category.value,"");
   assert.equal(cards.children.length,0,"closed preview releases the prior card subtree");
   assert.equal(node("#event-list").hidden,false);
-  assert.equal(formalRenders,2);
+  assert.equal(formalRenders,3,"closing this candidate preview makes one more formal render");
   console.log("PASS CANDIDATE_SEARCH_CATEGORY_PROVENANCE_DETAILS_AND_LKG");
 
   // Exercise the actual file import, card and detail with synthetic REVIEW receipts.

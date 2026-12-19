@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-26">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-27">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -525,7 +525,8 @@
                     decision: meta.decision
                 };
             });
-            if (candidateReviewActive) document.getElementById('detail-modal').classList.remove('open');
+            // A successful mode switch retires both formal and older candidate details.
+            document.getElementById('detail-modal').classList.remove('open');
             candidateReviewRows = items;
             candidateReviewActive = true;
             resetCandidateReviewFilters();
