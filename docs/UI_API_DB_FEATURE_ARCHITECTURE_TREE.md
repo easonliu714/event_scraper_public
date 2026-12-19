@@ -10786,3 +10786,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - V3-G02／G03：臺北市文化快遞 LIST 的標題與場地不得只由零寬、純組合標記或填充字元組成；保留有效多語拼寫、既有 ID、日期、欄位權威與重複處理。合成 CLI／SQLite 實際基線寫入不可見活動、修正後只存有效同批活動；全部無效不代表零活動，上一版 SQLite 位元組與修訂筆數不變。
 - [#247 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7868535205)，exact `26787e05fa955c5329bf6438f0005c831188f668`，獨立核對兩個遠端完整檔案、Culture Express 解析與 #121340 既有 22 個對照；[自然 CI 50496995739](https://github.com/easonliu714/event_scraper_public/actions/runs/50496995739) 首次成功。Artifact 僅中繼資料；native 跳過。
 - 排程標籤 14:02:40Z、服務記錄 13:59:22.614487Z 分列，實作與驗證在標籤後。不回填舊時槽；不涉及 ERC2 匯出、先前遭拒的 custody CLI、正式 GET／Claim、發佈、Android 或正式資料。既有 HOLD 不變。
+
+### 2026-12-19｜#151940 獨立 LIST 舊版保全（23:02:40 台北排程）
+
+- V3-G02／G03：#151940 離線獨立清單需保留舊版仍有效、但新原件明確同 ID 而無法採信／相互衝突的活動資訊；同批有正常活動也不覆寫。六個合成真實 CLI 情境通過，HOLD 時原檔逐位元組相同。不是零活動、取消判定、一般未出現規則的改變，也不涉及 SQLite 或 ERC2。
+- [#247 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7869461117)，exact `ff67ea9bd05fdb7bfca813861405a85f6f659d68`，獨立查核兩個完整遠端檔案；[自然 CI 50503351922](https://github.com/easonliu714/event_scraper_public/actions/runs/50503351922) 首次成功，artifact 僅中繼資料、native 跳過。
+- 排程標籤 15:02:40Z、服務記錄 15:06:14.524607Z 分列；不回填歷史零交付。不涉及先前遭拒操作、正式 GET／Claim、實機、正式資料、部署或發布；既有 HOLD 不變。
