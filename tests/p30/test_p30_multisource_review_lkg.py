@@ -2492,6 +2492,48 @@ class CultureExpress151940FileOnlyTest(unittest.TestCase):
                 self.assertIn("CE_PRIOR_SNAPSHOT_BINDING_HOLD", blocked.stderr)
                 self.assertEqual(target.read_bytes(), prior_bad)
 
+    def test_explicit_unusable_active_culture_id_retains_standalone_lkg(self):
+        for case, hold in (("malformed", True), ("conflicting", True),
+                           ("absent", False), ("repaired", False), ("ended", False),
+                           ("corrected-expiry", False)):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)
+                target=root/"_isolated_review/ce.json"
+                self.manifest(root, json.dumps([
+                    self.row("a", EndDate="2026-12-28"),
+                    self.row("b", EndDate="2026-12-20" if case=="corrected-expiry" else "2026-12-16"),
+                ]).encode(), observed_at="2026-12-15T08:00:00Z",
+                    as_of="2026-12-15T09:00:00Z")
+                first=self.run_cli(root)
+                self.assertEqual(first.returncode,0,first.stderr)
+                saved=target.read_bytes()
+                pin=hashlib.sha256(saved).hexdigest()
+                later=[self.row("a", EndDate="2026-12-28", Caption="新版展覽")]
+                if case in ("malformed", "ended"):
+                    later.append(self.row("b", Venue="\u200b"))
+                elif case=="conflicting":
+                    later.extend([self.row("b"),self.row("b", Venue="其他場館")])
+                elif case=="repaired":
+                    later.append(self.row("b", EndDate="2026-12-20", Venue="更新場館"))
+                elif case=="corrected-expiry":
+                    later.append(self.row("b", EndDate="2026-12-15"))
+                day="17" if case=="ended" else "16"
+                raw=json.dumps(later,ensure_ascii=False).encode()
+                self.manifest(root, raw, observed_at=f"2026-12-{day}T08:00:00Z",
+                              as_of=f"2026-12-{day}T09:00:00Z")
+                result=self.run_cli(root,"--previous-sha256",pin)
+                self.assertEqual((root/"original.json").read_bytes(),raw)
+                if hold:
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn("CE_UNUSABLE_ACTIVE_ID_RETAIN_LKG_HOLD",result.stderr)
+                    self.assertEqual(target.read_bytes(),saved)
+                else:
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    doc=json.loads(target.read_bytes())
+                    ids=[r["_candidate"]["source_event_id"] for r in doc["review_rows"]]
+                    self.assertEqual(ids, ["a","b"] if case=="repaired" else ["a"])
+                    self.assertEqual((doc["native_get"],doc["published_delta"]),(0,0))
+
     def test_pinned_lkg_survives_malformed_stale_or_empty_replacement(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

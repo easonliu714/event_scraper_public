@@ -1176,7 +1176,8 @@ def _ce_json(raw):
         raise ValueError("CE_JSON_FORMAT_HOLD") from e
 
 
-def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_at, as_of):
+def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_at, as_of,
+                                     _unusable_list_ids=None):
     """File-only mapper for catalogue-declared fields, not an acquisition receipt."""
     if (catalogue != _CE_CATALOGUE or not isinstance(raw, bytes) or not 0 < len(raw) <= _CE_CAP
             or not isinstance(observed_at, datetime) or observed_at.utcoffset() is None
@@ -1215,6 +1216,8 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
                 raise ValueError("CE_REQUIRED_FIELD_HOLD")
         except ValueError:
             counts["invalid_rows"] += 1
+            if _unusable_list_ids is not None:
+                _unusable_list_ids.add(key)
             if duplicate:
                 blocked.add(key)
             continue
@@ -1252,6 +1255,8 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
         _mark_open_data_list_only(envelope,"NOT_ATTEMPTED","LIST_CALENDAR_DAYS_ONLY")
         row["_candidate"]["showtimes_verified"]=False
         candidates.append(row)
+    if _unusable_list_ids is not None:
+        _unusable_list_ids.update(blocked)
     counts["ambiguous_ids"]=len(blocked)
     counts["candidate_rows"]=len(candidates)
     if not candidates:
@@ -1421,10 +1426,12 @@ def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha
     if (raw_path.is_symlink() or not raw_path.is_file() or target in (raw_path,manifest_path.resolve())
             or (target.exists() and target.samefile(raw_path))):
         raise ValueError("CE_ORIGINAL_FILE_HOLD")
+    unusable_list_ids=set()
+    options={} if city_portal else {"_unusable_list_ids":unusable_list_ids}
     candidate=parser(raw=_tourism_read(raw_path,_CE_CAP),
               catalogue=manifest.get("catalogue"),list_sha256=manifest.get("list_sha256"),
               observed_at=_od_review_clock(manifest.get("observed_at")),
-              as_of=_od_review_clock(manifest.get("as_of")))
+              as_of=_od_review_clock(manifest.get("as_of")), **options)
     if target.exists():
         old=_tourism_read(target,_ISOLATED_SNAPSHOT_MAX_BYTES)
         _tourism_match_hash(old,previous_sha256)
@@ -1448,6 +1455,23 @@ def _cultureexpress_file_candidate(manifest, manifest_path, output, previous_sha
         # Advancing the observation alone must not reintroduce expired rows.
         if utc(candidate["as_of"]) < prior_as_of:
             raise ValueError("CE_EVALUATION_TIME_ROLLBACK_RETAIN_LKG_HOLD")
+        if unusable_list_ids:
+            as_of=utc(candidate["as_of"])
+            # A partial read can retain valid siblings, but unusable evidence
+            # for an explicitly seen active identity is not its cancellation.
+            retained={r["_candidate"]["source_event_id"] for r in candidate["review_rows"]}
+            prior_rows=prior.get("review_rows")
+            if not isinstance(prior_rows,list):
+                raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD")
+            for row in prior_rows:
+                meta=row.get("_candidate") if isinstance(row,dict) else None
+                sid=meta.get("source_event_id") if isinstance(meta,dict) else None
+                if not isinstance(sid,str):
+                    raise ValueError("CE_PRIOR_SNAPSHOT_BINDING_HOLD")
+                if sid in unusable_list_ids and sid not in retained:
+                    _,active,_=_od_board_row(row,_od_board_catalogues()[_CE_KIND],as_of)
+                    if active is not None:
+                        raise ValueError("CE_UNUSABLE_ACTIVE_ID_RETAIN_LKG_HOLD")
     elif previous_sha256 is not None:
         raise ValueError("CE_PINNED_SNAPSHOT_MISSING_HOLD")
     return candidate,write_isolated(candidate,output,Path.cwd())
