@@ -6007,3 +6007,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - V3-G02／G03：#151940 離線獨立清單需保留舊版仍有效、但新原件明確同 ID 而無法採信／相互衝突的活動資訊；同批有正常活動也不覆寫。六個合成真實 CLI 情境通過，HOLD 時原檔逐位元組相同。不是零活動、取消判定、一般未出現規則的改變，也不涉及 SQLite 或 ERC2。
 - [#247 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7869461117)，exact `ff67ea9bd05fdb7bfca813861405a85f6f659d68`，獨立查核兩個完整遠端檔案；[自然 CI 50503351922](https://github.com/easonliu714/event_scraper_public/actions/runs/50503351922) 首次成功，artifact 僅中繼資料、native 跳過。
 - 排程標籤 15:02:40Z、服務記錄 15:06:14.524607Z 分列；不回填歷史零交付。不涉及先前遭拒操作、正式 GET／Claim、實機、正式資料、部署或發布；既有 HOLD 不變。
+
+### 2026-12-20｜候選檔案 UTF-8 防誤覆蓋（03:02:40 台北排程）
+
+- V3-G04 手動候選 JSON：從原始位元組嚴格驗證 UTF-8，損壞檔不可因出現替換字元仍被載入。拒絕保留上一份有效候選、原詳情與選檔順序；合法 BOM、繁體中文及真正編碼的替換字元正常。正式讀取、容量、來源及資料不變。
+- [#249 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7873028839)，exact `3b48c9647ce2e70dafb9b5b06238f22cef6faeec`、三個完整遠端檔案獨立核對；離線殼 v26。真實 Node Blob 增量在舊版重現，候選 26 個模式測試輸出通過；[自然 CI 50527618962](https://github.com/easonliu714/event_scraper_public/actions/runs/50527618962) 首次成功，其他八個跳過，artifact 僅中繼資料。
+- 排程 19:02:40Z，服務記錄 18:58:03.307491Z 分列，施工在標籤後。無 ERC2、已拒操作重試、正式 GET／Claim、實機或發布。既有 HOLD 未解除。
