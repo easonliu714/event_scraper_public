@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-23">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-25">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -410,9 +410,18 @@
         const head = value.split(/[；;\n]/)[0].trim();
         const normal = /^(?:一般票|標準票|一般入場票)\s*[:：]?\s*(.*)$/u.exec(head);
         if (normal && !/服務費|手續費|加價|升級|優惠|折扣|補差額|會員|限資格/u.test(normal[1])) {
-            const amounts = [...normal[1].matchAll(/(?:NT\$\s*)?(\d{1,3}(?:,\d{3})+|\d{3,7})(?!\d)/g)]
-                .map(m => Number(m[1].replace(/,/g, ''))).filter(n => Number.isSafeInteger(n) && n > 0 && n < 1000000);
-            if (amounts.length) return 'NT$' + Math.min(...amounts).toLocaleString('en-US') + ' 起（詳官方）';
+            // A quantity is never a tier. Validate the whole list or both endpoints of one range.
+            const prices = normal[1].replace(/^(?:限量\s*(?:[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\s*張\s*[,，]\s*)?每張\s*/u, '');
+            const range = prices.split(/[~～〜至–—－-]/u, 3);
+            const tiers = range.length === 1 ? prices.split(/[／/、]/u) : range;
+            // A trailing 元 can cover bare amounts only when no separate NT$ item follows them.
+            const sharedYuan = prices.endsWith('元') && !prices.includes('NT$');
+            const lowest = tiers.reduce((min, tier, i) => {
+                const token = /^(NT\$\s*)?([1-9]\d{0,2},\d{3}|[1-9]\d{2,5})\s*(元)?$/u.exec(tier.trim());
+                if (!token || (i === 0 && !token[1] && !token[3] && !sharedYuan)) return NaN;
+                return Math.min(min, Number(token[2].replace(',', '')));
+            }, Infinity);
+            if (range.length <= 2 && Number.isFinite(lowest)) return 'NT$' + lowest.toLocaleString('en-US') + ' 起（詳官方）';
         }
         const presale = /^預售單日\s*NT\$\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(?!\d)/u.exec(head);
         if (presale) {

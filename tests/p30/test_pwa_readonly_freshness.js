@@ -1876,6 +1876,72 @@ async function testCandidateFileSelectionOrder(html) {
   assert.equal(node("#event-list").hidden,false);
   assert.equal(formalRenders,2);
   console.log("PASS CANDIDATE_SEARCH_CATEGORY_PROVENANCE_DETAILS_AND_LKG");
+
+  // Exercise the actual file import, card and detail with synthetic REVIEW receipts.
+  const unknown="票價詳官方資訊", exact="NT$1,200 起（詳官方）";
+  const labelled="一般票：NT$1,200", other="https://example.invalid/other";
+  const prices=[
+    ["一般票：限量 300 張，每張 NT$1,200",exact],
+    ["一般票：1,200～1,500 元",exact],
+    ["標準票: 1200 ~ 1500元",exact],
+    ["一般入場票 1,500 至 1,200 元",exact],
+    ["一般票：限量 300 張，每張 1,200～1,500 元",exact],
+    ["一般票 1,200 元～1,500 元",exact],
+    ["一般票 1,500／1,200／1,800 元",exact],
+    ["一般票 1,200、1,500 元；VIP 套票 NT$300",exact],
+    ["一般票 100－999,999元","NT$100 起（詳官方）"],
+    ...["〜","-","–","—","－"].map(sep=>["一般票 1,200"+sep+"1,500 元",exact]),
+    ...["一般票 1,200～1,500","一般票 300 張～1,500 元","一般票 限量 300 張／1,200 元",
+      "一般票 1,200～1,500 張","一般票 1,200～1,500 元／300 張","一般票 300／NT$1,200 元",
+      "一般票 2026-12-19 元","一般票 2026/12/19～1,500 元","一般票 1,200～1,500 元（限量 300 張）",
+      "一般票 1,200～～1,500 元","一般票 ～1,500 元","一般票 1,200～ 元","一般票 1,200～1,500～1,800 元",
+      "一般票 1,200／1,500～1,800 元","一般票 1,200～1,500 元元","一般票 1,200～1,500.50 元",
+      "一般票 1,20～1,500 元","一般票 1,200～1,50 元","一般票 1,200～01,500 元",
+      "一般票 0～1,500 元","一般票 1,200～1,000,000 元","一般票 1,200～1,500 元 折扣 300 元",
+      "一般票 1,200～1,500 元 服務費 300 元","一般票 1,200～VIP 1,500 元"].map(value=>[value,unknown]),
+    [labelled,exact],
+    ["標準票: 每張 1200 元",exact],
+    ["一般入場票 NT$2,880／3,380／3,880／4,880；VIP 套票 NT$5,880（另加收每張 NT$200 手續費）","NT$2,880 起（詳官方）"],
+    ["一般票 NT$2,000～NT$1,200",exact],
+    ["預售單日 NT$150／原價 NT$250；預售雙日 NT$250／原價 NT$500","單日預售 NT$150 起（依預售條件）"],
+    ["一般票 NT$100","NT$100 起（詳官方）"],
+    ["一般票 NT$999,999","NT$999,999 起（詳官方）"],
+    ...["未確認","UNKNOWN","一般票：限量 300 張","一般票：300","一般票：2026 年第 123 場",
+      "一般票：限量 300 張，每張待公告","一般票 第 300 區 NT$1,200","一般票：NT$1,200／300 張",
+      "一般票 NT$1,20","一般票 NT$1,200.50","一般票 NT$0","一般票 NT$1,000,000",
+      "一般票 NT$1,200／1,000,000","一般票 VIP 套票 NT$300","一般票 NT$1,200 加收 NT$300 手續費",
+      "一般票 服務費 NT$300","一般票 NT$1,200（會員折扣）"].map(value=>[value,unknown]),
+    [labelled,unknown,{role:"SERVICE_FEE"}],
+    [labelled,unknown,{role:"VIP_ADDON_PRICE"}],
+    [labelled,unknown,{source:other}],
+    [labelled,unknown,{decision:"UNKNOWN"}],
+    [labelled,unknown,{value:"一般票 NT$300"}],
+    [labelled,unknown,{observed_at:"2026-01-01T00:00:00"}],
+    [labelled,unknown,null]
+  ];
+  const tickets=JSON.parse(json("合成票價驗證",prices.length));
+  tickets.forEach((row,i)=>{
+    const [price,,change]=prices[i];
+    bindField(row,"price",price,"EVENT_ADMISSION_PRICE");
+    if (change===null) delete row._candidate.field_evidence.price;
+    else if (change) {
+      row._candidate.sources.push(other); // even a listed source cannot prove another event
+      Object.assign(row._candidate.field_evidence.price,change);
+    }
+  });
+  await select(JSON.stringify(tickets));
+  const ticketCards=visibleCards();
+  assert.equal(ticketCards.length,prices.length);
+  ticketCards.forEach((card,i)=>{
+    const [price,expected,change]=prices[i];
+    card.listeners.click();
+    assert.equal(node("m-title").textContent,tickets[i].title);
+    assert.equal(node("m-price").textContent,change===undefined?price:"未確認");
+    if (change!==undefined) assert.match(node("m-desc").textContent,/FIELD_PRICE_PROVENANCE_HOLD/);
+    assert.equal(card.children.at(-1).children[3].textContent,expected,price);
+  });
+  context.closeCandidateReview();
+  console.log("PASS CANDIDATE_ADMISSION_PRICE_TOKENS_AND_PROVENANCE",prices.length);
 }
 
 async function main() {
