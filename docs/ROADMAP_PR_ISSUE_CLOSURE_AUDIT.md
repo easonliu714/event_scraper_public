@@ -5989,3 +5989,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - V3-G01：Owner 已核准選項 B「單手機正常運作、異常保守停止」政策。指定 Android Termux 唯一取證入口；沿用私有 SQLite、程序鎖、既有滑動額度、耐久 PENDING、原子扣額與禁重送；不增加主機、外部簽章、費用或憑證。已知或疑似還原、缺漏歷史／已耗授權、時間不可信或資料遺失均維持 HOLD，不自動初始化或換機接手；復原須核對獨立保存的版本／摘要、已耗授權及未結 PENDING，再另行核准。純本機不能可靠辨識全裝置無聲倒退，同次開機 BOOTTIME 不是可信 UTC。
 - 政策核准不等於正式整合驗收：指定手機權威、可信時間、歷史耗用完整性與獨立證據保管尚待核對。RFC 9309／robots 判定及 #121340 正式取證授權不在本次核准。既有來源拒絕、已耗額度和失敗證據不變。正式 GET／Claim 未執行、90 天試行不啟動、禁止發布。
 - V3-G04／B3：[#249 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7858636231)，Owner 直接交辦的 `40b2d007052904ad95054b71f330703552bfee76` 自然 CI [50426746318](https://github.com/easonliu714/event_scraper_public/actions/runs/50426746318) 首次成功。裸 `[]` 無法證明零活動、候選仍拒絕並保留上一份有效清單（若有）；與篩選零結果不同。未允許零活動信封或改動正式靜態讀取、資料與容量；不是 ERC2 匯出或 Android／原生驗收。22:02–07:02 十個零交付時槽不回填；`NEVER_RERUN / NOT_ACTIVE / HARD_HOLD_NO_PUBLICATION`。
+
+### 2026-12-19｜#249 候選票價語義 R2（Owner 直接交辦）
+
+- V3-G04 候選預覽：檢查完整的普通票金額、區間或票級，不再將限量張數、日期、區號或錯誤格式顯示成票價；資料有歧義或缺少來源欄位證據，維持原有需查官方的提示。正式票價／清單、來源、正式資料及 main 不變。R1 合成反例失敗保留。
+- [#249 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7866053810)：Draft `6b3509d5928bf6b112127fa0d747bfc58e17d466`，同 HEAD [自然 CI 50480932725](https://github.com/easonliu714/event_scraper_public/actions/runs/50480932725) 首次通過；獨立核對三個完整遠端檔案、69 項合成選檔／卡片／詳情驗證及正式資料未變。Artifact 只核對中繼資料；不代表 Android、原生瀏覽器、ERC2 匯出或發布驗收。
+- 不進行正式 GET／Claim、部署、發布或手動 CI 重跑，不重跑先前遭拒的操作；既有 HOLD 不變。Owner 直接交辦，不列入自動排程，也不回填歷史零交付。
