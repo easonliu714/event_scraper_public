@@ -10768,3 +10768,9 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - [CP7841233577](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7841233577): scheduled Draft #247 `02730c55` uses one existing retain-LKG rule for append and retained catalog readback; an unobserved active event cannot be treated as a cancellation. Valid catalog data and previous eligible writes are unchanged.
 - [Exact natural CI 50301202913](https://github.com/easonliu714/event_scraper_public/actions/runs/50301202913) success; independent selected-prior synthetic validation, with artifact 17228648233 metadata-only readback. No native execution.
 - No paired-source lifecycle change, selected-content output, source GET/Claim, formal authority or publication. Preserve all historical slots without backfill. NOT_ACTIVE / NEVER_RERUN / HARD_HOLD_NO_PUBLICATION.
+
+### 2026-12-19｜單手機異常復原政策與 B3 候選空清單
+
+- V3-G01：Owner 已核准選項 B「單手機正常運作、異常保守停止」政策。指定 Android Termux 唯一取證入口；沿用私有 SQLite、程序鎖、既有滑動額度、耐久 PENDING、原子扣額與禁重送；不增加主機、外部簽章、費用或憑證。已知或疑似還原、缺漏歷史／已耗授權、時間不可信或資料遺失均維持 HOLD，不自動初始化或換機接手；復原須核對獨立保存的版本／摘要、已耗授權及未結 PENDING，再另行核准。純本機不能可靠辨識全裝置無聲倒退，同次開機 BOOTTIME 不是可信 UTC。
+- 政策核准不等於正式整合驗收：指定手機權威、可信時間、歷史耗用完整性與獨立證據保管尚待核對。RFC 9309／robots 判定及 #121340 正式取證授權不在本次核准。既有來源拒絕、已耗額度和失敗證據不變。正式 GET／Claim 未執行、90 天試行不啟動、禁止發布。
+- V3-G04／B3：[#249 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7858636231)，Owner 直接交辦的 `40b2d007052904ad95054b71f330703552bfee76` 自然 CI [50426746318](https://github.com/easonliu714/event_scraper_public/actions/runs/50426746318) 首次成功。裸 `[]` 無法證明零活動、候選仍拒絕並保留上一份有效清單（若有）；與篩選零結果不同。未允許零活動信封或改動正式靜態讀取、資料與容量；不是 ERC2 匯出或 Android／原生驗收。22:02–07:02 十個零交付時槽不回填；`NEVER_RERUN / NOT_ACTIVE / HARD_HOLD_NO_PUBLICATION`。
