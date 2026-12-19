@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-25">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-26">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -472,8 +472,14 @@
         const msg = document.getElementById('candidate-review-msg');
         try {
             if (file.size > 2 * 1024 * 1024) throw new Error('候選檔案超過 2 MB');
-            const content = await file.text();
+            const bytes = await file.arrayBuffer();
             if (selection !== candidateReviewSelection) return;
+            let content;
+            try {
+                content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch (_) {
+                throw new Error('候選檔案不是有效的 UTF-8');
+            }
             const parsed = JSON.parse(content);
             // [] carries no positive evidence of zero candidate activities.
             // Its rejection cannot clear a preview or claim an empty catalog.

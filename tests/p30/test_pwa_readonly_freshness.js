@@ -1709,7 +1709,7 @@ async function testCandidateFileSelectionOrder(html) {
   const node=id=>{if(!nodes.has(id)) nodes.set(id,createNode()); return nodes.get(id);};
   let suspended=0, formalRenders=0;
   const context=vm.createContext({
-    URL, window:{EventRadarV3Local:{suspend(){suspended++;}}},
+    URL, TextDecoder, window:{EventRadarV3Local:{suspend(){suspended++;}}},
     document:{getElementById:node,querySelector:node,createElement:createNode},
     closeModal(){for(const overlay of ["detail-modal","settings-modal"]) node(overlay).classList.remove("open");},
     renderList(){formalRenders++;},renderPagination(){}
@@ -1722,7 +1722,12 @@ async function testCandidateFileSelectionOrder(html) {
     _candidate:{scope:"CANDIDATE_PREVIEW_ONLY",decision:"REVIEW",published:false,
       formal_field_pass:false,golden_accepted:false,hold_reasons:["fixture"]}
   })));
-  const select=(body,size=100)=>context.loadCandidateReview({target:{value:"frontend-local-file",files:[{size,text:()=>body}]}});
+  const selectFile=(file)=>context.loadCandidateReview({target:{value:"frontend-local-file",files:[file]}});
+  const select=(body,size=100)=>{
+    const read=()=>Promise.resolve(body).then(value=>new Blob([value]));
+    return selectFile({size,text:()=>read().then(blob=>blob.text()),
+      arrayBuffer:()=>read().then(blob=>blob.arrayBuffer())});
+  };
   const visibleCards=()=>cards.children.filter(card=>!card.hidden);
   const title=()=>visibleCards()[0]?.children.at(-1).children[1].textContent;
   node("candidate-review-list").hidden=true;
@@ -1801,6 +1806,31 @@ async function testCandidateFileSelectionOrder(html) {
   await valid;
   assert.equal(title(),"取消選檔不影響正在讀取");
   console.log("PASS CANDIDATE_LATEST_LOCAL_SELECTION_EXIT_AND_REJECTED_SCHEMA");
+
+  // Use real Blob decoding: file.text() turns these invalid bytes into a
+  // replacement character that still forms valid JSON and changes a title.
+  const [left,right]=json("損壞活動@@RAW@@").split("@@RAW@@");
+  const badFile=new Blob([left,Uint8Array.of(0xc3,0x28),right]);
+  assert.match(JSON.parse(await badFile.text())[0].title,/�\(/);
+  const keptCard=cards.children[0], keptTitle=title(), previousSuspended=suspended;
+  node("detail-modal").classList.add("open");
+  await selectFile(badFile);
+  assert.match(msg.textContent,/匯入拒絕：候選檔案不是有效的 UTF-8/);
+  assert.equal(cards.children[0],keptCard,"invalid bytes must not replace last good activity");
+  assert.equal(title(),keptTitle);
+  assert.equal(suspended,previousSuspended);
+  assert.equal(node("detail-modal").classList.has("open"),true);
+  const slowBytes=delayed();
+  const stale=selectFile({size:badFile.size,text:()=>slowBytes.promise.then(()=>badFile.text()),
+    arrayBuffer:()=>slowBytes.promise.then(()=>badFile.arrayBuffer())});
+  await selectFile(new Blob([Uint8Array.of(0xef,0xbb,0xbf),json("有效中文 � 原字")]));
+  assert.equal(title(),"有效中文 � 原字","BOM and genuinely encoded U+FFFD remain displayable");
+  const successMessage=msg.textContent;
+  slowBytes.resolve();
+  await stale;
+  assert.equal(title(),"有效中文 � 原字");
+  assert.equal(msg.textContent,successMessage,"stale invalid bytes cannot disturb newer valid input");
+  console.log("PASS CANDIDATE_FILE_STRICT_UTF8_REAL_BLOB");
 
   // Imported consumer fixture only; no publisher, exporter, transport or real evidence.
   const fixture=JSON.parse(json("測試活動",3));
