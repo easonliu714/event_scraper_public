@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-22">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-23">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -466,7 +466,12 @@
             const content = await file.text();
             if (selection !== candidateReviewSelection) return;
             const parsed = JSON.parse(content);
-            if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 500)
+            // [] carries no positive evidence of zero candidate activities.
+            // Its rejection cannot clear a preview or claim an empty catalog.
+            if (Array.isArray(parsed) && parsed.length === 0)
+                throw new Error('空清單未附可核對的零活動證據；' +
+                    (candidateReviewActive ? '已保留上一份有效候選。' : '尚未匯入有效候選。'));
+            if (!Array.isArray(parsed) || parsed.length > 500)
                 throw new Error('必須是 1～500 筆活動的 JSON 陣列');
             const items = parsed.map((row, i) => {
                 const meta = row && row._candidate;

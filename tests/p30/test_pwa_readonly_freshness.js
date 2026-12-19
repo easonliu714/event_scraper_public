@@ -1452,7 +1452,7 @@ async function testOfflineColdShell(html,js) {
   const base="https://fixture.invalid/eventradar/";
   const index=base+"index.html";
   const app=base+"pwa-freshness.js";
-  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-20";
+  const legacyWorkerURL=app+"?v3_offline_worker=ER-V3-G04-22";
   const version=js.match(/const version = "(ER-V3-G04-\d+)";/)[1];
   const workerURL=app+"?v3_offline_worker="+version;
   const exactPin=js.match(/const jsSha = "([0-9a-f]{64})";/)[1];
@@ -1725,6 +1725,21 @@ async function testCandidateFileSelectionOrder(html) {
   const select=(body,size=100)=>context.loadCandidateReview({target:{value:"frontend-local-file",files:[{size,text:()=>body}]}});
   const visibleCards=()=>cards.children.filter(card=>!card.hidden);
   const title=()=>visibleCards()[0]?.children.at(-1).children[1].textContent;
+  node("candidate-review-list").hidden=true;
+  await select("[]");
+  assert.match(msg.textContent,/匯入拒絕：空清單未附可核對的零活動證據/);
+  assert.match(msg.textContent,/尚未匯入有效候選/);
+  assert.doesNotMatch(msg.textContent,/已載入|已保留/);
+  assert.equal(node("candidate-review-list").hidden,true);
+  assert.equal(node("#event-list").hidden,false);
+  assert.equal(cards.children.length,0);
+  assert.equal(suspended,0,"empty input cannot activate a first candidate preview");
+
+  await select(JSON.stringify({events:[],status:"VERIFIED_ZERO"}));
+  assert.match(msg.textContent,/匯入拒絕：必須是 1～500 筆活動的 JSON 陣列/);
+  assert.equal(node("candidate-review-list").hidden,true,"an unrecognized envelope grants no authority");
+  assert.equal(suspended,0);
+
   const changing=delayed();
   const first=select(changing.promise);
   await select(json("較新的選擇",2));
@@ -1832,8 +1847,25 @@ async function testCandidateFileSelectionOrder(html) {
   assert.equal(title(),"合成 ＳＴＡＧＥ A");
   assert.equal(visibleCards().length,1);
   const retained=visibleCards()[0];
+  const oldCount=node("candidate-review-count").textContent;
+  const oldSuspend=suspended;
   await select('[]');
+  assert.match(msg.textContent,/匯入拒絕：空清單未附可核對的零活動證據/);
+  assert.match(msg.textContent,/已保留上一份有效候選/);
+  assert.doesNotMatch(msg.textContent,/已載入|尚未匯入/);
+  assert.equal(node("candidate-review-count").textContent,oldCount);
+  assert.equal(suspended,oldSuspend,"rejected import does not activate another preview");
   assert.equal(visibleCards()[0],retained,"bare unproven empty array cannot replace candidate LKG");
+  await select('[]',2*1024*1024+1);
+  assert.match(msg.textContent,/候選檔案超過 2 MB/);
+  assert.equal(visibleCards()[0],retained);
+  await select('{"events":[],"status":"VERIFIED_ZERO"}');
+  assert.match(msg.textContent,/匯入拒絕：必須是 1～500 筆活動的 JSON 陣列/);
+  assert.equal(visibleCards()[0],retained);
+  await select('{');
+  assert.match(msg.textContent,/匯入拒絕/);
+  assert.doesNotMatch(msg.textContent,/未附可核對的零活動證據/);
+  assert.equal(visibleCards()[0],retained);
   assert.equal(query.value,"2026-12-31");
   assert.equal(category.value,"音樂");
   assert.equal(formalRenders,1,"candidate selection and filtering do not render or mutate formal feed");
