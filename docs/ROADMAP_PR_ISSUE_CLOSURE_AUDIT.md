@@ -6019,3 +6019,8 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 - V3-G04：讀取候選檔時可查看正式詳情；有效清單接手後只關閉不再相關的詳情視窗。取消、拒絕與過時讀取不干擾現有視窗；設定保留，匯入不自行開啟詳情。不改正式清單、資料、通知或來源權威。
 - [#249 Checkpoint](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7873930477)，exact `b11789f1b7e6501806f77d3f33d95e4558a87c2d`；三個完整遠端檔案獨立核對，離線殼 v27。實際正式詳情處理器與延遲 Blob 的 Node 模型重現基線；修正後 27 個測試輸出標記通過。[自然 CI 50534033951](https://github.com/easonliu714/event_scraper_public/actions/runs/50534033951) 首次成功，其餘八個跳過，artifact 僅中繼資料。
 - 排程 20:02:40Z，服務記錄 20:05:04.215400Z 分列。無 ERC2、曾拒操作重試、正式 GET／Claim、實機、資料改動或發布。既有 HOLD 未解除。
+
+### 2026-12-20 11:02:40（臺灣）｜G04 候選預售金額完整性
+
+- #249 Draft `302662a3566a13de4d27e90e826cc2f9fe327373`（父 `b11789f1b7e6501806f77d3f33d95e4558a87c2d`），[Checkpoint 7879500260](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7879500260)。合成匯入舊版把 `NT$1,20` 顯示為 NT$1；新案僅接受完整單日預售整數及既有明示「／原價」格式，不把小數、張數或截斷金額當票價。保留一般票價及詳情證據原文，Shell v28 延續 v27。實際 Node 27 標記／82 票價案例、獨立覆核與遠端讀回通過。
+- 自然 exact-head CI `50573908101`／`156051842962` SUCCESS（8 步），相鄰八項 SKIPPED，artifact `17344008537` 僅核對 metadata。名義排程 `03:02:40Z`，服務時間 `02:58:04.472275Z`，Run ID 無，不回補歷史時槽。無 Android/native 驗收、正式資料、來源 GET／Claim、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
