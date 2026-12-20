@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-27">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-28">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -423,7 +423,9 @@
             }, Infinity);
             if (range.length <= 2 && Number.isFinite(lowest)) return 'NT$' + lowest.toLocaleString('en-US') + ' 起（詳官方）';
         }
-        const presale = /^預售單日\s*NT\$\s*(\d{1,3}(?:,\d{3})+|\d{1,7})(?!\d)/u.exec(head);
+        // Consume a whole integer NTD amount, optionally followed by the
+        // source's explicitly labelled original price. Never round a prefix.
+        const presale = /^預售單日\s*NT\$\s*([1-9]\d{0,2},\d{3}|[1-9]\d{0,5})\s*(?:元)?(?:\s*[／/]\s*原價\s*[:：]?\s*NT\$\s*(?:[1-9]\d{0,2},\d{3}|[1-9]\d{0,5})\s*(?:元)?)?$/u.exec(head);
         if (presale) {
             const n = Number(presale[1].replace(/,/g,''));
             if (Number.isSafeInteger(n) && n > 0 && n < 1000000)
