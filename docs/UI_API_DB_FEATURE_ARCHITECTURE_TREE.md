@@ -10809,3 +10809,26 @@ Draft #249 `6bc916d8fa046d60f9f9972bba7e6f620e570982` preserves missing favorite
 
 - #249 Draft `302662a3566a13de4d27e90e826cc2f9fe327373`（父 `b11789f1b7e6501806f77d3f33d95e4558a87c2d`），[Checkpoint 7879500260](https://github.com/easonliu714/event_scraper_public/pull/249#issuecomment-7879500260)。合成匯入舊版把 `NT$1,20` 顯示為 NT$1；新案僅接受完整單日預售整數及既有明示「／原價」格式，不把小數、張數或截斷金額當票價。保留一般票價及詳情證據原文，Shell v28 延續 v27。實際 Node 27 標記／82 票價案例、獨立覆核與遠端讀回通過。
 - 自然 exact-head CI `50573908101`／`156051842962` SUCCESS（8 步），相鄰八項 SKIPPED，artifact `17344008537` 僅核對 metadata。名義排程 `03:02:40Z`，服務時間 `02:58:04.472275Z`，Run ID 無，不回補歷史時槽。無 Android/native 驗收、正式資料、來源 GET／Claim、部署或發布；維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+### 2026-12-20 20:04:59（臺灣）｜V3 R01–R12 續作對照與目前驗收
+
+Owner 本次更新的是既有 V3 Roadmap 的排序與驗收對照，不另立 Gate、權威帳本或 Writer；本節取代前列各時槽的暫態 CURRENT／NEXT，歷史紀錄、失敗與分母原樣保留。基準為 #247 `ff67ea9bd05fdb7bfca813861405a85f6f659d68`、#249 `302662a3566a13de4d27e90e826cc2f9fe327373`；本次兩份文件更新不計產品工程交付，僅用既有非 Codex 工具，沒有新增服務或費用；模型實際識別 UNKNOWN。
+
+| 項目 | 既有 Gate、Issue／Draft、Source／Test | 依賴與本階段 DoD | 驗收與 Owner 動作 |
+| --- | --- | --- | --- |
+| R01 | V3-G01／#247；既有 Termux Toolkit `eventradar_lab.py`、`phone_recovery.py`、`test_phone_recovery.py` | 手機私有 SQLite、單一程序鎖、先扣額後出站、歷史與 PENDING 持久保留、重啟不重送、故障停止及備份／還原檢查。 | 隔離實機復原與既有 Toolkit PASS，保留原範圍、不重驗；不代表可信 UTC 或正式手機權威。Owner：無。 |
+| R02 | V3-G01／#247；`scripts/p30_multisource_review_lkg.py` 既有手機入口、UTC／歷史／讀回流程及同名 `tests/p30/test_p30_multisource_review_lkg.py` | R01；唯一指定 Android Termux 手機，可信 UTC、完整歷史耗用、獨立保存的最新證據、正式入口同一交易核對；故障或缺證維持停止，無其他主機接手。 | 正式 HOLD；本機隔離證據不等於正式准入，近期隔離候選的獨立完整測試未執行。Owner：僅於完整實機驗收包或必要政策決策成熟時。 |
+| R03 | V3-G02／#247、官方資料集 #121340；既有 LIST Adapter／Parser、Termux `eventradar_city121340.py` 與 Core 同名 Source／Test | R02；確定正式機器端點、法律授權、適用來源規則及來源／別名歷史後，由指定手機取合法原件 → 解析真實 ID／必要欄位 → 同一 SQLite；未知票價等標 UNKNOWN，合法 LIST_ONLY 不冒充同 ID DETAIL。 | 離線工具 PASS 限已提供的合成驗證；官方目錄的 `www.gov.taipei` 連結不是已驗證的直接 LIST 機器端點，現有來源規則不接受該主機；另以合成的允許主機驗證，同形查詢仍由下載／查詢規則拒絕。無合法可用真實原件、無 GET。Owner：首次 GET 須在端點、歷史、可信 UTC 與正式手機權威齊備後獨立核准。 |
+| R04 | V3-G02／#243、#245、#247；現有政府／場館／票務清冊、Adapter、Source／Test 及歷史證據 | R03；逐來源辨認 HTTP、LIST、DETAIL、IDENTITY、FIELD、GOLDEN、PUBLICATION；沿用 [#8 既有 23 個來源 Issue 索引](https://github.com/easonliu714/event_scraper_public/blob/bf0e85a291e7515addf9a0e99ce9df588583c856/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L4899-L4927)、[#8 政府來源工作基準](https://github.com/easonliu714/event_scraper_public/blob/bf0e85a291e7515addf9a0e99ce9df588583c856/docs/ROADMAP_PR_ISSUE_CLOSURE_AUDIT.md#L5500-L5525) 與 [#247 清單保全證據](https://github.com/easonliu714/event_scraper_public/pull/247#issuecomment-7869461117)，不把本機歷史原件或欄位候選當成正式成果。 | 來源逐項盤點 PARTIAL；只有部分離線或歷史證據、正式仍 HOLD。#7778、#123038 永不重跑，TaiNEX 原 HOLD 與額度照舊。Owner：只在合法來源或正式授權缺口時。 |
+| R05 | V3-G03／#247、#249；Core／Test 及現有 PWA 候選匯入 | 候選開發僅依同一隔離 ERC2 Catalog、欄位契約與選版證據；R02／R03 限制真實端到端 R09 及正式 R10，不阻擋原授權內的合成候選開發。同一 ERC2 所選版本 → 完整且安全的候選 JSON，精確綁定 SQLite lineage、revision、board、selection／generation 與 JSON 位元組；驗證 Diff、LKG、Rollback／重選、真零與異常空清單分離。 | 選取與 LKG/Diff/Rollback 為已驗候選能力；完整選取內容／JSON 未交付。R1 技術缺陷與既有拒絕分開留存，原始拒絕無可查證的完整工具證據：不重跑、不臆判拒絕原因、不改路徑、不做另一個匯出器。Owner：無新授權，若要擴範圍須另有明確決策。 |
+| R06 | V3-G04／#249；`docs/pwa-freshness.js`、`tests/p30/test_pwa_readonly_freshness.js` | R05；IndexedDB 快照具原子版本切換，錯誤保留 LKG；重開及離線讀回，同源 JSON 必須有可核對的版本次序。 | Android IndexedDB 既有 PASS 不重驗；18:02 新鮮度問題 FAIL（離線模型），不等於正式站事故或新 Android 驗收。Owner：僅有未驗實機步驟且包已預驗時。 |
+| R07 | V3-G04／#249；`docs/index.html` 與既有 PWA Source／Test | R06；區域、分類、日期、票價、搜尋、排序、推薦、詳情與官方連結，維持 UNKNOWN 及證據界線。 | 合成候選部分 PASS；本日預售修補 exact [CI 50573908101](https://github.com/easonliu714/event_scraper_public/actions/runs/50573908101)，不等於正式內容或推薦驗收。Owner：無。 |
+| R08 | V3-G05／#249；現有收藏、已讀、售票／活動提醒及防重的 PWA Source／Test | R06／R07；本機狀態與提醒中心一致，防重；背景執行、Web Push 另驗，不以 PWA 靜態分發推論保障。 | 保留既有前景／本機證據；通知重驗延後、未結案。Owner：不要求現在重驗。 |
+| R09 | 既有 V3-G01–G05／#247、#249；既有 Termux、同一 SQLite、候選 JSON 與 PWA Test | R02／R03／R05 核心及適用的 R06／R07；不等待多來源 R04 全完成或暫緩重驗的 R08。一條合法真實活動鏈，真實 ID、欄位證據、SQLite 及候選 JSON／PWA 實際讀回。 | 端到端 HOLD，合成候選與既有 Android PASS 不可冒充真實供應鏈。Owner：完整合法實機流程齊備後才驗。 |
+| R10 | 既有發布／Pages 與 #8 治理；既有 Publisher 維持停用 | R09 ＋獨立正式發布核准；正式資料、同版 Pages／HTTP、Android、回復讀回皆須證據。 | HARD_HOLD_NO_PUBLICATION；正式 main、資料、Publisher、合併、部署、發布不變。Owner：另行明確核准。 |
+| R11 | #8 既有 Writer／雙 Agent 試行（對照 Owner GOV04–06 量測）；唯一 Writer 時槽、工程 Draft／CI／Checkpoint、雙 Agent 驗證 | 用原有分母計實質交付、跨輪可證明續作、24 小時可靠性；排程、Owner 指派、零交付、合法阻塞與 UNKNOWN 分列。 | 可靠性未結案；18:02／19:02 只是真正驗證／追溯，不算 Source/Test、Commit 或發布；保留 20:02 零交付及所有歷史失敗，不回填、不增 Writer。Owner：無。 |
+| R12 | #8 既有營運治理／#247、#249；Adapter、Parser、Ledger、QA、LKG／Rollback | R02／R10 視適用；維護合法來源、完整性、效能、版本與已驗復原，不放寬來源限定或重複扣取。 | 部分既有候選證據；週期性擷取、擴權、額外費用與正式發布均未核准。Owner：必要且可明確界定的變更才請核准。 |
+
+- **18:02 離線 RED，不是正式站事故。** #249 `initFormalFeedOnce`（HTML L747–797）接受舊的有效 JSON 並取代較新清單。#249 同版 JS L415–429／L521–540 的本機日期下限若套用在正式資料，也會錯擋合法移除後日期較小或有效空清單；`scraped_at`、請求次序、未綁位元組的遙測不能代替版本。
+- **19:02 既有讀回證據，不是新匯出。** #247 V203 以同一 lineage 核對選取摘要；Rollback／重選 generation 0→1→2（Core L5655、L5717–5754，既有 Test L6464–6520 保留不重跑）。現有 Core L5757–5798 只回版本／摘要，未把選取綁到完整候選 JSON 位元組；不是正式 Pages generation。不能靠更換 exporter、來源或日期規則解決。
+- **CURRENT／NEXT（唯一）：V3-G01／R02。** 優先整合已核准的同一手機正式入口與唯讀證據，把可信 UTC、完整歷史耗用和獨立最新證據綁在同一筆不出站驗收；缺件誠實 HOLD。不重驗 R01 已 PASS；R05 在既有禁區之外方可續作，R03 只做合法端點與授權準備。維持 NEVER_RERUN、NOT_ACTIVE、HARD_HOLD_NO_PUBLICATION；無正式來源 GET／Claim、資料修改、付費服務或對外支援申請。
