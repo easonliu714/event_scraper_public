@@ -2239,6 +2239,11 @@ def main():
                            help="Verify a synthetic Termux PENDING against an independently pinned backup")
     open_data.add_argument("--open-data-mobile-readiness", action="store_true",
                            help="Read-only existing Phone Lab and optional pinned V3 signed rehearsal evidence")
+    open_data.add_argument("--open-data-mobile-r02-preclaim", action="store_true",
+                           help="Read-only HOLD report from a separately retained closed V3 SQLite copy")
+    ap.add_argument("--r02-ledger-sha256", help="Expected SHA256 of the separately retained closed copy")
+    ap.add_argument("--r02-ledger-id", help="Expected V3 ledger identifier")
+    ap.add_argument("--r02-history-sha256", help="Expected pinned historical-consumption SHA256")
     ap.add_argument("--mobile-readiness-packet", type=Path)
     ap.add_argument("--mobile-readiness-packet-sha256")
     ap.add_argument("--mobile-readiness-ledger", type=Path)
@@ -2293,6 +2298,19 @@ def main():
     ap.add_argument("--previous-sha256", default=None,
                     help="Exact SHA256 of previous isolated plan.json")
     args = ap.parse_args()
+    r02_options = ("r02_ledger_sha256", "r02_ledger_id", "r02_history_sha256")
+    if args.open_data_mobile_r02_preclaim:
+        only = {"input", "open_data_mobile_r02_preclaim", *r02_options}
+        if not all(getattr(args, name) is not None for name in r02_options) or any(
+                name not in only and value is not None and value is not False
+                for name, value in vars(args).items()):
+            ap.error("R02 preclaim takes only a closed copy and its three pins; stdout only")
+        result = review_mobile_r02_preclaim_copy(
+            args.input, args.r02_ledger_sha256, args.r02_ledger_id, args.r02_history_sha256)
+        print(json.dumps(result, sort_keys=True))
+        return 2 if result["evidence_rejected"] else 0
+    if any(getattr(args, name) is not None for name in r02_options):
+        ap.error("R02 preclaim pins require --open-data-mobile-r02-preclaim")
     selector_args=(args.mobile_catalog_selection_action,args.mobile_catalog_selection_pin)
     if args.open_data_mobile_catalog_selection!=all(v is not None for v in selector_args) or (
             not args.open_data_mobile_catalog_selection and any(v is not None for v in selector_args)):
@@ -4726,6 +4744,93 @@ def _mobile_rehearsal_revision(db, expected_ledger_id, expected_history_pin):
     _gov_od_require(len(rows) <= 4096,"OD_MOBILE_REHEARSAL_LEDGER_HOLD")
     return _gov_od_hash(["EVENTRADAR_V3_MOBILE_REHEARSAL_REVISION",meta,expected_history_pin,rows]), (
             rows[-1] if rows else None)
+
+
+def read_mobile_r02_preclaim_snapshot(db, expected_ledger_id, expected_history_pin):
+    """Collect local R02 intake evidence; never attest freshness, device or custody.
+
+    Caller owns the closed/pinned attachment or existing read-only connection.
+    The operation never reserves an intent and refuses a caller's live transaction.
+    """
+    require = _gov_od_require
+    require(not db.in_transaction
+            and db.execute("PRAGMA query_only").fetchone() == (1,)
+            and db.execute("PRAGMA trusted_schema").fetchone() == (0,),
+            "R02_READ_ONLY_CONNECTION_REQUIRED_HOLD")
+    db.execute("BEGIN")
+    try:
+        require(all(row[1] in ("main", "temp") for row in db.execute("PRAGMA database_list"))
+                and db.execute("SELECT 1 FROM temp.sqlite_schema LIMIT 1").fetchone() is None,
+                "R02_SINGLE_MAIN_DATABASE_REQUIRED_HOLD")
+        names = db.execute(
+            "SELECT name FROM main.sqlite_schema WHERE type='table' AND rootpage>0 "
+            "AND name IN ('meta','retired_history','intents') ORDER BY name"
+        ).fetchall()
+        require(names == [("intents",), ("meta",), ("retired_history",)],
+                "R02_LEDGER_SCHEMA_HOLD")
+        require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)],
+                "R02_SQLITE_INTEGRITY_HOLD")
+        revision, _ = _mobile_rehearsal_revision(db, expected_ledger_id, expected_history_pin)
+        total, pending = db.execute(
+            "SELECT count(*), count(CASE WHEN completed_upper IS NULL THEN 1 END) FROM intents"
+        ).fetchone()
+        # A restored or damaged row cannot look closed because just one cell is non-null.
+        for opened, closed, receipt, proceed in db.execute(
+                "SELECT possible_upper, completed_upper, receipt, proceed FROM intents"):
+            require((closed is None and receipt is None and proceed is None)
+                    or (type(opened) is int and type(closed) is int and closed >= opened
+                        and _gov_od_digest(receipt) and type(proceed) is int and proceed in (0, 1)),
+                    "R02_INTENT_RECEIPT_INCONSISTENT_HOLD")
+        return {"kind": "EVENTRADAR_R02_LOCAL_PREFLIGHT_EVIDENCE_V1",
+                "result": "HOLD", "pilot": "NOT_ACTIVE", "production_authority": False,
+                "ledger_revision_sha256": revision, "history_sha256": expected_history_pin,
+                "intent_count": total, "pending_count": pending,
+                "next_requirement": ("PENDING_DISPOSITION_REQUIRED" if pending else
+                                     "SAME_SESSION_DEVICE_UTC_HISTORY_AND_CUSTODY_REQUIRED")}
+    finally:
+        db.execute("ROLLBACK")
+
+
+def review_mobile_r02_preclaim_copy(ledger_copy, expected_blob_sha256, expected_ledger_id,
+                                  expected_history_pin):
+    """Observe only an already retained closed copy; never attest the live mobile ledger."""
+    import tempfile
+
+    report = {"kind": "EVENTRADAR_R02_LOCAL_PREFLIGHT_EVIDENCE_V1", "result": "HOLD",
+              "pilot": "NOT_ACTIVE", "production_authority": False, "native_get": 0,
+              "source_claims": 0, "published_delta": 0, "evidence_rejected": True}
+    if not all(_gov_od_digest(pin) for pin in (expected_blob_sha256, expected_ledger_id,
+                                               expected_history_pin)):
+        return {**report, "next_requirement": "R02_VALID_RETAINED_COPY_PINS_REQUIRED"}
+    ledger_copy = Path(ledger_copy).absolute()
+    sidecars = [ledger_copy.with_name(ledger_copy.name + suffix)
+                for suffix in ("-wal", "-shm", "-journal")]
+    if any(os.path.lexists(path) for path in sidecars):
+        return {**report, "next_requirement": "R02_CLOSED_COPY_WITHOUT_SIDECARS_REQUIRED"}
+    try:
+        ledger_bytes = _mobile_export_bytes(ledger_copy)
+    except (OSError, ValueError, RuntimeError):
+        return {**report, "next_requirement": "R02_READABLE_PRIVATE_CLOSED_COPY_REQUIRED"}
+    if any(os.path.lexists(path) for path in sidecars):
+        return {**report, "next_requirement": "R02_CLOSED_COPY_WITHOUT_SIDECARS_REQUIRED"}
+    if _mobile_export_sha(ledger_bytes) != expected_blob_sha256:
+        return {**report, "next_requirement": "R02_RETAINED_COPY_DIGEST_MISMATCH"}
+    try:
+        # Stage only the verified evidence image, never open its original path with SQLite.
+        with tempfile.TemporaryDirectory(prefix="er-r02-preclaim-") as work:
+            staged = Path(work).resolve() / "ledger.db"
+            with os.fdopen(os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+                stream.write(ledger_bytes)
+            with contextlib.closing(sqlite3.connect(staged.as_uri() + "?mode=ro&immutable=1",
+                                                    uri=True, timeout=0)) as db:
+                db.execute("PRAGMA trusted_schema=OFF")
+                db.execute("PRAGMA query_only=ON")
+                snapshot = read_mobile_r02_preclaim_snapshot(db, expected_ledger_id,
+                                                               expected_history_pin)
+    except (OSError, sqlite3.Error, ValueError, TypeError, RuntimeError):
+        return {**report, "next_requirement": "R02_RECHECK_LEDGER_SCHEMA_ID_HISTORY_OR_RECEIPTS"}
+    return {**report, **snapshot, "evidence_rejected": False,
+            "retained_copy_sha256": expected_blob_sha256}
 
 
 def _mobile_device_proof(pending, evidence, expected_key_sha256):

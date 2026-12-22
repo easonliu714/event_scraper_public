@@ -6551,3 +6551,213 @@ runpy.run_module("scripts.p30_multisource_review_lkg",run_name="__main__")
                 self.assertEqual(history()[2],[(1,intended_head)])
                 self.assertEqual((len(history()[0]),len(history()[1])),
                                  (len(before_close_fault[0])+1,len(before_close_fault[1])+1))
+
+
+class TestMobileR02PreclaimSnapshot(unittest.TestCase):
+    @staticmethod
+    def new_snapshot():
+        import sqlite3
+
+        db = sqlite3.connect(":memory:", autocommit=True)
+        db.executescript("""
+            PRAGMA user_version=3;
+            CREATE TABLE meta(singleton INTEGER PRIMARY KEY, ledger_id TEXT NOT NULL,
+                              activation_pin TEXT NOT NULL, root_pin TEXT NOT NULL);
+            CREATE TABLE retired_history(id INTEGER PRIMARY KEY, payload BLOB NOT NULL);
+            CREATE TABLE intents(serial INTEGER PRIMARY KEY, dataset TEXT, seq INTEGER,
+                manifest_pin TEXT, session TEXT, role TEXT, host TEXT, url TEXT,
+                possible_upper INTEGER, min_gap INTEGER, completed_upper INTEGER,
+                receipt TEXT, proceed INTEGER, selected_id_sha256 TEXT, retry_after_upper INTEGER);
+        """)
+        history = json.dumps({"kind": "EVENTRADAR_OD_HISTORY_V1", "entries": [
+            {"dataset": dataset, "aliases": [], "host": host, "count": count,
+             "upper": 200, "receipt": None if host is None else "a"*64}
+            for dataset, host, count in (("tainex", None, None),
+                                         ("7778", "media.taiwan.net.tw", 1),
+                                         ("123038", "data.ntpc.gov.tw", 1))
+        ]}).encode()
+        db.execute("INSERT INTO meta VALUES(1,?,?,?)", ("b"*64, "c"*64, "d"*64))
+        db.execute("INSERT INTO retired_history VALUES(1,?)", (history,))
+        return db, hashlib.sha256(history).hexdigest()
+
+    @staticmethod
+    def lock_read(db):
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA query_only=ON")
+
+    def test_preclaim_empty_and_repeated_readback_never_activate_or_write(self):
+        from scripts.p30_multisource_review_lkg import read_mobile_r02_preclaim_snapshot
+
+        db, pin = self.new_snapshot()
+        self.addCleanup(db.close)
+        with self.assertRaisesRegex(ValueError, "R02_READ_ONLY_CONNECTION_REQUIRED_HOLD"):
+            read_mobile_r02_preclaim_snapshot(db, "b"*64, pin)
+        self.lock_read(db)
+        before = db.serialize()
+        for _ in range(2):
+            report = read_mobile_r02_preclaim_snapshot(db, "b"*64, pin)
+            self.assertEqual((report["result"], report["pilot"], report["pending_count"]),
+                             ("HOLD", "NOT_ACTIVE", 0))
+            self.assertIs(report["production_authority"], False)
+            self.assertFalse(db.in_transaction)
+        with self.assertRaisesRegex(ValueError, "OD_HISTORY_PIN_HOLD"):
+            read_mobile_r02_preclaim_snapshot(db, "b"*64, "e"*64)
+        self.assertFalse(db.in_transaction)
+        self.assertEqual(db.serialize(), before)
+
+    def test_preexisting_read_transaction_is_not_owned_by_intake(self):
+        from scripts.p30_multisource_review_lkg import read_mobile_r02_preclaim_snapshot
+
+        db, pin = self.new_snapshot()
+        self.addCleanup(db.close)
+        self.lock_read(db)
+        db.execute("BEGIN")
+        with self.assertRaisesRegex(ValueError, "R02_READ_ONLY_CONNECTION_REQUIRED_HOLD"):
+            read_mobile_r02_preclaim_snapshot(db, "b"*64, pin)
+        self.assertTrue(db.in_transaction)
+
+    def test_earlier_pending_is_retained_even_if_last_row_is_completed(self):
+        from scripts.p30_multisource_review_lkg import read_mobile_r02_preclaim_snapshot
+
+        db, pin = self.new_snapshot()
+        self.addCleanup(db.close)
+        db.execute("INSERT INTO intents(serial,possible_upper) VALUES(1,100)")
+        db.execute("INSERT INTO intents(serial,possible_upper,completed_upper,receipt,proceed) "
+                   "VALUES(2,101,103,?,0)", ("a"*64,))
+        self.lock_read(db)
+        before = db.serialize()
+        report = read_mobile_r02_preclaim_snapshot(db, "b"*64, pin)
+        self.assertEqual((report["intent_count"], report["pending_count"],
+                          report["next_requirement"]), (2, 1, "PENDING_DISPOSITION_REQUIRED"))
+        self.assertFalse(db.in_transaction)
+        self.assertEqual(db.serialize(), before)
+
+    def test_temp_shadow_attached_shadow_missing_table_and_false_completion_hold(self):
+        from scripts.p30_multisource_review_lkg import read_mobile_r02_preclaim_snapshot
+
+        scenarios = (
+            ("CREATE TEMP TABLE intents(v INT)", "R02_SINGLE_MAIN_DATABASE_REQUIRED_HOLD"),
+            ("ATTACH DATABASE ':memory:' AS extra; DROP TABLE intents; "
+             "CREATE TABLE extra.intents(v INT)", "R02_SINGLE_MAIN_DATABASE_REQUIRED_HOLD"),
+            ("DROP TABLE retired_history", "R02_LEDGER_SCHEMA_HOLD"),
+            ("INSERT INTO intents(serial,possible_upper,completed_upper) VALUES(1,10,20)",
+             "R02_INTENT_RECEIPT_INCONSISTENT_HOLD"),
+        )
+        for sql, expected in scenarios:
+            with self.subTest(expected=expected, sql=sql):
+                db, pin = self.new_snapshot()
+                self.addCleanup(db.close)
+                db.executescript(sql)
+                self.lock_read(db)
+                before = db.serialize()
+                with self.assertRaisesRegex(ValueError, expected):
+                    read_mobile_r02_preclaim_snapshot(db, "b"*64, pin)
+                self.assertFalse(db.in_transaction)
+                self.assertEqual(db.serialize(), before)
+
+    @staticmethod
+    def run_preclaim_cli(snapshot, blob_sha256, ledger_id, history_sha256, *extra):
+        import subprocess
+        import sys
+
+        root = Path(__file__).resolve().parents[2]
+        return subprocess.run(
+            [sys.executable, "-m", "scripts.p30_multisource_review_lkg",
+             "--open-data-mobile-r02-preclaim", "--input", str(snapshot),
+             "--r02-ledger-sha256", blob_sha256, "--r02-ledger-id", ledger_id,
+             "--r02-history-sha256", history_sha256, *extra],
+            cwd=root, capture_output=True, text=True, timeout=15)
+
+    def make_cli_snapshot(self):
+        import contextlib
+        import sqlite3
+
+        work = tempfile.TemporaryDirectory(prefix="eventradar-r02-cli-test-")
+        self.addCleanup(work.cleanup)
+        db, history_pin = self.new_snapshot()
+        self.addCleanup(db.close)
+        db.execute("INSERT INTO intents(serial,possible_upper,url) VALUES(1,100,?)",
+                   ("https://private.example/never-output",))
+        db.execute("INSERT INTO intents(serial,possible_upper,completed_upper,receipt,proceed) "
+                   "VALUES(2,101,103,?,0)", ("a"*64,))
+        snapshot = Path(work.name) / "already-retained-ledger.db"
+        with contextlib.closing(sqlite3.connect(snapshot)) as out:
+            db.backup(out)
+            self.assertEqual(out.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+        snapshot.chmod(0o600)
+        self.assertEqual(tuple(snapshot.parent.iterdir()), (snapshot,))
+        original = snapshot.read_bytes()
+        self.assertEqual(original[18:20], b"\x02\x02")
+        return snapshot, original, history_pin
+
+    def test_cli_closed_wal_copy_reports_pending_without_claim_or_mutation(self):
+        snapshot, original, history_pin = self.make_cli_snapshot()
+        blob_pin = hashlib.sha256(original).hexdigest()
+        p = self.run_preclaim_cli(snapshot, blob_pin, "b"*64, history_pin)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stderr, "")
+        self.assertNotIn(str(snapshot), p.stdout)
+        self.assertNotIn("private.example", p.stdout)
+        r = json.loads(p.stdout)
+        self.assertEqual((r["result"], r["pilot"], r["pending_count"], r["intent_count"]),
+                         ("HOLD", "NOT_ACTIVE", 1, 2))
+        self.assertIs(r["production_authority"], False)
+        self.assertIs(r["evidence_rejected"], False)
+        self.assertEqual(r["retained_copy_sha256"], blob_pin)
+        self.assertEqual(r["source_claims"], r["native_get"], r["published_delta"])
+        self.assertEqual(r["source_claims"], 0)
+        self.assertEqual(snapshot.read_bytes(), original)
+        self.assertEqual(tuple(snapshot.parent.iterdir()), (snapshot,))
+
+    def test_cli_wrong_copy_pins_or_sidecars_never_emit_evidence(self):
+        snapshot, original, history_pin = self.make_cli_snapshot()
+        blob_pin = hashlib.sha256(original).hexdigest()
+        cases = (
+            ("z"*64, "b"*64, history_pin, None, "R02_VALID_RETAINED_COPY_PINS_REQUIRED"),
+            ("f"*64, "b"*64, history_pin, None, "R02_RETAINED_COPY_DIGEST_MISMATCH"),
+            (blob_pin, "f"*64, history_pin, None, "R02_RECHECK_LEDGER_SCHEMA_ID_HISTORY_OR_RECEIPTS"),
+            (blob_pin, "b"*64, "e"*64, None, "R02_RECHECK_LEDGER_SCHEMA_ID_HISTORY_OR_RECEIPTS"),
+            (blob_pin, "b"*64, history_pin, "-wal", "R02_CLOSED_COPY_WITHOUT_SIDECARS_REQUIRED"),
+            (blob_pin, "b"*64, history_pin, "-shm", "R02_CLOSED_COPY_WITHOUT_SIDECARS_REQUIRED"),
+            (blob_pin, "b"*64, history_pin, "-journal", "R02_CLOSED_COPY_WITHOUT_SIDECARS_REQUIRED"),
+        )
+        for digest, identity, history, suffix, expected in cases:
+            with self.subTest(suffix=suffix, expected=expected):
+                sidecar = snapshot.with_name(snapshot.name + suffix) if suffix else None
+                if sidecar is not None:
+                    sidecar.touch()
+                try:
+                    p = self.run_preclaim_cli(snapshot, digest, identity, history)
+                    self.assertEqual(p.returncode, 2, p.stderr)
+                    self.assertEqual(p.stderr, "")
+                    self.assertNotIn(str(snapshot), p.stdout)
+                    r = json.loads(p.stdout)
+                    self.assertEqual(r["next_requirement"], expected)
+                    self.assertTrue(r["evidence_rejected"])
+                    self.assertFalse(r["production_authority"])
+                    self.assertNotIn("ledger_revision_sha256", r)
+                    if sidecar is not None:
+                        self.assertTrue(sidecar.is_file())
+                    self.assertEqual(snapshot.read_bytes(), original)
+                finally:
+                    if sidecar is not None:
+                        sidecar.unlink()
+
+    def test_cli_refuses_nonprivate_symlink_and_output_or_second_mode(self):
+        snapshot, original, history_pin = self.make_cli_snapshot()
+        digest = hashlib.sha256(original).hexdigest()
+        alias = snapshot.with_name("alias.db")
+        alias.symlink_to(snapshot)
+        outfile = snapshot.with_name("not-created.json")
+        p = self.run_preclaim_cli(alias, digest, "b"*64, history_pin)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["next_requirement"],
+                         "R02_READABLE_PRIVATE_CLOSED_COPY_REQUIRED")
+        for args in (("--output", str(outfile)), ("--open-data-mobile-readiness",),
+                     ("--open-data-list-only",)):
+            with self.subTest(args=args):
+                p = self.run_preclaim_cli(snapshot, digest, "b"*64, history_pin, *args)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertEqual(p.stdout, "")
+        self.assertFalse(outfile.exists())
+        self.assertEqual(snapshot.read_bytes(), original)
