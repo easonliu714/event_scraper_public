@@ -6055,3 +6055,9 @@ Owner 本次更新的是既有 V3 Roadmap 的排序與驗收對照，不另立 G
 - 會話前保留可獨立核對的 UTC 證據；同開機同會話只以 BOOTTIME 間隔保守推估時限。這不是獨立簽章時間證明，也不能完整偵測未申報整機靜默回滾。異常停止，復原須獨立核對、完成歷史與最新狀態確認及必要 Owner 正式核准；隔離候選不能解除既有事故鎖定、授予 GET、消耗權限或代替可信 UTC。
 - 正式帳本及必要復原交易才需保存並由獨立環境唯讀核對收據，不提高日常保存頻率、不新增憑證服務或 Owner 例行工作。既有私有 Drive 位置未寫入；其版本與權限對靜默回滾的限制不變。尚未建立最新可查帳本、完整歷史耗用與可信時間同一交易之正式證據。
 - 以 06:02 與 07:02 隔離 V2 正確性修補為前置，獨立驗證純合成、不出站的單手機整合候選；五項 TPAC 候選保持原驗收範圍並與 R02 授權分列。此為政策補充及隔離證據，不宣告正式手機、資料來源或發布驗收。維持 NEVER_RERUN、NOT_ACTIVE、HARD_HOLD_NO_PUBLICATION；無正式 GET／Claim、試行啟用、發布或部署。
+
+### 2026-12-22 12:04（臺灣）Owner 直交辦｜R06／R07 Draft 交付
+- [Draft #249](https://github.com/easonliu714/event_scraper_public/pull/249) exact `f98affbf49dfe071a02a699746582954d01dd588`（唯一父 `302662a3566a13de4d27e90e826cc2f9fe327373`）；只更新 `docs/index.html`、`docs/pwa-freshness.js`、`tests/p30/test_pwa_readonly_freshness.js`，未變更正式資料、狀態、擷取器或 Workflow。
+- R06：同網址未轉址的 HTTP 503 僅在既有離線殼通過版本與內容核對時回退；無有效離線殼保留原 503，拒絕／限速不掩蓋、無重試或額外快取寫入。R07：活動更新後已選但消失的來源／類別保留為可清除的零筆條件，不自動放寬；類別文字跳脫，以受限索引的既有容器按鈕操作。
+- v30 完整既有 Source Groups 本機預驗失敗（區域回歸替身無 `document.createElement`），未推送；v31 不放寬測試或 CI，A/V 分別 28 個 freshness 通過標記、17 案 provenance 及既有 Source Groups 通過。[自然 exact-head CI 50969410127](https://github.com/easonliu714/event_scraper_public/actions/runs/50969410127) attempt 1 SUCCESS，job `157350850245`，artifact `17509422793` 僅核對中繼資料；其他八個同 HEAD runs SKIPPED。
+- 保持 Draft，非 Android／瀏覽器實機驗收、正式資料放行或發布；無新增來源 GET／Claim、手動 CI 重跑、部署或 main 變更。12:04 Owner 直交辦不計入定時工程，維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
