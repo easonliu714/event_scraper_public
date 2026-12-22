@@ -2976,7 +2976,7 @@ class ArchivedFieldCandidateCliIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             archive = root / "_isolated_archive_replay"
-            archive.mkdir()
+            (archive / "_isolated_review" / "tpac").mkdir(parents=True)
             old_inventory = {"kind": "TPAC_DUAL_CATALOG_PENDING_DETAIL_V1", "items": {}}
             current_inventory = {"kind": "TPAC_DUAL_CATALOG_PENDING_DETAIL_V1", "items": {}}
             identity = "tpac:program:2040"
@@ -3029,6 +3029,69 @@ class ArchivedFieldCandidateCliIntegrationTests(unittest.TestCase):
                           "--commit-archive-field-candidates"])
                 with self.assertRaisesRegex(ValueError, "MODE_HOLD"):
                     main(["--repo-root", str(root), "--candidate-expected-sha", prior_sha])
+
+
+    def test_archive_cli_rejects_inventory_advance_after_delta_and_accepts_repin(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from scripts import p30_tpac_multi_event_refresh as core
+
+        def document(attempts):
+            return {"kind": core.INVENTORY_KIND, "items": {"tpac:program:2040": {
+                "source_event_id": "2040", "source_namespace": "program",
+                "detail_url": core.ROOT + "/2040", "list_url": core.ROOT,
+                "status": "PENDING_DETAIL_BUDGET", "attempts": attempts}}}
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            archive = root / "_isolated_archive_replay"
+            first = core.write_detail_inventory(document(0), archive)["sha256"]
+            current = core.write_detail_inventory(document(1), archive, first)["sha256"]
+            target = archive / "field_candidate_lkg.json"
+            args = ["--repo-root", td, "--export-archive-fields",
+                    "--expected-sha", current, "--diff-prior-archive-sha", first,
+                    "--commit-archive-field-candidates"]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(core.main(args), 0)
+            original = target.read_bytes()
+            args.extend(["--candidate-expected-sha", hashlib.sha256(original).hexdigest()])
+            build = core.build_archived_field_candidate_delta
+
+            def build_then_advance(prior, current_ledger):
+                delta = build(prior, current_ledger)
+                self.assertEqual(delta["current_inventory_sha256"], current)
+                core.write_detail_inventory(document(2), archive, current)
+                return delta
+
+            with (patch.object(core, "build_archived_field_candidate_delta",
+                               side_effect=build_then_advance),
+                  redirect_stdout(io.StringIO())):
+                with self.assertRaisesRegex(ValueError, "TPAC_ARCHIVE_FIELD_EXPORT_CAS_HOLD"):
+                    core.main(args)
+            self.assertEqual(target.read_bytes(), original)
+            inventory, latest = core.load_detail_inventory(archive)
+            self.assertEqual(inventory, document(2))
+            self.assertNotEqual(latest, current)
+            args[4] = latest
+
+            # A second cooperating writer cannot advance the input across the
+            # actual output commit: the inventory lock is still held.
+            write = core.write_archived_field_candidate_snapshot
+
+            def commit_while_inventory_locked(delta, path, expected):
+                with self.assertRaisesRegex(ValueError, "TPAC_INVENTORY_CONCURRENT_WRITER_HOLD"):
+                    core.write_detail_inventory(document(3), archive, latest)
+                return write(delta, path, expected)
+
+            with (patch.object(core, "write_archived_field_candidate_snapshot",
+                               side_effect=commit_while_inventory_locked),
+                  redirect_stdout(io.StringIO())):
+                self.assertEqual(core.main(args), 0)
+            saved = json.loads(target.read_bytes())
+            self.assertEqual(saved["inventory_sha256"], latest)
+            self.assertEqual((saved["accepted_fields"], saved["published"]), (0, 0))
+            self.assertEqual(core.load_detail_inventory(archive), (document(2), latest))
 
 
 class ArchivedCandidateCurrentnessPersistenceTests(unittest.TestCase):

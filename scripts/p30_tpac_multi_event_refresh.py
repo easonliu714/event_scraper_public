@@ -1066,9 +1066,19 @@ def main(argv=None):
             prior_ledger = build_archived_field_review_export(prior_inventory, prior_sha)
             report = build_archived_field_candidate_delta(prior_ledger, report)
         if args.commit_archive_field_candidates:
-            # The existing isolated writer lock and CAS are the sole writer path.
-            committed = write_archived_field_candidate_snapshot(
-                report, args.repo_root, args.candidate_expected_sha)
+            # Keep the delta's existing input pin valid until the output CAS
+            # lands. If both locks are needed, acquire inventory before candidate.
+            inventory_review = archive_root / "_isolated_review"
+            inventory_folder = inventory_review / "tpac"
+            if any(path.is_symlink() for path in (archive_root, inventory_review, inventory_folder)):
+                raise ValueError("TPAC_ARCHIVE_ROOT_SYMLINK_HOLD")
+            with _isolated_writer_lock(inventory_folder / ".inventory.lock",
+                                       "TPAC_INVENTORY_CONCURRENT_WRITER_HOLD"):
+                _, commit_inventory_sha = load_detail_inventory(archive_root)
+                if commit_inventory_sha != actual_sha:
+                    raise ValueError("TPAC_ARCHIVE_FIELD_EXPORT_CAS_HOLD")
+                committed = write_archived_field_candidate_snapshot(
+                    report, args.repo_root, args.candidate_expected_sha)
             print(json.dumps({"result": committed, "delta": report},
                              ensure_ascii=False, sort_keys=True))
             return 0
