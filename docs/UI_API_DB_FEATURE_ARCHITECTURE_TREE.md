@@ -10846,3 +10846,9 @@ Owner 本次更新的是既有 V3 Roadmap 的排序與驗收對照，不另立 G
 - R06：同網址未轉址的 HTTP 503 僅在既有離線殼通過版本與內容核對時回退；無有效離線殼保留原 503，拒絕／限速不掩蓋、無重試或額外快取寫入。R07：活動更新後已選但消失的來源／類別保留為可清除的零筆條件，不自動放寬；類別文字跳脫，以受限索引的既有容器按鈕操作。
 - v30 完整既有 Source Groups 本機預驗失敗（區域回歸替身無 `document.createElement`），未推送；v31 不放寬測試或 CI，A/V 分別 28 個 freshness 通過標記、17 案 provenance 及既有 Source Groups 通過。[自然 exact-head CI 50969410127](https://github.com/easonliu714/event_scraper_public/actions/runs/50969410127) attempt 1 SUCCESS，job `157350850245`，artifact `17509422793` 僅核對中繼資料；其他八個同 HEAD runs SKIPPED。
 - 保持 Draft，非 Android／瀏覽器實機驗收、正式資料放行或發布；無新增來源 GET／Claim、手動 CI 重跑、部署或 main 變更。12:04 Owner 直交辦不計入定時工程，維持 NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION。
+
+### 2026-12-22 14:02（臺灣）定時工程｜R02 封存帳本唯讀核對
+- [Draft #247](https://github.com/easonliu714/event_scraper_public/pull/247) exact `0756c49f86287960e5bd4e5e4d5492bc71d5eaab`，唯一父 `ff67ea9bd05fdb7bfca813861405a85f6f659d68`；只改 `scripts/p30_multisource_review_lkg.py` 與 `tests/p30/test_p30_multisource_review_lkg.py`，不改 Workflow、正式資料或既有擷取入口。
+- 唯讀命令 `--open-data-mobile-r02-preclaim` 僅接受已另行保存的私有 0600 封存副本及三項獨立預期值：副本 SHA-256、歷史 SHA-256、帳本識別。副本不符、附帶 WAL／SHM／journal、SQLite 異常或不一致收據即拒絕；同一快照可核對較早 PENDING，即使最新一筆已結案。報告只輸出必要摘要，以 HOLD／NOT_ACTIVE 結束；不開啟手機正式帳本，也不呼叫寫入入口。
+- [自然 exact-head CI 50986910045](https://github.com/easonliu714/event_scraper_public/actions/runs/50986910045) attempt 1 SUCCESS，job `157407989347`；A/B 獨立複驗 200 項及兩項 restart 產物雜湊，artifact `17517570131` 僅查中繼資料，非 Android 實機或正式保管收據。
+- R02 CURRENT／NEXT_ACTION：在同一准入工作階段核對指定手機、可信 UTC／BOOTTIME、已耗用授權／滑動額度及歷史 PENDING、獨立保存的最新／前版收據。證據未完整即 HOLD；NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變，無正式 GET、Claim、試行、Drive 寫入、部署或發布。
