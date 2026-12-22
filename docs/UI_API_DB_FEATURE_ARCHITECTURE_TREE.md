@@ -10852,3 +10852,8 @@ Owner 本次更新的是既有 V3 Roadmap 的排序與驗收對照，不另立 G
 - 唯讀命令 `--open-data-mobile-r02-preclaim` 僅接受已另行保存的私有 0600 封存副本及三項獨立預期值：副本 SHA-256、歷史 SHA-256、帳本識別。副本不符、附帶 WAL／SHM／journal、SQLite 異常或不一致收據即拒絕；同一快照可核對較早 PENDING，即使最新一筆已結案。報告只輸出必要摘要，以 HOLD／NOT_ACTIVE 結束；不開啟手機正式帳本，也不呼叫寫入入口。
 - [自然 exact-head CI 50986910045](https://github.com/easonliu714/event_scraper_public/actions/runs/50986910045) attempt 1 SUCCESS，job `157407989347`；A/B 獨立複驗 200 項及兩項 restart 產物雜湊，artifact `17517570131` 僅查中繼資料，非 Android 實機或正式保管收據。
 - R02 CURRENT／NEXT_ACTION：在同一准入工作階段核對指定手機、可信 UTC／BOOTTIME、已耗用授權／滑動額度及歷史 PENDING、獨立保存的最新／前版收據。證據未完整即 HOLD；NEVER_RERUN／NOT_ACTIVE／HARD_HOLD_NO_PUBLICATION 不變，無正式 GET、Claim、試行、Drive 寫入、部署或發布。
+
+### 2026-12-22 18:02（臺北）｜#243 離線欄位候選：綁定既有庫存版本
+- 排程工程 #243 `add7cf39f166960d687c364ab08662c310ab18ba`：提交離線欄位候選前，以既有庫存鎖重讀並核對原 SHA-256，在鎖內完成候選 CAS。庫存已前進則維持原候選；重新核對正確版本後才可提交。實體離線測試重現舊版交錯覆寫並驗證修正；不以事件日期、請求時間或任意序號判定來源版本。
+- [精確自然 CI 51030312100／Job 157552364348](https://github.com/easonliu714/event_scraper_public/actions/runs/51030312100/job/157552364348)：Python 257 項通過，整體 **FAILURE**。第一個失敗步驟為下載歷史 Run 42491637804 的原件 Artifact 13621717373；後續原件重播與本輪 Artifact 上傳均跳過，未產生新 Artifact。歷史發佈保留期已過；未證明移除原因。既有衍生資料不是原件。僅可循已核准途徑核對合法保存的確切原件；不重送來源 GET、不重跑 CI、不更改工作流程。
+- **CURRENT：R02 指定手機正式准入 HOLD／NOT_ACTIVE**。既有封存副本的本機唯讀檢查不等於准入，仍待同一工作階段的手機、UTC／BOOTTIME、適用歷史耗用及獨立保管收據。R03 僅有官方目錄資料，正式擷取待獨立授權；R05 尚未把 ERC2 選取版本綁定實際 JSON 位元組。正式資料、主線及發布不變；維持 NEVER_RERUN、HARD_HOLD_NO_PUBLICATION，不啟用試行與 Claim。
