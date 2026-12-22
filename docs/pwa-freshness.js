@@ -1106,9 +1106,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-28";
-  const htmlSha = "cd334bd46c323c1372c33d92bc3f445c11d0d635f305d6c23fce36d0ca141774";
-  const jsSha = "362543db7f435bbb3c3fd21ff53ed77de7df6b317bf5af00ebec263c797a8171";
+  const version = "ER-V3-G04-31";
+  const htmlSha = "ceaf0be45a15486c8c7ca2da78972f55e386eef922430db7e0df7e5aa64243f7";
+  const jsSha = "6cfa0b964f0b4c3eda498713963f20d5d4b4f34bbdffdb4f8fe2584621ec644f";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1135,7 +1135,10 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-22','pwa-freshness.js?v3_offline_worker=ER-V3-G04-23','pwa-freshness.js?v3_offline_worker=ER-V3-G04-24',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-25',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-26',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-27'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-27',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-28',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-29',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-30'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
@@ -1253,7 +1256,15 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
       const r=event.request;
       if (r.method!=="GET") return;
       if (r.mode==="navigate" && (r.url===scope.href || r.url===index)) {
-        event.respondWith(sw.fetch(r,{cache:"no-store"}).catch(()=>saved("html")));
+        event.respondWith(sw.fetch(r,{cache:"no-store"}).then(async response=>{
+          // A same-URL maintenance response must not strand an existing
+          // pinned offline shell. Never mask a redirect or access denial.
+          if (response.status===503 && !response.redirected && response.url===r.url) {
+            const fallback=await saved("html");
+            if (fallback.type!=="error") return fallback;
+          }
+          return response;
+        },()=>saved("html")));
       } else if (r.destination==="script" && r.url===cachedScript) {
         // The recovered HTML always gets its own matching JS, even if the
         // network reconnects between the navigation and its script request.

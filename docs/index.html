@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-28">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-31">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -44,6 +44,7 @@
         .chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
         .chip.active span { opacity: 1; color: #fff; }
         /* 可觸控、可鍵盤操作的來源標籤，沿用既有 chip 外觀。 */
+        .category-chip { color: var(--text); font-family: inherit; }
         .source-chip { color: var(--text); font-family: inherit; min-height: 36px; align-items: center; }
         
         .list-header { padding: 12px 16px; font-size: 0.9rem; color: #aaa; background: #121212; border-bottom: 1px solid #222; }
@@ -880,6 +881,40 @@
 
     // 本次修改：原單一平台 chips 改為售票／活動資訊與活動場地兩組。
     // 安全性：使用 text node，不將來源名稱拼接為 HTML 或內聯 onclick。
+    function formalFacetChip(key, label, count, classes) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = classes + (filters[key].has(label) ? ' active' : '');
+        chip.setAttribute('aria-pressed', String(filters[key].has(label)));
+        const countNode = document.createElement('span');
+        countNode.textContent = String(count);
+        chip.append(document.createTextNode(label + ' '), countNode);
+        chip.addEventListener('click', () => {
+            toggleFilter(key, label, chip);
+            chip.setAttribute('aria-pressed', String(filters[key].has(label)));
+            if (count === 0) renderChips();
+        });
+        return chip;
+    }
+
+    let formalCategoryFacets = [];
+    function escapeFormalFacetText(label) {
+        return label.replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
+    }
+
+    function onFormalCategoryClick(event) {
+        const chip = event.target.closest?.('button[data-formal-category]');
+        if (!chip || !event.currentTarget.contains(chip)) return;
+        const key = chip.dataset.formalCategory;
+        if (!/^(0|[1-9][0-9]*)$/.test(key)) return;
+        const facet = formalCategoryFacets[Number(key)];
+        if (!facet) return;
+        const [label, count] = facet;
+        toggleFilter('types', label, chip);
+        chip.setAttribute('aria-pressed', String(filters.types.has(label)));
+        if (count === 0) renderChips();
+    }
+
     function renderSourceChips() {
         const roots = {
             platform: document.getElementById('ticket-platform-chips'),
@@ -892,20 +927,11 @@
             const name = typeof event.platform === 'string' ? event.platform.trim() : '';
             if (name) counts.set(name, (counts.get(name) || 0) + 1);
         }
+        // A filter remains active after a refresh until explicitly cleared.
+        for (const name of filters.platforms) if (!counts.has(name)) counts.set(name, 0);
         const sorted = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-TW'));
         for (const [name, count] of sorted) {
-            const chip = document.createElement('button');
-            chip.type = 'button';
-            chip.className = 'chip source-chip' + (filters.platforms.has(name) ? ' active' : '');
-            chip.setAttribute('aria-pressed', String(filters.platforms.has(name)));
-            const countNode = document.createElement('span');
-            countNode.textContent = String(count);
-            chip.append(document.createTextNode(name + ' '), countNode);
-            chip.addEventListener('click', () => {
-                toggleFilter('platforms', name, chip);
-                chip.setAttribute('aria-pressed', String(filters.platforms.has(name)));
-            });
-            roots[sourceGroup(name)].append(chip);
+            roots[sourceGroup(name)].append(formalFacetChip('platforms', name, count, 'chip source-chip'));
         }
     }
 
@@ -936,14 +962,17 @@
         }).join('');
 
         // 3. 類別篩選 (Types)
-        const tStats = {}; 
-        allEvents.forEach(e => tStats[e.type] = (tStats[e.type]||0)+1);
-        document.getElementById('type-chips').innerHTML = Object.entries(tStats)
-            .sort((a,b) => b[1]-a[1])
-            .map(([k,v]) => {
-                const isActive = filters.types.has(k) ? 'active' : '';
-                return `<div class="chip ${isActive}" onclick="toggleFilter('types', '${k}', this)">${k} <span>${v}</span></div>`;
-            }).join('');
+        const counts = new Map();
+        for (const event of allEvents) {
+            const name = String(event.type);
+            counts.set(name, (counts.get(name) || 0) + 1);
+        }
+        for (const name of filters.types) if (!counts.has(name)) counts.set(name, 0);
+        formalCategoryFacets = [...counts].sort((a, b) => b[1] - a[1]);
+        document.getElementById('type-chips').innerHTML = formalCategoryFacets.map(([label, count], i) => {
+            const pressed = filters.types.has(label);
+            return `<button type="button" class="chip category-chip${pressed ? ' active' : ''}" data-formal-category="${i}" aria-pressed="${pressed}">${escapeFormalFacetText(label)} <span>${count}</span></button>`;
+        }).join('');
 
         updateStatusCounts();
     }
@@ -1245,6 +1274,7 @@
         document.getElementById('notify-status').textContent = `狀態: ${statusMap[p] || '此瀏覽器不支援通知'}`;
     }
 
+    document.getElementById('type-chips').addEventListener('click', onFormalCategoryClick);
     document.getElementById('v3-local-open').addEventListener('click', () => {
         if (candidateReviewActive) return;
         window.EventRadarV3Local?.activate(hasLoadedFormalFeed ? allEvents : null, formalCardPriceSummary, isCandidateOfficialUrl,

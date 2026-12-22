@@ -137,6 +137,52 @@ async function testFormalRefreshShapeContract(html) {
   console.log("PASS PUB_OD_02_INVALID_ROW_REFRESH_PRESERVES_LKG");
 }
 
+async function testFormalDisappearedFacetsCanBeCleared(html) {
+  const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
+  const row = (title, platform, type) => ({title,platform,type,
+    url:"https://example.invalid/"+title, scraped_at:"2026-12-20T01:00:00Z"});
+  const old=row("Older", "Fixture A", `展覽 <標示> & "試" '讀'`);
+  const oldCategoryHTML="展覽 &lt;標示&gt; &amp; &quot;試&quot; &#39;讀&#39;";
+  const available=row("Available", "Fixture B", "講座");
+  for (const [key, selector, selected] of [
+    ["platforms","ticket-platform-chips",old.platform],["types","type-chips",old.type]
+  ]) {
+    let feed=[old,available];
+    let reads=0;
+    const ui=browserContext(makeClock(),async()=>{ reads++; return response(feed); });
+    const doc=ui.context.document;
+    const create=doc.createElement;
+    doc.createElement=()=>Object.assign(create(),{classList:{toggle(){}}});
+    vm.runInContext(inline,ui.context);
+    await ui.context.init();
+    vm.runInContext('filters['+JSON.stringify(key)+'].add('+JSON.stringify(selected)+')',ui.context);
+    feed=[available];
+    await ui.context.init();
+    assert.equal(vm.runInContext('filteredEvents.length',ui.context),0,"selection must not silently broaden");
+    const root=doc.getElementById(selector);
+    if (key==="platforms") {
+      const unavailable=root.children.find(button=>button.children[0]?.textContent===selected+" ");
+      assert.ok(unavailable,"missing selected source still has an explicit clear control");
+      assert.equal(unavailable.children[1].textContent,"0");
+      unavailable.listeners.click();
+      assert.equal(root.children.some(button=>button.children[0]?.textContent===selected+" "),false);
+    } else {
+      assert.ok(!root.innerHTML.includes(selected),"source text cannot become category markup");
+      const controls=[...root.innerHTML.matchAll(/<button type="button" class="chip category-chip active" data-formal-category="([0-9]+)" aria-pressed="true">([^<]+) <span>0<\/span><\/button>/g)];
+      const stale=controls.find(m=>m[2]===oldCategoryHTML);
+      assert.ok(stale,"missing selected category is escaped text with clearable zero count");
+      const button={dataset:{formalCategory:stale[1]},classList:{toggle(){}},setAttribute(){}};
+      const target={closest:selector=>selector==="button[data-formal-category]"?button:null};
+      root.contains=node=>node===button;
+      root.listeners.click({target,currentTarget:root});
+      assert.ok(!root.innerHTML.includes(oldCategoryHTML),"cleared ghost category disappears");
+    }
+    assert.match(ui.nodes.get("event-list").innerHTML,/Available/,"clear restores the current feed");
+    assert.equal(reads,2,"clearing the selected missing choice does not fetch a new feed");
+  }
+  console.log("PASS R07_FORMAL_DISAPPEARED_FACETS_CLEAR");
+}
+
 async function testBoundedReads(html, js) {
   // Both halves: pending headers and unresolved body; a late old result cannot win.
   for (const [name, phase, opposite] of [
@@ -1492,7 +1538,13 @@ async function testOfflineColdShell(html,js) {
           assert.equal(options.cache,"no-store");
           calls.push(request.url);
           if (network==="offline") throw new Error("connection closed");
-          return new Response("live navigation",{status:network==="deny"?403:200});
+          const status=({deny:403,unauthorized:401,limited:429,gone:404,otherServer:502,
+            maintenance:503,redirectedMaintenance:503,otherOriginMaintenance:503})[network]??200;
+          const response=new Response("live navigation",{status});
+          Object.defineProperties(response,{url:{value:network==="otherOriginMaintenance"
+            ?"https://another.invalid/error":network==="redirectedMaintenance"?base+"maintenance":request.url},
+            redirected:{value:network==="redirectedMaintenance"}});
+          return response;
         }
         calls.push(request);
         assert.equal(options.redirect,"error");
@@ -1552,6 +1604,25 @@ async function testOfflineColdShell(html,js) {
   assert.equal((await fetchThrough(nav(index))).status,200);
   network="deny";
   assert.equal((await fetchThrough(nav(index))).status,403,"do not mask access denial");
+  for (const [scenario,status] of [["unauthorized",401],["limited",429],["gone",404],["otherServer",502],
+      ["redirectedMaintenance",503],["otherOriginMaintenance",503]]) {
+    network=scenario;
+    assert.equal((await fetchThrough(nav(index))).status,status,"do not mask "+scenario);
+  }
+  network="maintenance";
+  for (const url of [index,base]) {
+    const before=calls.length;
+    const fromLocal=await fetchThrough(nav(url));
+    assert.equal(fromLocal.status,200,"exact-scope transient 503 can reopen a pinned shell");
+    assert.match(await fromLocal.text(),/<meta name="eventradar-offline-state" content="cached">/);
+    assert.deepEqual(calls.slice(before),[url],"maintenance never retries navigation");
+  }
+  held.delete(name+"\0"+key);
+  assert.equal((await fetchThrough(nav(index))).status,503,"without a pinned shell preserve the origin 503");
+  held.set(name+"\0"+key,JSON.stringify({...JSON.parse(original),version:"ER-V3-G04-0"}));
+  assert.equal((await fetchThrough(nav(index))).status,503,"wrong-version shell cannot mask 503");
+  held.set(name+"\0"+key,original);
+  assert.equal(puts,1,"maintenance navigation does not write a cache entry");
   network="offline";
   const cached=await fetchThrough(nav(base));
   assert.equal(cached.headers.get("Content-Type"),"text/html; charset=UTF-8");
@@ -2154,6 +2225,7 @@ async function main() {
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
   await testCandidateFileSelectionOrder(html);
   await testFormalRefreshShapeContract(html);
+  await testFormalDisappearedFacetsCanBeCleared(html);
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);
