@@ -1755,6 +1755,15 @@ async function testOfflineColdShell(html,js) {
   held.delete(name+"\0"+key);
   await clicked();
   assert.match(optin.nodes.get("v3-offline-status").textContent,/尚未就緒/);
+  // The paired v32 update must accept only the exact previous v31 worker URL.
+  const previousWorkerURL=app+"?v3_offline_worker=ER-V3-G04-31";
+  const beforePrevious=registrations;
+  foreignURL=previousWorkerURL+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforePrevious,"modified v31 worker URL remains foreign");
+  foreignURL=previousWorkerURL;
+  await clicked();
+  assert.equal(registrations,beforePrevious+1,"exact previous v31 worker can be upgraded");
   console.log("PASS V3_G04_OPT_IN_ATOMIC_SHELL_COLD_START_LKG_NODE_MODEL");
 }
 
@@ -2075,6 +2084,218 @@ async function testCandidateFileSelectionOrder(html) {
   console.log("PASS CANDIDATE_ADMISSION_PRICE_TOKENS_AND_PROVENANCE",prices.length);
 }
 
+// Owner-adopted eight bounded 08:00 offline regressions; existing suite preserved.
+async function testAdopted0800CumulativeRepairs(html, js) {
+  await (async function(inputSource) {
+    "use strict";
+    // Focused R07 offline import/search regression. Run: node focused_geographic_location_alias.test.js /path/to/index.html
+    // Uses original source fragments and synthetic local files only. No network, no formal catalog.
+    const fs=require("node:fs"), vm=require("node:vm");
+    const html=inputSource;
+    const cut=(start,end)=>{const a=html.indexOf(start),b=html.indexOf(end,a+start.length);
+      if(a<0||b<a) throw Error("SOURCE_ANCHOR_MISSING");return html.slice(a,b);};
+    const nodes=new Map(), createNode=()=>({
+      hidden:false,style:{},textContent:"",value:"",children:[],listeners:{},
+      classList:Object.assign(new Set(),{remove(name){this.delete(name);}}),
+      replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);},
+      removeAttribute(key){delete this[key];},addEventListener(type,fn){this.listeners[type]=fn;}});
+    const node=id=>{if(!nodes.has(id))nodes.set(id,createNode());return nodes.get(id);};
+    const context=vm.createContext({
+      URL,TextDecoder,window:{EventRadarV3Local:{suspend(){}}},
+      document:{getElementById:node,querySelector:node,createElement:createNode},closeModal(){},
+      renderList(){},renderPagination(){}
+    });
+    vm.runInContext(cut("let candidateReviewActive = false;","    let allEvents = [];")+
+      cut("function candidateReviewField(","    // UI budget for the entire same-origin read"),context);
+    const geoFacts=[{"title":"臺灣合成 ＳＴＡＧＥ A","platform":"fixtures","type":"音樂","date":"2027-01-01","location":"臺北市合成場地"},{"title":"合成市集","platform":"fixtures","type":"市集","date":"未確認","location":"台北市合成場地"},{"title":"臺中合成 ＳＴＡＧＥ B","platform":"fixtures","type":"音樂","date":"2027-01-02","location":"台中市合成場地"},{"title":"其他活動","platform":"fixtures","type":"音樂","date":"未確認","location":"未確認"},{"title":"唱片舞台","platform":"fixtures","type":"演出","date":"2027-01-03","location":"新北市"},{"title":"南部合成活動","platform":"fixtures","type":"演出","date":"2027-01-04","location":"臺南市"},{"title":"東部合成活動","platform":"fixtures","type":"演出","date":"2027-01-05","location":"台東縣"},{"title":"舞台中央劇場","platform":"跨平台中的資料","type":"演出","date":"2027-01-06","location":"舞台中央劇場"},{"title":"合成戶外活動","platform":"fixtures","type":"演出","date":"2027-01-07","location":"合成地（臺灣）"}];
+    const geo=geoFacts.map((r,i)=>{
+      const url="https://example.invalid/events/"+i;
+      const meta={scope:"CANDIDATE_PREVIEW_ONLY",decision:"REVIEW",
+        published:false,formal_field_pass:false,golden_accepted:false,hold_reasons:["synthetic"]};
+      const location=r.location==="未確認"?"台北市未經確認":r.location;
+      if (r.location!=="未確認") {
+        meta.sources=[url];meta.field_evidence={location:{source:url,observed_at:"2026-01-01T00:00:00Z",
+          value:location,role:"EVENT_VENUE",decision:"REVIEW"}};
+      }
+      return {title:r.title,type:r.type,platform:r.platform,url,location,_candidate:meta};
+    });
+    async function main() {
+      const body=new Blob([JSON.stringify(geo)]);
+      await context.loadCandidateReview({target:{value:"synthetic",files:[body]}});
+      const cards=node("candidate-review-cards"),cardNodes=cards.children.slice();
+      if(cardNodes.length!==geo.length) throw Error("FIXTURE_INGEST_FAILED: "+node("candidate-review-msg").textContent);
+      let pass=0,fail=0;
+      for(const [label,term,kind,expected] of [["A 台北 alias","台北","",[0,1]],["B 臺北 alias","臺北","",[0,1]],["C multi-term category","stage 台北","音樂",[0]],["D exact locality with suffix","臺中市","音樂",[2]],["E Taiwan location token alias","台灣","",[8]],["F southern venue alias","台南","演出",[5]],["G eastern venue alias","臺東","演出",[6]],["H NFKC fullwidth existing","stage B","音樂",[2]],["I unconfirmed venue not searchable","未確認","",[]],["J category excludes otherwise match","臺中","市集",[]],["K unrelated character not broadened","舞臺","",[]],["L canonical original exact preserved","舞台","演出",[4,7]],["M avoid alias across title or platform","臺中","",[2]],["N preserve raw single 台","台","",[1,2,4,6,7]],["O preserve raw single 臺","臺","",[0,2,5,8]],["P explicit suffix both variants","台北市","",[0,1]],["Q unrecognized query not expanded","台灣合成","",[]],["R original title query remains","臺灣合成","",[0]]]) {
+        node("candidate-review-search").value=term; node("candidate-review-category").value=kind;
+        context.updateCandidateReviewFilters();
+        const actual=cards.children.flatMap((x,i)=>x.hidden?[]:[i]);
+        const ok=JSON.stringify(actual)===JSON.stringify(expected)&&cardNodes.every((x,i)=>x===cards.children[i]);
+        console.log(JSON.stringify({label,pass:ok,term,kind,expected,actual}));
+        ok?pass++:fail++;
+      }
+      cardNodes[0].listeners.click();
+      const provenance=node("m-title").textContent==="臺灣合成 ＳＴＡＧＥ A"&&node("m-location").textContent==="臺北市合成場地";
+      console.log(JSON.stringify({label:"S canonical display retains spelling",pass:provenance}));
+      provenance?pass++:fail++;
+      console.log(JSON.stringify({pass,fail,scope:"SYNTHETIC_LOCAL_FILE_IMPORT_AND_SEARCH_ONLY"}));
+      if(fail)throw new Error("ADOPTED_0800_location_alias_FAILED");
+    }
+    await main();
+    
+  })(html);
+  await (async function(inputSource) {
+    "use strict";
+    const fs=require("node:fs"), assert=require("node:assert/strict");
+    const s=inputSource;
+    const a=s.indexOf("function dateKey("),b=s.indexOf("\n// Reminder timestamps",a);
+    if(a<0||b<a)throw Error("exact source anchor missing");
+    const dateKey=new Function(s.slice(a,b)+"\nreturn dateKey;")();
+    const cases=[["2027-01-02T10:30:09+08:00",1798857009000],["2027-01-02T10:30:59+08:00",1798857059000],["2027-01-02T10:30:60+08:00",null],["2027-01-02T10:30:99+08:00",null],["2027-01-02",1798819200000],["2027-01-02 10:30:01",1798857001000],["2027-01-02T10:30Z",1798885800000],["2027-02-30T10:30:01+08:00",null],["2027-01-02T24:00:01+08:00",null],["2027-01-02T10:30:00-05:00",1798903800000],["2027-01-02T10:30",1798857000000],["2027-01-02T10:30:03Z",1798885803000]];
+    let pass=0,fail=0;
+    for(const [value,expected] of cases){const actual=dateKey(value);const ok=actual===expected;console.log(JSON.stringify({value,expected,actual,pass:ok}));ok?pass++:fail++;}
+    console.log(JSON.stringify({pass,fail,scope:"synthetic date sort key only; no reminder/real data"}));if(fail)throw new Error("ADOPTED_0800_datekey_seconds_FAILED");
+    
+  })(js);
+  await (async function(inputSource) {
+    "use strict";
+    const fs=require("node:fs");
+    const s=inputSource;
+    const a=s.indexOf("const REGIONS"),b=s.indexOf("function favoriteLabel(",a);
+    if(a<0||b<a)throw Error("SOURCE_ANCHOR_MISSING");
+    const {normalizeCatalog,previewRows}=new Function(s.slice(a,b)+"\nreturn {normalizeCatalog,previewRows}")();
+    const fixture=[{"region":"","location":"臺北市場館、臺中市場館","expected":"未標示","source_event_id":"0","platform":"synthetic","title":"example 0","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"台北市/台中市","expected":"未標示","source_event_id":"1","platform":"synthetic","title":"example 1","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"高雄市、臺南市","expected":"未標示","source_event_id":"2","platform":"synthetic","title":"example 2","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"臺北市 A 臺北市 B","expected":"臺北市","source_event_id":"3","platform":"synthetic","title":"example 3","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"台北市 A","expected":"臺北市","source_event_id":"4","platform":"synthetic","title":"example 4","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"臺中市","location":"臺北市、臺中市","expected":"臺中市","source_event_id":"5","platform":"synthetic","title":"example 5","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"台北市","location":"新北市","expected":"臺北市","source_event_id":"6","platform":"synthetic","title":"example 6","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"線上","expected":"未標示","source_event_id":"7","platform":"synthetic","title":"example 7","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"未知","location":"臺東縣","expected":"臺東縣","source_event_id":"8","platform":"synthetic","title":"example 8","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"新北市","expected":"新北市","source_event_id":"9","platform":"synthetic","title":"example 9","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"彰化縣及南投縣","expected":"未標示","source_event_id":"10","platform":"synthetic","title":"example 10","url":"","date":"2027-01-02","type":"展覽","price":"","description":""},{"region":"","location":"金門縣","expected":"金門縣","source_event_id":"11","platform":"synthetic","title":"example 11","url":"","date":"2027-01-02","type":"展覽","price":"","description":""}];
+    const catalog=normalizeCatalog(fixture);
+    const cases=fixture.map(row=>{const actual=catalog.find(r=>r.id===JSON.stringify(["source","synthetic",row.source_event_id])).region;return {id:row.source_event_id,expected:row.expected,actual,pass:row.expected===actual};});
+    const persona={prefs:{regions:["臺北市"],types:[]},favorites:{},read:{}};
+    const rows=previewRows(catalog,{region:"臺北市",onlyMatching:true},persona);
+    const expected=fixture.filter(x=>x.expected==="臺北市").map(x=>x.source_event_id).sort();
+    const actual=rows.map(r=>JSON.parse(r.id)[2]).sort();
+    cases.push({name:"Taipei local preference and filter excludes ambiguous venue",expected,actual,pass:JSON.stringify(expected)===JSON.stringify(actual)});
+    cases.forEach(t=>console.log(JSON.stringify(t)));
+    const pass=cases.filter(t=>t.pass).length,fail=cases.length-pass;console.log(JSON.stringify({pass,fail,scope:"synthetic local PWA consumer only"}));if(fail)throw new Error("ADOPTED_0800_region_ambiguity_FAILED");
+    
+  })(js);
+  await (async function(inputSource) {
+    "use strict";
+    const fs=require("node:fs");
+    const html=inputSource;
+    const a=html.indexOf("function candidateReviewField("),b=html.indexOf("function resetCandidateReviewFilters(",a);
+    if(a<0||b<a)throw Error("SOURCE_ANCHOR_MISSING");
+    const source=html.slice(a,b);
+    const prior=[{"title":"baseline","platform":"P","url":"https://example.invalid/baseline","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"old"}],cases=[["duplicate picker LKG",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"SYNTHETIC-1"},{"title":"second","platform":"P","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"SYNTHETIC-1"}],false],["numeric/string same id",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":7},{"title":"second","platform":"P","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"7"}],false],["duplicate nested LKG",[{"title":"first","platform":"label1","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"],"source_event_id":"1","platform_id":"TAIPEI121340"}},{"title":"second","platform":"label2","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"],"source_event_id":"1","platform_id":"TAIPEI121340"}}],false],["different picker platforms",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"1"},{"title":"second","platform":"Q","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"1"}],true],["different nested namespaces",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"],"source_event_id":"1","platform_id":"A"}},{"title":"second","platform":"P","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"],"source_event_id":"1","platform_id":"B"}}],true],["known unique picker",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"1"},{"title":"second","platform":"P","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"2"}],true],["legacy without stable ID",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]}},{"title":"second","platform":"P","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]}}],true],["mixed namespace no guess",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"]},"source_event_id":"1"},{"title":"second","platform":"P","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"],"source_event_id":"1","platform_id":"P"}}],true],["duplicate nested authoritative even different picker IDs",[{"title":"first","platform":"P","url":"https://example.invalid/first","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"],"source_event_id":"a","platform_id":"S"},"source_event_id":"1"},{"title":"second","platform":"P","url":"https://example.invalid/second","_candidate":{"scope":"CANDIDATE_PREVIEW_ONLY","decision":"REVIEW","published":false,"formal_field_pass":false,"golden_accepted":false,"hold_reasons":["synthetic"],"source_event_id":"a","platform_id":"S"},"source_event_id":"2"}],false]];
+    function harness(){
+     const nodes=new Map();
+     const node=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,textContent:"",classList:{closed:false,remove(){this.closed=true}}});return nodes.get(id);};
+     let suspended=0,renders=0;
+     const ctx=new Function("document","window","resetCandidateReviewFilters","renderCandidateReview","TextDecoder","URL",
+       "let candidateReviewActive=false,candidateReviewRows=[],candidateReviewSelection=0;\n"+source+"\nreturn {loadCandidateReview,getRows:()=>candidateReviewRows,getActive:()=>candidateReviewActive};")(
+       {getElementById:node,querySelector:node},{EventRadarV3Local:{suspend(){suspended++}}},()=>{},()=>{renders++},TextDecoder,URL);
+     const loadRaw=body=>ctx.loadCandidateReview({target:{value:"",files:[new Blob([body])]}});
+     return {ctx,node,loadRaw,suspended:()=>suspended,renders:()=>renders};
+    }
+    async function main(){
+     let pass=0,fail=0;const log=t=>{console.log(JSON.stringify(t));t.pass?pass++:fail++;};
+     for(const [name,rows,accepted] of cases){const h=harness();await h.loadRaw(JSON.stringify(prior));const before=h.ctx.getRows(),s=h.suspended(),r=h.renders();h.node("detail-modal").classList.closed=false;
+      await h.loadRaw(JSON.stringify(rows));
+      const changed=h.ctx.getRows()!==before;
+      const preserved=!changed&&!h.node("detail-modal").classList.closed&&h.ctx.getActive()&&h.suspended()===s&&h.renders()===r&&h.node("candidate-review-msg").textContent.includes("匯入拒絕");
+      const actualAccepted=changed&&h.ctx.getRows().length===rows.length;
+      log({name,expectedAccepted:accepted,actualAccepted,preserved,pass:accepted?actualAccepted:preserved});
+     }
+     const h=harness();await h.loadRaw(JSON.stringify(cases[0][1]));log({name:"duplicate first import never switches mode",pass:!h.ctx.getActive()&&h.suspended()===0&&h.renders()===0});
+     const legacy=harness();await legacy.loadRaw(JSON.stringify(cases.find(x=>x[0]==="legacy without stable ID")[1]));const before=legacy.ctx.getRows();
+     await legacy.loadRaw("{");log({name:"malformed input preserves accepted legacy",pass:legacy.ctx.getRows()===before&&legacy.ctx.getActive()});
+     console.log(JSON.stringify({pass,fail,scope:"synthetic local Blob candidate identity and LKG only"}));if(fail)throw new Error("ADOPTED_0800_review_duplicate_identity_FAILED");
+    }
+    await main();
+    
+  })(html);
+  await (async function(inputSource) {
+    "use strict";
+    const fs=require("node:fs");
+    const html=inputSource;
+    const a=html.indexOf("function formalCardPriceSummary("),b=html.indexOf("function formalEventDetailEvidence(",a);
+    if(a<0||b<a)throw Error("SOURCE_ANCHOR_MISSING");
+    const summary=new Function("isCandidateOfficialUrl",html.slice(a,b)+"\nreturn formalCardPriceSummary;")(raw=>{let url=new URL(raw);return url.protocol==="https:"&&!url.username&&!url.password;});
+    const cases=[["一般票 NT$1,200NT$1,500","票價詳官方資訊"],["一般票 1,2001,500","票價詳官方資訊"],["一般票 NT$1,200,,1,500","票價詳官方資訊"],["一般票 1,200／／1,500","票價詳官方資訊"],["一般票 NT$1,200／","票價詳官方資訊"],["一般票 ／NT$1,200","票價詳官方資訊"],["一般票 1,200 1,500","票價詳官方資訊"],["一般票 12001500","票價詳官方資訊"],["一般票 1,200,1,500","票價詳官方資訊"],["一般票 1,20／1,500","票價詳官方資訊"],["一般入場票 NT$2,880／3,380／3,880／4,880；VIP 套票 NT$5,880／6,880","NT$2,880 起（詳官方）"],["一般票 NT$1,680、2,280；VIP 升級 NT$2,900","NT$1,680 起（詳官方）"],["一般票 1,200，1,500","票價詳官方資訊"],["一般票 1,200, 1,500","NT$1,200 起（詳官方）"],["一般票 1200元","NT$1,200 起（詳官方）"],["NT$1,200","NT$1,200（詳官方）"],["免費","免費（詳官方）"],["一般票 NT$1200／會員優惠 NT$500","票價詳官方資訊"]];
+    const url="https://example.invalid/event";
+    const row=price=>({url,price,formal_field_pass:true,golden_accepted:true,_formal_field_evidence:{price:{source:url,value:price,role:"EVENT_ADMISSION_PRICE",decision:"GOLDEN_ACCEPTED",accepted:true,observed_at:"2027-01-01T00:00:00Z"}}});
+    let pass=0,fail=0;
+    function check(label,event,expected){const prior=JSON.stringify(event),actual=summary(event),ok=actual===expected&&JSON.stringify(event)===prior;console.log(JSON.stringify({label,expected,actual,pass:ok}));ok?pass++:fail++;}
+    for(const [price,expected] of cases)check(price,row(price),expected);
+    const price="一般票 NT$1,200／1,500",unknown="票價詳官方資訊";
+    for(const [label,mutate] of [["missing receipt",r=>delete r._formal_field_evidence],["value mismatch",r=>r._formal_field_evidence.price.value="其他"],["untrusted REVIEW",r=>r._formal_field_evidence.price.decision="REVIEW"],["wrong source",r=>r._formal_field_evidence.price.source="https://example.invalid/other"]]){const r=row(price);mutate(r);check(label,r,unknown);}
+    console.log(JSON.stringify({pass,fail,scope:"synthetic formal price display only; no real data or source I/O"}));if(fail)throw new Error("ADOPTED_0800_formal_price_FAILED");
+    
+  })(html);
+  await (async function(inputSource) {
+    "use strict";
+    const fs=require("node:fs");
+    const html=inputSource;
+    const fixture=n=>Array.from({length:n},(_,i)=>({title:"EVENT-"+String(i+1).padStart(3,"0"),url:"https://example.invalid/"+(i+1),platform:"P",type:"T"}));
+    const cases=[{"name":"refresh shrinks page 3 to valid page 1","initial":130,"page":3,"ops":[{"rows":35}],"expect":{"page":1,"total":1,"count":35,"prev":true,"next":true,"first":1}},{"name":"refresh shrinks 3 to 2","initial":130,"page":3,"ops":[{"rows":80}],"expect":{"page":2,"total":2,"count":30,"prev":false,"next":true,"first":51}},{"name":"valid page 2 stays after refresh","initial":130,"page":2,"ops":[{"rows":110}],"expect":{"page":2,"total":3,"count":50,"prev":false,"next":false,"first":51}},{"name":"zero results stay page 1","initial":130,"page":3,"ops":[{"query":"not matched"}],"expect":{"page":1,"total":1,"count":0,"prev":true,"next":true,"first":null}},{"name":"search reduces 3→2","initial":130,"page":3,"ops":[{"query":"EVENT-0"}],"expect":{"page":2,"total":2,"count":49,"prev":false,"next":true,"first":51}},{"name":"explicit reset still first","initial":130,"page":3,"ops":[{"reset":true}],"expect":{"page":1,"total":3,"count":50,"prev":true,"next":false,"first":1}},{"name":"prev first boundary","initial":130,"page":1,"ops":[{"delta":-1}],"expect":{"page":1,"total":3,"count":50,"prev":true,"next":false,"first":1}},{"name":"next last boundary","initial":130,"page":3,"ops":[{"delta":1}],"expect":{"page":3,"total":3,"count":30,"prev":false,"next":true,"first":101}},{"name":"ordinary next","initial":130,"page":1,"ops":[{"delta":1}],"expect":{"page":2,"total":3,"count":50,"prev":false,"next":false,"first":51}},{"name":"ordinary prev","initial":130,"page":3,"ops":[{"delta":-1}],"expect":{"page":2,"total":3,"count":50,"prev":false,"next":false,"first":51}},{"name":"favorite preference shrinks page 3 to valid page 2","initial":130,"page":3,"ops":[{"favorite":true}],"expect":{"page":2,"total":2,"count":5,"prev":false,"next":true,"first":51}}];
+    const cut=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i+a.length);if(i<0||j<i)throw Error("SOURCE_ANCHOR");return s.slice(i,j)};
+    function run(s){return cases.map(t=>{const nodes={search:{value:""}},node=id=>nodes[id]??=Object.create(null);const render=cut(s,"function resetPageAndRender(","    // P30-L8 formal list summary")+cut(s,"function renderList(","function openDetail(");
+    const mk=new Function("document","window","initial","startPage", "let allEvents=initial,filteredEvents=[],currentPage=startPage,readEvents=[];const PAGE_SIZE=50,filters={platforms:new Set(),types:new Set(),status:new Set(),regions:new Set()};const checkIsFav=title=>Number(title.slice(-3))<=55,eventRegion=()=>'',formalCardPriceSummary=()=>'';"+render+"\nreturn {applyFilters,resetPageAndRender,changePage,setRows:rows=>{allEvents=rows},setFavor:()=>filters.status.add('isFav'),page:()=>currentPage};");
+    const ctx=mk({getElementById:node},{scrollTo(){}},fixture(t.initial),t.page);ctx.applyFilters();
+    for(const op of t.ops){if("rows"in op){ctx.setRows(fixture(op.rows));ctx.applyFilters();}if("query"in op){node("search").value=op.query;ctx.applyFilters();}if(op.favorite){ctx.setFavor();ctx.applyFilters();}if(op.reset)ctx.resetPageAndRender();if("delta"in op)ctx.changePage(op.delta);}
+    const body=node("event-list").innerHTML;const actual={page:ctx.page(),total:Number(node("page-info").textContent.match(/\/ (\d+) 頁/)[1]),count:(body.match(/class="card /g)||[]).length,prev:node("prev-btn").disabled,next:node("next-btn").disabled,first:Number(body.match(/EVENT-(\d+)/)?.[1])||null};return{name:t.name,expected:t.expect,actual,pass:JSON.stringify(actual)===JSON.stringify(t.expect)}})}
+    
+    const rows=run(html);rows.forEach(r=>console.log(JSON.stringify(r)));const pass=rows.filter(r=>r.pass).length,fail=rows.length-pass;console.log(JSON.stringify({pass,fail,scope:"synthetic exact source formal pagination only"}));if(fail)throw new Error("ADOPTED_0800_formal_pagination_FAILED");
+    
+  })(html);
+  await (async function(inputSource) {
+    "use strict";
+    const fs=require("node:fs");
+    const source=inputSource;
+    const cases=[["invalid nonleap feb29","2027-02-29T12:00:00Z","2027-02-29",null,null],["invalid feb30","2028-02-30T09:00:00+08:00","2028-02-30",null,null],["invalid apr31","2027-04-31T09:00:00Z","2027-04-31",null,null],["invalid 24h","2027-01-02T24:00:00Z","2027-01-02",null,"2027-01-02"],["invalid calendar report date","2027-01-02T00:00:00Z","2027-13-42","2027-01-02T00:00:00Z",null],["valid leap day offset","2028-02-29T11:12:13+08:00","2028-02-29","2028-02-29T11:12:13+08:00","2028-02-29"],["valid UTC fractional","2027-01-02T11:12:13.123456Z","2027-01-02","2027-01-02T11:12:13.123456Z","2027-01-02"],["valid local minute offset","2027-01-02 11:12+08:00","2027-01-02","2027-01-02 11:12+08:00","2027-01-02"],["valid negative offset","2027-01-02T11:12:13-05:00","2027-01-02","2027-01-02T11:12:13-05:00","2027-01-02"],["no timezone","2027-01-02T11:12:13",null,null,null],["date only","2027-01-02","2027-01-02",null,"2027-01-02"],["zero year","0000-01-02T11:12:13Z","0000-01-02",null,null],["report array coercion","2027-01-02T00:00:00Z",["2027-01-02"],"2027-01-02T00:00:00Z",null]];
+    const cut=s=>{const a=s.indexOf("  const STATES ="),b=s.indexOf("  function taipei(",a);if(a<0||b<a)throw Error("SOURCE_ANCHOR");return s.slice(a,b)};
+    function run(x){
+     const {summarize}=new Function(cut(x)+"\nreturn {summarize};")();
+     const rows=cases.map(([name,stamp,report,valid,validReport])=>{const feed=[{published:true,scraped_at:stamp}],status={reportDate:report,publisherStatus:{state:"SUCCESS",last_verified_at:stamp,last_success:stamp,last_attempt:stamp,counts:{added:3,retained:2}},production:{eventFeedReleaseState:"HARD_HOLD_NO_PUBLICATION"}};const orig=JSON.stringify([feed,status]);const v=summarize(feed,status);const actual={observed:v.lastObserved,verified:v.lastVerified,success:v.lastSuccess,attempt:v.lastAttempt,report:v.statusReportDate,hold:v.state,counts:v.counts,unchanged:JSON.stringify([feed,status])===orig,ttl:v.ttlAuthority};const expected={observed:valid,verified:valid,success:valid,attempt:valid,report:validReport,hold:"HOLD",counts:{added:3,changed:null,retained:2,rejected:null},unchanged:true,ttl:"NOT_AVAILABLE_NO_TRUSTED_GATEWAY"};return {name,expected,actual,pass:JSON.stringify(expected)===JSON.stringify(actual)}});
+     const feed=[{published:true,scraped_at:"2027-02-30T11:12:13Z"},{published:true,scraped_at:"2027-02-28T10:00:00Z"},{published:false,scraped_at:"2027-03-04T10:00:00Z"}];
+     const summary=summarize(feed,{production:{eventFeedReleaseState:"HARD_HOLD_NO_PUBLICATION"}});const actual=summary.lastObserved,expected="2027-02-28T10:00:00Z";rows.push({name:"invalid newer observation does not eclipse valid published source",actual,expected,pass:actual===expected&&summary.publishedCount===2&&summary.state==="HOLD"});return rows;
+    }
+    
+    const rows=run(source);rows.forEach(r=>console.log(JSON.stringify(r)));const pass=rows.filter(r=>r.pass).length,fail=rows.length-pass;console.log(JSON.stringify({pass,fail,scope:"synthetic exact read-only freshness summary only"}));if(fail)throw new Error("ADOPTED_0800_freshness_calendar_FAILED");
+    
+  })(js);
+  await (async function(inputSource) {
+    "use strict";
+    const fs=require("node:fs");
+    const source=inputSource;
+    const cases=[
+    ["invalid feb29",["2027-02-29T12:00:00Z"],null],
+    ["invalid feb30",["2028-02-30T12:00:00+08:00"],null],
+    ["invalid apr31",["2027-04-31T12:00:00Z"],null],
+    ["invalid 24h",["2027-01-02T24:00:00Z"],null],
+    ["valid leap day",["2028-02-29T12:00:00+08:00"],"2028-02-29T12:00:00+08:00"],
+    ["valid microseconds",["2027-01-02T12:00:00.123456Z"],"2027-01-02T12:00:00.123456Z"],
+    ["valid minute offset",["2027-01-02 12:00+08:00"],"2027-01-02 12:00+08:00"],
+    ["timezone missing",["2027-01-02T12:00:00"],null],
+    ["date only",["2027-01-02"],null],
+    ["zero year",["0000-01-02T12:00:00Z"],null],
+    ["invalid newer no eclipse",["2027-02-30T10:00:00Z","2027-02-28T10:00:00Z"],"2027-02-28T10:00:00Z"]
+    ];
+    const cut=(x,a,b)=>{const i=x.indexOf(a),j=x.indexOf(b,i+a.length);if(i<0||j<i)throw Error("SOURCE_ANCHOR");return x.slice(i,j)};
+    function run(x){
+     const projectionStart=x.includes("function formalObservationStamp(")?"// Read-only local freshness floor;":"function projectFormalRows(";
+     const source=cut(x,"const REGIONS","function setMark(")+cut(x,"const commitVersion =","function reminderPoint(")+cut(x,projectionStart,"function bindLocalPanel(");
+     const {projectFormalRows,commitVersion}=new Function("transact",source+"\nreturn {projectFormalRows,commitVersion};")((db,write,fn)=>fn(db.catalog,db.persona,{put(value,key){db[key]=value;db.puts++;}}));
+     const row=(stamp,i)=>({platform:"synthetic",source_event_id:String(i+1),title:"fixture "+i,scraped_at:stamp,published:true,formal_field_pass:false,url:"https://example.invalid/"+(i+1),date:"2027-02-28",type:"展覽"});
+     const project=stamps=>projectFormalRows(stamps.map(row),()=>"",()=>false,0);
+     const rows=cases.map(([name,stamps,expectedText])=>{const raw=stamps.map(row),prior=JSON.stringify(raw);const result=projectFormalRows(raw,()=>"",()=>false,0);const expected=expectedText===null?null:Date.parse(expectedText),actual=result.feedStamp;return {name,expected,actual,pass:actual===expected&&result.rows.length===raw.length&&JSON.stringify(raw)===prior&&result.rows.every(r=>r.reminders.length===0)};});
+     const local=project(["2027-02-30T10:00:00Z","2027-02-28T10:00:00Z"]),incoming=project(["2027-03-01T10:00:00Z"]);const db={catalog:{...local,version:"old"},persona:{prefs:{regions:[],types:[],notices:false},favorites:{},read:{},notices:{}},puts:0};const result=commitVersion(db,{...incoming,version:"new"},"old",1);
+     rows.push({name:"actual local LKG guard allows valid subsequent snapshot",actual:result.status,puts:db.puts,expected:"applied",pass:result.status==="applied"&&db.catalog.version==="new"&&db.puts===2});
+     return rows;
+    }
+    
+    const rows=run(source);rows.forEach(r=>console.log(JSON.stringify(r)));const pass=rows.filter(r=>r.pass).length,fail=rows.length-pass;console.log(JSON.stringify({pass,fail,scope:"synthetic exact local projection + LKG guard only, in-memory transact stub"}));if(fail)throw new Error("ADOPTED_0800_local_projection_time_FAILED");
+    
+  })(js);
+  console.log("PASS ADOPTED_0800_EIGHT_BOUNDED_REGRESSIONS");
+}
+
 async function main() {
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
@@ -2242,6 +2463,7 @@ async function main() {
   await testUnreadNoticeInbox(html);
   await testLocalDueReminders();
   await testOfflineColdShell(html,js);
+  await testAdopted0800CumulativeRepairs(html, js);
   console.log("PASS PUB_OD_02_READONLY_PWA_FRESHNESS_REGRESSION");
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

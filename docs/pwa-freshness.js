@@ -6,10 +6,15 @@
   "use strict";
   const STATES = new Set(["RUNNING", "NOT_DUE", "HOLD", "FAIL", "SUCCESS"]);
   const UNKNOWN = "未提供";
+  function validCalendarDay(value) {
+    if (typeof value !== "string" || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const stamp = Date.parse(value + "T00:00:00Z");
+    return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0,10) === value;
+  }
   function exactTime(value) {
-    return typeof value === "string" &&
-      /(Z|[+-]\d{2}:\d{2})$/i.test(value) &&
-      Number.isFinite(Date.parse(value)) ? value : null;
+    const match = typeof value === "string" &&
+      /^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.exec(value);
+    return match && validCalendarDay(match[1]) && Number.isFinite(Date.parse(value)) ? value : null;
   }
   function safeCount(value) {
     return Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -37,8 +42,7 @@
         added: safeCount(counts.added), changed: safeCount(counts.changed),
         retained: safeCount(counts.retained), rejected: safeCount(counts.rejected)
       },
-      statusReportDate: /^\d{4}-\d{2}-\d{2}$/.test(status.reportDate || "") ?
-        status.reportDate : null,
+      statusReportDate: validCalendarDay(status.reportDate) ? status.reportDate : null,
       ttlAuthority: "NOT_AVAILABLE_NO_TRUSTED_GATEWAY"
     };
   }
@@ -173,8 +177,13 @@
 "use strict";
 const REGIONS = ['臺北市','新北市','基隆市','桃園市','新竹市','新竹縣','苗栗縣','臺中市','彰化縣','南投縣','雲林縣','嘉義市','嘉義縣','臺南市','高雄市','屏東縣','宜蘭縣','花蓮縣','臺東縣','澎湖縣','金門縣','連江縣'];
 const UNKNOWN = '未標示';
-const regionOf = (region, location) => REGIONS.find(city => region.replaceAll('台','臺') === city) ??
-  REGIONS.find(city => location.replaceAll('台','臺').includes(city)) ?? UNKNOWN;
+const regionOf = (region, location) => {
+  const explicit = REGIONS.find(city => region.replaceAll('台','臺') === city);
+  if (explicit) return explicit;
+  const normalized = location.replaceAll('台','臺');
+  const matches = REGIONS.filter(city => normalized.includes(city));
+  return matches.length === 1 ? matches[0] : UNKNOWN;
+};
 const idPart = (s, cap) => typeof s==='string' && s.length<=cap && !/[\x00-\x1f\x7f]/.test(s) ? s.trim() : '';
 const clean = (s, cap=200) => typeof s === 'string' ? s.normalize('NFKC').trim().slice(0,cap) : '';
 const collate = (a,b) => a < b ? -1 : a > b ? 1 : 0;
@@ -195,13 +204,13 @@ function parsePrice(v) {
   return m && (!m[2] || Number(m[2]) >= Number(m[1])) ? Number(m[1]) : null;
 }
 function dateKey(label) {
-  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2})?(Z|[+-]\d{2}:\d{2})?)?$/.exec(label);
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::([0-5]\d))?(Z|[+-]\d{2}:\d{2})?)?$/.exec(label);
   if (!m) return null;
   const d = Date.parse(m[1]+'T00:00:00Z');
   if (!Number.isFinite(d) || new Date(d).toISOString().slice(0,10) !== m[1]) return null;
   if (!m[2]) return Date.parse(m[1]+'T00:00:00+08:00');
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(m[2])) return null;
-  const parsed = Date.parse(m[1]+'T'+m[2]+':00'+(m[3]??'+08:00'));
+  const parsed = Date.parse(m[1]+'T'+m[2]+':'+(m[3]??'00')+(m[4]??'+08:00'));
   return Number.isFinite(parsed) ? parsed : null;
 }
 // Reminder timestamps do not use dateKey(): dates, local times without an
@@ -518,6 +527,16 @@ function savePersonal(db,change,now=Date.now()) {
   });
 }
 
+// Read-only local freshness floor; malformed calendar timestamps carry no ordering evidence.
+function formalObservationStamp(value) {
+  if (typeof value !== 'string') return null;
+  const match=/^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.exec(value);
+  if (!match || match[1].startsWith('0000-')) return null;
+  const day=Date.parse(match[1]+'T00:00:00Z');
+  if (!Number.isFinite(day) || new Date(day).toISOString().slice(0,10)!==match[1]) return null;
+  const stamp=Date.parse(value);
+  return Number.isFinite(stamp) ? stamp : null;
+}
 function projectFormalRows(raw, priceSummary, isOfficialUrl,readWall) {
   // Never use the display-only legacy price label as admission evidence.
   let feedStamp = null;
@@ -525,8 +544,7 @@ function projectFormalRows(raw, priceSummary, isOfficialUrl,readWall) {
   const accepted = raw.map(row => {
     if (!row || typeof row !== 'object' || row._candidate)
       throw new Error('候選資料不得進入本機正式活動快照');
-    const stamp = typeof row.scraped_at === 'string' && /(?:Z|[+-]\d\d:\d\d)$/i.test(row.scraped_at)
-      ? Date.parse(row.scraped_at) : NaN;
+    const stamp = formalObservationStamp(row.scraped_at);
     if (Number.isFinite(stamp) && (feedStamp === null || stamp > feedStamp)) feedStamp = stamp;
     const label = priceSummary(row);
     const known = /^(免費|NT\$[0-9,]+)(（詳官方）)$/u.exec(label);
@@ -1106,9 +1124,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-31";
-  const htmlSha = "ceaf0be45a15486c8c7ca2da78972f55e386eef922430db7e0df7e5aa64243f7";
-  const jsSha = "6cfa0b964f0b4c3eda498713963f20d5d4b4f34bbdffdb4f8fe2584621ec644f";
+  const version = "ER-V3-G04-32";
+  const htmlSha = "bed8b4ed511df1e10364150846098d58ec6df7bcb078f0a69e2522386c3067ca";
+  const jsSha = "88c1002b89b2d1def9006f80414c875876cca7ba3f738322974daa49e24dc9e8";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1138,7 +1156,8 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-27',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-28',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-29',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-30'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-30',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-31'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;
