@@ -21,11 +21,18 @@ MAX_ROWS = 2000
 
 
 def _https(value: object) -> bool:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or any(
+        ch.isspace() or ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value
+    ):
         return False
     try:
         p = urlparse(value)
-        return p.scheme == "https" and bool(p.hostname) and not p.username and not p.password
+        # Accessing port validates its syntax and range. Keep the original URL;
+        # never accept a parser-cleaned string as an exact source receipt.
+        port = p.port
+        return (p.scheme == "https" and bool(p.hostname)
+                and p.username is None and p.password is None
+                and (port is None or 0 <= port <= 65535))
     except ValueError:
         return False
 
@@ -55,24 +62,34 @@ def normalize_record(raw: object) -> tuple[dict | None, list[str]]:
         reasons.append("PLATFORM_UNKNOWN")
     if not isinstance(raw.get("type"), str) or not raw["type"].strip():
         reasons.append("TYPE_INVALID")
-    stamp = raw.get("scraped_at")
-    try:
-        # Freshness must be independently evaluated later; a naive or malformed
-        # timestamp cannot even serve as a REVIEW observation timestamp.
-        if not isinstance(stamp, str):
-            raise ValueError("not a string")
-        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            raise ValueError("timezone missing")
-    except (ValueError, TypeError, OverflowError):
+    def valid_observation_stamp(stamp):
+        # Require an explicit civil offset before datetime parsing; Python
+        # otherwise normalizes out-of-range offset minutes (e.g. +08:60).
+        import re
+        if not isinstance(stamp, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"
+            r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?"
+            r"(?:Z|[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9])?)", stamp
+        ) or stamp.endswith(("-00:00", "-0000", "-00")):
+            return False
+        try:
+            parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+            return parsed.tzinfo is not None and parsed.utcoffset() is not None
+        except (ValueError, TypeError, OverflowError):
+            return False
+
+    # Freshness must be independently evaluated later.
+    if not valid_observation_stamp(raw.get("scraped_at")):
         reasons.append("OBSERVATION_TIME_UNVERIFIED")
     # A nested REVIEW flag must not conceal a top-level publication claim.
     for key in ("published", "golden_accepted", "formal_field_pass"):
         if key in raw and raw[key] is not False:
             reasons.append("TOP_LEVEL_PUBLICATION_CLAIM_" + key.upper())
-    if not isinstance(m.get("platform_id"), str) or not m["platform_id"].strip():
+    if (not isinstance(m.get("platform_id"), str) or not m["platform_id"].strip()
+            or m["platform_id"] != m["platform_id"].strip()):
         reasons.append("CANONICAL_PLATFORM_ID_UNKNOWN")
-    if not isinstance(m.get("source_event_id"), str) or not m["source_event_id"].strip():
+    if (not isinstance(m.get("source_event_id"), str) or not m["source_event_id"].strip()
+            or m["source_event_id"] != m["source_event_id"].strip()):
         reasons.append("SOURCE_ID_UNVERIFIED")
     if not isinstance(m.get("record_id"), str) or not m["record_id"].strip():
         reasons.append("RECORD_ID_MISSING")
@@ -113,14 +130,7 @@ def normalize_record(raw: object) -> tuple[dict | None, list[str]]:
         receipt = field_evidence.get(k)
         valid = False
         if v and v != "未確認" and isinstance(receipt, dict):
-            stamp = receipt.get("observed_at")
-            try:
-                if not isinstance(stamp, str):
-                    raise ValueError("missing field observation")
-                observed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-                valid_stamp = observed.tzinfo is not None and observed.utcoffset() is not None
-            except (ValueError, TypeError, OverflowError):
-                valid_stamp = False
+            valid_stamp = valid_observation_stamp(receipt.get("observed_at"))
             valid = (
                 valid_stamp
                 and receipt.get("value") == v
