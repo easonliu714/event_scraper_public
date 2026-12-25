@@ -151,6 +151,11 @@ def inspect_one(packet, as_of):
 def validate_prior_binding(row, as_of):
     """Reject forged/stale historical LKG even if the generic preview schema accepts it."""
     meta = row["_candidate"]
+    # Both historical source constructors emit the exact HOLD decision.
+    # The generic REVIEW schema alone cannot attest historical authority.
+    if (meta.get("scope") != "CANDIDATE_PREVIEW_ONLY"
+            or meta.get("decision") != "REVIEW_WITH_HOLD"):
+        raise ValueError("PRIOR_LKG_SOURCE_BINDING_HOLD")
     if meta.get("source_class") == NATIVE_AUDIT_CLASS:
         validate_archived_prior(row, as_of)
         return
@@ -209,19 +214,28 @@ class _RawPairHTML(HTMLParser):
     @classmethod
     def _not_visible(cls, tag, attrs):
         attributes = dict(attrs)
-        style = attributes.get("style") or ""
-        classes = set((attributes.get("class") or "").lower().split())
-        return (
-            tag in cls._NON_RENDERED
-            or "hidden" in attributes or "inert" in attributes
-            or (attributes.get("aria-hidden") or "").strip().lower() == "true"
-            or bool(classes & cls._HIDDEN_CLASSES)
-            or bool(re.search(
+        if tag in cls._NON_RENDERED or "hidden" in attributes or "inert" in attributes:
+            return True
+
+        def hides(name, value):
+            value = value or ""
+            if name == "aria-hidden":
+                return value.strip().lower() == "true"
+            if name == "class":
+                return bool(set(value.lower().split()) & cls._HIDDEN_CLASSES)
+            return bool(re.search(
                 r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|"
                 r"content-visibility\s*:\s*hidden)\b",
-                style, flags=re.IGNORECASE,
+                value, flags=re.IGNORECASE,
             ))
-        )
+
+        hidden = False
+        for name in ("aria-hidden", "class", "style"):
+            states = {hides(name, value) for key, value in attrs if key == name}
+            if len(states) > 1:
+                raise ValueError("RAW_VISIBILITY_ATTRIBUTE_CONFLICT_HOLD")
+            hidden = hidden or True in states
+        return hidden
 
     def handle_starttag(self, tag, attrs):
         if tag == "base":
@@ -238,9 +252,22 @@ class _RawPairHTML(HTMLParser):
                 self.blocked_stack.append(tag)
             return
         if tag == "a":
-            self.stack.append((tag, dict(attrs).get("href"), []))
+            hrefs = [value for name, value in attrs if name == "href"]
+            # HTML permits recovery from duplicate attributes, but choosing
+            # a later href can attest a different event from the first.
+            if len(hrefs) > 1:
+                raise ValueError("RAW_ANCHOR_DUPLICATE_HREF_HOLD")
+            self.stack.append((tag, hrefs[0] if hrefs else None, []))
         elif tag in ("h1", "h2", "h3"):
             self.stack.append((tag, None, []))
+
+    def handle_startendtag(self, tag, attrs):
+        # A hidden non-void HTML tag cannot establish an immediate closing
+        # boundary from self-closing syntax. Do not expose following content
+        # by accepting HTMLParser's synthetic start/end pair.
+        if tag not in self._VOID and (self.blocked_stack or self._not_visible(tag, attrs)):
+            raise ValueError("RAW_HIDDEN_NONVOID_SELFCLOSE_HOLD")
+        super().handle_startendtag(tag, attrs)
 
     def handle_data(self, data):
         if not self.blocked_stack:
@@ -793,6 +820,10 @@ def _tourism_list_record(raw, event_id):
         value = " ".join((matches[0].text or "").split())
         if not value or len(value) > 300 or len(matches[0]):
             raise ValueError("TOURISM_FIELD_HOLD:" + tag)
+        # Every required label must carry visible evidence; a visible street
+        # cannot compensate for a blank city or town. Preserve source spelling.
+        if tag in ("EventName", "City", "Town", "StreetAddress") and not _ce_has_visible_label(value):
+            raise ValueError("TOURISM_FIELD_HOLD:" + tag)
         return value
 
     events = one(root, "Events", child=True)
@@ -801,12 +832,23 @@ def _tourism_list_record(raw, event_id):
     if len(rows) != 1 or one(rows[0], "EventID") != event_id:
         raise ValueError("TOURISM_LIST_IDENTITY_HOLD")
     row = rows[0]
+    def clock(node, tag):
+        value = one(node, tag)
+        pattern = (r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?"
+                   r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+        if not re.fullmatch(pattern, value) or value.endswith("-00:00"):
+            raise ValueError("TOURISM_CLOCK_HOLD:" + tag)
+        try:
+            return utc(value)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError("TOURISM_CLOCK_HOLD:" + tag) from exc
+
     addr = one(row, "PostalAddress", child=True)
     return {"title": one(row, "EventName"),
-            "start": utc(one(row, "StartDateTime")), "end": utc(one(row, "EndDateTime")),
-            "status": one(row, "EventStatus"), "updated": utc(one(row, "UpdateTime")),
+            "start": clock(row, "StartDateTime"), "end": clock(row, "EndDateTime"),
+            "status": one(row, "EventStatus"), "updated": clock(row, "UpdateTime"),
             "venue": one(addr, "City") + one(addr, "Town") + one(addr, "StreetAddress"),
-            "list_updated": utc(one(root, "UpdateTime"))}
+            "list_updated": clock(root, "UpdateTime")}
 
 
 class _TourismDetail(_RawPairHTML):
@@ -814,16 +856,95 @@ class _TourismDetail(_RawPairHTML):
         super().__init__()
         self.visible = []
         self.first_level = []
+        self.address_values = []
+        self.status_values = []
+        self.period_values = {"活動起始日期時間": [], "活動結束日期時間": []}
+        self.period_structure_invalid = False
+        self.status_structure_invalid = False
+        self.address_structure_invalid = False
+        self._dl_fields = []
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if self.blocked_stack:
+            return
+        if (self._dl_fields and self._dl_fields[-1]["field"] is None
+                and self._dl_fields[-1]["term"] == "郵政地址" and tag != "dd"):
+            self.address_structure_invalid = True
+        if (self._dl_fields and self._dl_fields[-1]["field"] is None
+                and self._dl_fields[-1]["term"] == "活動狀態" and tag != "dd"):
+            self.status_structure_invalid = True
+        if (self._dl_fields and self._dl_fields[-1]["field"] is None
+                and self._dl_fields[-1]["term"] in self.period_values and tag != "dd"):
+            self.period_structure_invalid = True
+        if tag == "dl":
+            if self._dl_fields and (self._dl_fields[-1]["field"] is not None
+                                    or self._dl_fields[-1]["term"] == "郵政地址"):
+                self.address_structure_invalid = True
+            if self._dl_fields and self._dl_fields[-1]["term"] == "活動狀態":
+                self.status_structure_invalid = True
+            if self._dl_fields and self._dl_fields[-1]["term"] in self.period_values:
+                self.period_structure_invalid = True
+            self._dl_fields.append({"field": None, "term": None, "chunks": []})
+        elif tag in ("dt", "dd") and self._dl_fields:
+            frame = self._dl_fields[-1]
+            if frame["field"] is not None or (tag == "dt" and frame["term"] == "郵政地址"):
+                self.address_structure_invalid = True
+            if tag == "dd" and frame["term"] is None:
+                self.address_structure_invalid = True
+            frame.update(field=tag, chunks=[])
 
     def handle_data(self, data):
         super().handle_data(data)
-        if not self.blocked_stack:
-            if data.strip():
-                self.visible.append(data.strip())
+        if not self.blocked_stack and data.strip():
+            self.visible.append(data.strip())
+            if self._dl_fields and self._dl_fields[-1]["field"] is not None:
+                self._dl_fields[-1]["chunks"].append(data.strip())
+            elif self._dl_fields and self._dl_fields[-1]["term"] == "郵政地址":
+                self.address_structure_invalid = True
+            elif self._dl_fields and self._dl_fields[-1]["term"] == "活動狀態":
+                self.status_structure_invalid = True
+            elif self._dl_fields and self._dl_fields[-1]["term"] in self.period_values:
+                self.period_structure_invalid = True
 
     def handle_endtag(self, tag):
-        if tag == "h1" and not self.blocked_stack:
-            self.first_level.extend(" ".join("".join(i[2]).split()) for i in self.stack if i[0] == "h1")
+        if not self.blocked_stack:
+            if tag == "h1":
+                self.first_level.extend(" ".join("".join(i[2]).split()) for i in self.stack if i[0] == "h1")
+            if self._dl_fields:
+                frame = self._dl_fields[-1]
+                if frame["field"] is None and frame["term"] == "郵政地址":
+                    self.address_structure_invalid = True
+                if frame["field"] is None and frame["term"] == "活動狀態":
+                    self.status_structure_invalid = True
+                if frame["field"] is None and frame["term"] in self.period_values:
+                    self.period_structure_invalid = True
+                if tag in ("dt", "dd"):
+                    if frame["field"] != tag:
+                        self.address_structure_invalid = True
+                    else:
+                        value = " ".join(" ".join(frame["chunks"]).split())
+                        if tag == "dt":
+                            frame["term"] = value.rstrip("：:").strip()
+                            if frame["term"] == "郵政地址" and len(self._dl_fields) != 1:
+                                self.address_structure_invalid = True
+                            if frame["term"] == "活動狀態" and len(self._dl_fields) != 1:
+                                self.status_structure_invalid = True
+                            if frame["term"] in self.period_values and len(self._dl_fields) != 1:
+                                self.period_structure_invalid = True
+                        else:
+                            if frame["term"] == "郵政地址":
+                                self.address_values.append(value)
+                            if frame["term"] == "活動狀態":
+                                self.status_values.append(value)
+                            if frame["term"] in self.period_values:
+                                self.period_values[frame["term"]].append(value)
+                            frame["term"] = None
+                    frame.update(field=None, chunks=[])
+                elif tag == "dl":
+                    if frame["field"] is not None or frame["term"] == "郵政地址":
+                        self.address_structure_invalid = True
+                    self._dl_fields.pop()
         super().handle_endtag(tag)
 
 
@@ -839,13 +960,23 @@ def _tourism_detail_bound(raw, event_id, rec):
     # individual sessions, prices, or title from unrelated navigation text.
     for label, key in [("活動起始日期時間", "start"), ("活動結束日期時間", "end")]:
         value = rec[key].astimezone(_TOURISM_TZ).strftime("%Y-%m-%d %H:%M")
-        seen = re.findall(re.escape(label) + r"\s*[:：]?\s*(\d{4}-\d\d-\d\d\s+\d\d:\d\d)(?![\d:])", visible)
-        if not seen or {" ".join(v.split()) for v in seen} != {value}:
+        seen = page.period_values[label]
+        if page.period_structure_invalid or not seen or set(seen) != {value}:
             raise ValueError("TOURISM_DETAIL_PERIOD_MISMATCH_HOLD")
-    if not re.search(r"郵政地址\s*[:：]?\s*(?:\d{3,6}\s*)?" + re.escape(rec["venue"]), visible):
+    # Only a complete visible value paired with the exact structural term
+    # qualifies. Text that resembles another role inside the value is data.
+    address_pattern = r"(?:\d{3,6}\s*)?" + re.escape(rec["venue"])
+    address_values_match = (bool(page.address_values)
+                            and all(re.fullmatch(address_pattern, v) for v in page.address_values))
+    # An explicitly malformed status with a complete exact address is a status
+    # HOLD even if the shared structural parser also reports a generic error.
+    if page.status_structure_invalid and address_values_match:
+        raise ValueError("TOURISM_STATUS_NOT_CONFIRMED_HOLD")
+    if page.address_structure_invalid or page._dl_fields or not address_values_match:
         raise ValueError("TOURISM_DETAIL_ADDRESS_MISMATCH_HOLD")
     status = {"EventScheduled": "活動照期舉行", "EventRescheduled": "活動改期"}.get(rec["status"])
-    if status is None or not re.search(r"活動狀態\s*[:：]?\s*" + status, visible):
+    if (status is None or page.status_structure_invalid or not page.status_values
+            or set(page.status_values) != {status}):
         raise ValueError("TOURISM_STATUS_NOT_CONFIRMED_HOLD")
 
 
@@ -994,9 +1125,17 @@ def _ntpc_candidate_review(*, listing, list_url, event_id, list_sha256, as_of,
     title, address, venue, category, author = (
         " ".join(row.get(key, "").split()) for key in ("title","address","place","className","author"))
     required = (title, venue, author) if list_only else (title, address, venue, category, author)
-    if (not all(0 < len(v) <= 300 for v in required) or len(category) > 300
-            or author == "測試機關"):
+    if (not all(0 < len(v) <= 300 and _ce_has_visible_label(v) for v in required)
+            or len(category) > 300 or author == "測試機關"):
         raise ValueError("NTPC_REQUIRED_FIELDS_HOLD")
+    # Contact columns are not forwarded; do not leak email-shaped contact
+    # details embedded inside otherwise eligible display labels either.
+    email_shape = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+    if any(email_shape.search(v) for v in (title, venue)
+           + (() if list_only else (address, category))):
+        raise ValueError("NTPC_REQUIRED_FIELDS_HOLD")
+    if list_only and email_shape.search(category):
+        category = ""
     start, end, modified = (_ntpc_day(row[key]) for key in ("activeDate","activeEndDate","modifiedDate"))
     if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
         raise ValueError("NTPC_REVIEW_CLOCK_HOLD")
@@ -1006,16 +1145,75 @@ def _ntpc_candidate_review(*, listing, list_url, event_id, list_sha256, as_of,
     matched_address = False
     if not list_only:
         _tourism_match_hash(detail, detail_sha256)
-        p = _TourismDetail()
+        class _NTPCDetail(_TourismDetail):
+            """Collect complete NTPC paired-detail location roles only."""
+
+            def __init__(self):
+                super().__init__()
+                self.location_values = {name: [] for name in
+                    ("活動場地", "活動地點", "場地", "活動地址", "地址")}
+                self.location_structure_invalid = False
+                self._last_location_frame = None
+
+            def handle_starttag(self, tag, attrs):
+                frame = self._dl_fields[-1] if self._dl_fields else None
+                pending = frame is not None and frame["term"] in self.location_values
+                field = frame["field"] if frame is not None else None
+                super().handle_starttag(tag, attrs)
+                if not self.blocked_stack:
+                    if tag == "dd" and frame is not None and frame is self._last_location_frame and not pending:
+                        self.location_structure_invalid = True
+                    elif tag in ("dt", "dl"):
+                        self._last_location_frame = None
+                if not self.blocked_stack and pending:
+                    if (field is None and tag != "dd") or (field is not None and tag in ("dt", "dd", "dl")):
+                        self.location_structure_invalid = True
+
+            def handle_data(self, data):
+                if not self.blocked_stack and data.strip() and self._dl_fields:
+                    frame = self._dl_fields[-1]
+                    if frame["field"] is None and frame["term"] in self.location_values:
+                        self.location_structure_invalid = True
+                super().handle_data(data)
+
+            def handle_endtag(self, tag):
+                if not self.blocked_stack and self._dl_fields:
+                    frame = self._dl_fields[-1]
+                    if frame["field"] is None and frame["term"] in self.location_values:
+                        self.location_structure_invalid = True
+                    if tag == "dt" and frame["field"] == "dt":
+                        label = " ".join(" ".join(frame["chunks"]).split()).rstrip("：:").strip()
+                        if label in self.location_values and len(self._dl_fields) != 1:
+                            self.location_structure_invalid = True
+                    if frame["term"] in self.location_values and frame["field"] is not None:
+                        if tag == "dd" and frame["field"] == "dd":
+                            if len(self._dl_fields) != 1:
+                                self.location_structure_invalid = True
+                            self.location_values[frame["term"]].append(
+                                " ".join(" ".join(frame["chunks"]).split()))
+                            self._last_location_frame = frame
+                        elif tag in ("dt", "dd", "dl"):
+                            self.location_structure_invalid = True
+                super().handle_endtag(tag)
+
+        p = _NTPCDetail()
         p.feed(detail.decode("utf-8-sig", "strict"))
         p.close()
         if title not in p.first_level:
             raise ValueError("NTPC_DETAIL_TITLE_HOLD")
-        visible = " ".join(" ".join(p.visible).split())
-        venue_re = r"\s*".join(re.escape(c) for c in venue if not c.isspace())
-        address_re = r"\s*".join(re.escape(c) for c in address if not c.isspace())
-        matched_place = bool(re.search(r"(?:活動場地|活動地點|場地)\s*[:：]?\s*" + venue_re, visible))
-        matched_address = bool(re.search(r"(?:活動地址|活動地點|地址)\s*[:：]?\s*" + address_re, visible))
+        # Preserve the original whitespace-insensitive comparison, but require
+        # the complete value of an eligible structural role, never a prefix.
+        keys = {name: {"".join(v.split()) for v in values}
+                for name, values in p.location_values.items()}
+        venue_roles = keys["活動場地"] | keys["場地"]
+        address_roles = keys["活動地址"] | keys["地址"]
+        generic_role = keys["活動地點"]
+        if (p.location_structure_invalid or p._dl_fields
+                or any(len(values) > 1 for values in (venue_roles, address_roles, generic_role))):
+            raise ValueError("NTPC_DETAIL_LOCATION_HOLD")
+        venue_key, address_key = "".join(venue.split()), "".join(address.split())
+        matched_place = venue_key in venue_roles or venue_key in generic_role
+        matched_address = address_key in address_roles or address_key in generic_role
         if not (matched_place or matched_address):
             raise ValueError("NTPC_DETAIL_LOCATION_HOLD")
 
@@ -1211,6 +1409,8 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
             title=_ce_safe_text(row.get("Caption"),160)
             venue=_ce_safe_text(row.get("Venue"),160)
             category=_ce_safe_text(row.get("Category"),80)
+            if not _ce_has_visible_label(category):
+                category=None
             begin,end=(_ce_day(row.get(k)) for k in ("StartDate","EndDate"))
             if not _ce_has_visible_label(title) or not _ce_has_visible_label(venue) or end<begin:
                 raise ValueError("CE_REQUIRED_FIELD_HOLD")
@@ -1512,7 +1712,8 @@ def _od_board_row(row, source, as_of):
     source_id=rc.get("source_event_id")
     title=_ce_safe_text(row.get("title"), 240)
     place=_ce_safe_text(row.get("location"), 240)
-    if (not isinstance(source_id,str) or not identity.fullmatch(source_id) or not title or not place
+    if (not isinstance(source_id,str) or not identity.fullmatch(source_id)
+            or not _ce_has_visible_label(title) or not _ce_has_visible_label(place)
             or rc.get("record_id")!=code+":"+source_id or rc.get("platform_id")!=code
             or rc.get("scope")!="CANDIDATE_PREVIEW_ONLY" or rc.get("decision")!="REVIEW_WITH_HOLD"
             or rc.get("evidence_mode")!="LIST_ONLY" or rc.get("detail_decision")!="HOLD"
@@ -1526,7 +1727,7 @@ def _od_board_row(row, source, as_of):
     if precision=="LIST_CALENDAR_DAYS_ONLY" and code!="TOURISM7778":
         start,end=(_ce_day(rc.get(k)) for k in ("period_start_date","period_end_date"))
     elif precision=="LIST_TIMESTAMP_PERIOD_ONLY" and code in {"TOURISM7778","TAIPEI121340"}:
-        start,end=(utc(rc.get(k)) for k in ("period_start_at","period_end_at"))
+        start,end=(_od_review_clock(rc.get(k)) for k in ("period_start_at","period_end_at"))
     else:
         raise ValueError("OD_BOARD_PERIOD_PRECISION_HOLD")
     if end<start:
@@ -1771,7 +1972,8 @@ def _open_data_review_preview_components(raw, board_sha256):
         title=_ce_safe_text(card.get("title"),240)
         location=_ce_safe_text(card.get("location"),240)
         members=card.get("members")
-        if (not title or not location or not isinstance(decision,str) or decision not in labels
+        if (not _ce_has_visible_label(title) or not _ce_has_visible_label(location)
+                or not isinstance(decision,str) or decision not in labels
                 or not isinstance(members,list)
                 or not ((2<=len(members)<=len(codes)) if decision=="POSSIBLE_DUPLICATE_REVIEW" else len(members)==1)):
             raise ValueError("OD_PREVIEW_CARD_SCHEMA_HOLD")
@@ -1800,7 +2002,7 @@ def _open_data_review_preview_components(raw, board_sha256):
                 fields=val["observed_labels"]
                 if (not isinstance(fields,dict) or set(fields)!={"title","location"}
                         or any(not isinstance(fields[k],str) or _ce_safe_text(fields[k],240)!=fields[k]
-                               or not fields[k] or _od_label_key(fields[k])!=_od_label_key(expected)
+                               or not _ce_has_visible_label(fields[k]) or _od_label_key(fields[k])!=_od_label_key(expected)
                                for k,expected in (("title",title),("location",location)))):
                     raise ValueError("OD_PREVIEW_SOURCE_LABEL_BINDING_HOLD")
                 if decision=="POSSIBLE_DUPLICATE_REVIEW":
@@ -1917,6 +2119,23 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
                  "EXPIRED_BY_PRIOR_PERIOD" if expired else "NOT_OBSERVED_RETAIN_LKG_REVIEW"}
         else:
             left,right=a[1],b[1]
+            # Compare equivalent representations only within the same precision.
+            # Preserve raw invalid/legacy timestamp spellings and validation
+            # behavior; never normalize an overflowing offset into equality.
+            if left[-1]==right[-1]:
+                def semantic_period(values):
+                    precision=values[-1]
+                    endpoints=values[2:4]
+                    if precision=="LIST_CALENDAR_DAYS_ONLY":
+                        endpoints=tuple(_ce_day(v).isoformat() for v in endpoints)
+                    elif precision=="LIST_TIMESTAMP_PERIOD_ONLY":
+                        pattern=(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,6})?)?"
+                                 r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")
+                        endpoints=tuple(utc(v).isoformat() if isinstance(v,str)
+                                        and re.fullmatch(pattern,v) and not v.endswith("-00:00")
+                                        else v for v in endpoints)
+                    return (*values[:2],*endpoints,precision)
+                left,right=semantic_period(left),semantic_period(right)
             if not (a[3] and b[3]):
                 # A V1 clustered card preserves the shared normalized labels, not
                 # each member's formatting. Compare only what both frames know.

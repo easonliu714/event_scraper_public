@@ -13,7 +13,9 @@ PRICES = {"presale_single_day": 150, "standard_single_day": 250,
           "presale_two_day": 250, "standard_two_day": 500}
 
 def exact_url(value, expected):
-    if not isinstance(value, str):
+    # The observed source href must match the pinned literal before parsing;
+    # urlsplit may silently strip controls or empty delimiters.
+    if not isinstance(value, str) or value != expected:
         return False
     try:
         a, b = urlsplit(value), urlsplit(expected)
