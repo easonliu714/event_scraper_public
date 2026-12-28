@@ -20,7 +20,14 @@
     return Number.isSafeInteger(value) && value >= 0 ? value : null;
   }
   function summarize(feed, status) {
-    if (!Array.isArray(feed) || !status || typeof status !== "object" || Array.isArray(status)) {
+    // Keep this static reader aligned with the formal card loader's accepted shape.
+    // A malformed response cannot establish a partial or zero publication count.
+    const displayFields = ['date', 'location', 'type', 'platform', 'url',
+      'img_url', 'description', 'price', 'scraped_at'];
+    if (!Array.isArray(feed) || feed.some(row => !row || typeof row !== 'object'
+        || Array.isArray(row) || typeof row.title !== 'string' || !row.title.trim()
+        || displayFields.some(key => row[key] !== null && typeof row[key] === 'object'))
+        || !status || typeof status !== "object" || Array.isArray(status)) {
       throw new Error("READONLY_SCHEMA_HOLD");
     }
     const published = feed.filter(row => row && typeof row === "object" && row.published === true);
@@ -564,6 +571,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     mono=()=>view?.performance?.now(), arm=(fn,ms)=>view?.setTimeout(fn,ms), clear=id=>view?.clearTimeout(id)}) {
   const node = id => document.getElementById('v3-local-'+id);
   let db, work = Promise.resolve(), opened = false, snapshot, dirty = false, bound=false;
+  let preferenceEditRevision=0;
   let observation=0, fencedThrough=0, proof, timer, clockBlocked=false;
   const browseFacets={region:'',type:'',day:''};
   let facetVersion, availableFacets={region:[],type:[]};
@@ -776,10 +784,10 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         else if (change.fromShelf) node('favorite').focus?.();
         return;
       }
-      if (change.type==='prefs') dirty=false;
+      if (change.type==='prefs' && change.editRevision===preferenceEditRevision) dirty=false;
       await refreshDue();
       render(true);
-      status('已儲存於此瀏覽器。');
+      status(change.type==='prefs' && dirty ? '已儲存送出的設定；目前新變更尚未儲存。' : '已儲存於此瀏覽器。');
     });
   }
   function saveOrder(value) {
@@ -1084,10 +1092,11 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
           if (typeof view?.init==='function') void view.init();
           else void queue(refreshDue);
         });
-        node('preferences').addEventListener('input', () => { dirty=true; });
+        node('preferences').addEventListener('input', () => { dirty=true; ++preferenceEditRevision; });
         node('preferences').addEventListener('submit', event => {
           event.preventDefault();
-          void personally({type:'prefs',values:{regions:selections('regions'),types:selections('types'),notices:node('notices').checked}});
+          void personally({type:'prefs',editRevision:preferenceEditRevision,
+            values:{regions:selections('regions'),types:selections('types'),notices:node('notices').checked}});
         });
       }
       snapshot=await getLocal(db);
@@ -1144,9 +1153,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-39";
-  const htmlSha = "d278bad803bbdd58e5df45f5b0c043e5e9451d247e659b42ec3becd8b1aab880";
-  const jsSha = "b3c6e4fd9403b7c0ae9da41ecd6a4066c24cff1d3568e0dc5249ffec3ef6f623";
+  const version = "ER-V3-G04-43";
+  const htmlSha = "88f8ff944386da2be27073d064bcfc506fd8c1349f05d8591e578da7c0eefb72";
+  const jsSha = "a1b61a21ab54cf2201da0339b562c27bcee0c5603c217fbbb8e02ba5d02a6a38";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1183,7 +1192,11 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-35',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-36',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-37',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-38'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-38',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-39',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-40',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-41',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-42'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;

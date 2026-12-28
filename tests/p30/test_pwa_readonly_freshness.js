@@ -436,6 +436,48 @@ async function testFormalCardDetailIdentity(html) {
   if(passed!==checks.length)throw Error('R07_FORMAL_CARD_DETAIL_IDENTITY failures');
 }
 
+async function testReceiptObservationCalendar(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1],checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const ui=browserContext(makeClock(),async path=>{assert.match(path,/^data\.json\?t=\d+$/);return response([]);});
+  vm.runInContext(inline,ui.context);await ui.context.init();
+  const url='https://example.invalid/event',img='https://example.invalid/fixture.png';
+  const row={url,img_url:img,title:'Fixture',date:'2027-01-02',price:'NT$1,200',formal_field_pass:true,golden_accepted:true};
+  const metaAt=observed_at=>({sources:[url],field_evidence:{date:{source:url,value:row.date,role:'EVENT_DATE',decision:'REVIEW',observed_at}},
+    image_evidence:{source:url,image_url:img,role:'EVENT_IMAGE',decision:'REVIEW',observed_at},
+    detail_evidence:[{label:'活動日期',value:row.date,source:url,role:'EVENT_DATE',decision:'REVIEW',observed_at}]});
+  const formalAt=observed_at=>({...row,_formal_field_evidence:{price:{source:url,value:row.price,role:'EVENT_ADMISSION_PRICE',decision:'GOLDEN_ACCEPTED',accepted:true,observed_at}},
+    detail_evidence:[{label:'活動日期',value:row.date,source:url,role:'EVENT_DATE',decision:'GOLDEN_ACCEPTED',observed_at}]});
+  const cases=[['valid leap day UTC','2028-02-29T12:30:00Z',true],['valid offset','2027-01-03T12:30:00+08:00',true],
+    ['valid fractional','2027-01-03T12:30:00.123456Z',true],['valid minute offset','2027-01-03 12:30-05:00',true],
+    ['invalid nonleap Feb29','2027-02-29T12:00:00Z',false],['invalid Feb30','2028-02-30T12:00:00Z',false],
+    ['invalid Apr31','2027-04-31T12:00:00+08:00',false],['invalid 24h','2027-01-03T24:00:00Z',false],
+    ['invalid month name','Jan 3 2027 12:00:00Z',false],['invalid naive','2027-01-03T12:00:00',false],
+    ['invalid year zero','0000-01-03T12:00:00Z',false],['invalid offset range','2027-01-03T12:00:00+08:60',false]];
+  for(const [label,stamp,valid] of cases) {
+    const m=metaAt(stamp),f=formalAt(stamp),prior=JSON.stringify([m,f]);
+    check(label+' review field',()=>{const got=ui.context.candidateReviewField(row,m,'date',['EVENT_DATE']);
+      assert.equal(got.value,valid?row.date:'未確認');assert.equal(got.hold,valid?null:'FIELD_DATE_PROVENANCE_HOLD');});
+    check(label+' review image',()=>assert.equal(ui.context.candidateReviewImage(row,m),valid?img:null));
+    check(label+' review detail',()=>assert.equal(ui.context.candidateReviewDetailEvidence(row,m).length,valid?1:0));
+    check(label+' formal price',()=>assert.equal(ui.context.formalCardPriceSummary(f),valid?'NT$1,200（詳官方）':'票價詳官方資訊'));
+    check(label+' formal detail',()=>assert.equal(ui.context.formalEventDetailEvidence(f).length,valid?1:0));
+    check(label+' raw receipts unchanged',()=>assert.equal(JSON.stringify([m,f]),prior));
+  }
+  const validStamp=cases[0][1],bad=metaAt(validStamp),formal=formalAt(validStamp);
+  bad.field_evidence.date.source='https://example.invalid/other'; bad.image_evidence.role='OTHER';bad.detail_evidence[0].decision='GOLDEN_ACCEPTED';
+  formal._formal_field_evidence.price.decision='REVIEW';formal.detail_evidence[0].source='https://example.invalid/other';
+  check('valid clock does not override review source',()=>assert.equal(ui.context.candidateReviewField(row,bad,'date',['EVENT_DATE']).value,'未確認'));
+  check('valid clock does not override image role',()=>assert.equal(ui.context.candidateReviewImage(row,bad),null));
+  check('valid clock does not promote review detail',()=>assert.equal(ui.context.candidateReviewDetailEvidence(row,bad).length,0));
+  check('valid clock does not promote formal price',()=>assert.equal(ui.context.formalCardPriceSummary(formal),'票價詳官方資訊'));
+  check('valid clock does not override formal detail source',()=>assert.equal(ui.context.formalEventDetailEvidence(formal).length,0));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R06_RECEIPT_OBSERVATION_CALENDAR '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R06_RECEIPT_OBSERVATION_CALENDAR failures');
+}
+
 async function testFormalDisappearedFacetsCanBeCleared(html) {
   const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
   const row = (title, platform, type) => ({title,platform,type,
@@ -480,6 +522,52 @@ async function testFormalDisappearedFacetsCanBeCleared(html) {
     assert.equal(reads,2,"clearing the selected missing choice does not fetch a new feed");
   }
   console.log("PASS R07_FORMAL_DISAPPEARED_FACETS_CLEAR");
+}
+
+async function testFreshnessFormalSchemaParity(html,js) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1],checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const current={title:'Fixture current',platform:'Fixture',type:'Test',url:'https://example.invalid/current',scraped_at:'2026-12-16T01:00:00Z',published:true};
+  const status={production:{eventFeedReleaseState:'HARD_HOLD_NO_PUBLICATION'}};
+  let feed=[current],formalCalls=0,summaryCalls=0;
+  const ui=browserContext(makeClock(),async path=>{
+    if(/^data\.json\?t=\d+$/.test(path)){formalCalls++;return response(JSON.parse(JSON.stringify(feed)));}
+    if(/^\.\/data\.json\?read_only=\d+$/.test(path)){summaryCalls++;return response(JSON.parse(JSON.stringify(feed)));}
+    if(/^\.\/platform_status\.json\?read_only=\d+$/.test(path)){summaryCalls++;return response(status);}
+    assert.fail('unexpected fetch '+path);
+  });
+  vm.runInContext(inline,ui.context);vm.runInContext(js,ui.context);
+  await ui.context.init();const api=ui.context.EventRadarReadOnlyFreshness;
+  const first=await api.refresh();
+  check('valid initial published count',()=>assert.equal(first.publishedCount,1));
+  const known=ui.nodes.get('event-list').innerHTML, marker=ui.context.localStorage.getItem('lastDataTime');
+  const malformed=[['null row',[null]],['array row',[[]]],['missing title',[{published:true}]],['blank title',[{title:' ',published:true}]],
+    ['numeric title',[{title:7,published:true}]],['mixed valid invalid',[current,null]],['not array',{title:'Fixture'}]];
+  for(const name of ['date','location','type','platform','url','img_url','description','price','scraped_at'])
+    malformed.push(['compound '+name,[{...current,[name]:{}}]]);
+  for(const [name,raw] of malformed) {
+    feed=raw;const beforeF=formalCalls,beforeS=summaryCalls;
+    await ui.context.init();const result=await api.refresh();
+    check(name+' formal LKG and marker retained',()=>{assert.equal(ui.nodes.get('event-list').innerHTML,known);assert.equal(ui.context.localStorage.getItem('lastDataTime'),marker);});
+    check(name+' summary invalid not partial count',()=>{assert.equal(result,null);assert.match(ui.nodes.get('pwa-freshness-detail').textContent,/FAIL\/UNKNOWN/);assert.doesNotMatch(ui.nodes.get('pwa-freshness-detail').textContent,/正式已發布 \d+ 筆/);});
+    check(name+' direct schema hold',()=>assert.throws(()=>api.summarize(raw,status),/READONLY_SCHEMA_HOLD/));
+    check(name+' bounded attempts unchanged',()=>assert.deepEqual([formalCalls-beforeF,summaryCalls-beforeS],[1,2]));
+  }
+  feed=[{title:'Legacy no flag',url:'https://example.invalid/legacy'},
+    {title:'Explicit unpublished',published:false,url:'https://example.invalid/unpublished'},
+    {...current,title:'Published valid',location:null,price:'',scraped_at:'bad'}];
+  await ui.context.init();const valid=await api.refresh();
+  check('valid legacy and published rows retained',()=>assert.equal(vm.runInContext('allEvents.length',ui.context),3));
+  check('published true only count unchanged',()=>assert.equal(valid.publishedCount,1));
+  check('bad timestamp remains unknown not schema rejection',()=>assert.equal(valid.lastObserved,null));
+  check('HOLD telemetry retained',()=>assert.equal(valid.state,'HOLD'));
+  feed=[];await ui.context.init();const empty=await api.refresh();
+  check('genuine empty feed accepted by both',()=>{assert.equal(empty.publishedCount,0);assert.equal(vm.runInContext('allEvents.length',ui.context),0);});
+  check('genuine zero rendered numeric',()=>assert.match(ui.nodes.get('pwa-freshness-detail').textContent,/正式已發布 0 筆/));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R06_FRESHNESS_FORMAL_SCHEMA_PARITY '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R06_FRESHNESS_FORMAL_SCHEMA_PARITY failures');
 }
 
 async function testBoundedReads(html, js) {
@@ -1127,6 +1215,63 @@ async function testLocalSortSameSnapshot(local) {
   const passed=checks.filter(r=>r.pass).length;
   console.log('R07_LOCAL_SORT_SAME_SNAPSHOT '+passed+'/'+checks.length);
   if(passed!==checks.length)throw Error('R07_LOCAL_SORT_SAME_SNAPSHOT failures');
+}
+
+async function testPendingPreferenceEdits(local) {
+  const {bindLocalPanel,openDB,getLocal}=local;
+  const {webcrypto}=require('node:crypto');
+  const factory=testFactory(),db=await openDB(factory),wall=Date.parse('2026-12-14T12:00:00+08:00');
+  const stamp='2026-12-14T10:00:00+08:00', receipt={epoch:1,wall,mono:0};
+  const row=(id,type,location)=>({source_event_id:id,platform:'fixture',title:'Fixture '+id,type,location,
+    url:'https://example.invalid/event/'+id,date:'2027-01-01',scraped_at:stamp});
+  const ui=browserContext(makeClock(),()=>assert.fail('preference edit cannot fetch'));
+  const panel=bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,clock:()=>wall,mono:()=>0,arm:()=>assert.fail('preference edit cannot schedule a timer')});
+  await panel.activate([row('a','展覽','臺北市'),row('b','音樂','新北市')],()=>'',undefined,receipt);
+  const node=id=>ui.nodes.get('v3-local-'+id);
+  const select=(id,values)=>{
+    const n=node(id);for(const option of n.children)option.selected=values.includes(option.value);
+    n.selectedOptions=n.children.filter(option=>option.selected);
+  };
+  const edit=(regions,types,notices)=>{
+    select('regions',regions);select('types',types);node('notices').checked=notices;
+    node('preferences').listeners.input({});
+  };
+  const formValues=()=>({regions:node('regions').children.filter(n=>n.selected).map(n=>n.value),
+    types:node('types').children.filter(n=>n.selected).map(n=>n.value),notices:node('notices').checked});
+  const submit=()=>node('preferences').listeners.submit({preventDefault(){}});
+  const settle=async()=>{for(let i=0;i<8;i++)await flush();};
+  const A={regions:['臺北市'],types:['展覽'],notices:true},B={regions:['新北市'],types:['音樂'],notices:false};
+  const checks=[],check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  edit(A.regions,A.types,A.notices);submit();
+  edit(B.regions,B.types,B.notices);
+  await settle();
+  const persistedA=await getLocal(db);
+  check('earlier submitted settings stored exactly',()=>assert.deepEqual(persistedA.persona.prefs,A));
+  check('newer unsaved form values not overwritten by earlier completion',()=>assert.deepEqual(formValues(),B));
+  check('status distinguishes newer unsaved edits',()=>assert.match(node('status').textContent,/新變更尚未儲存/));
+  // Test browser-like selectedOptions on subsequent submission from the actually rendered choices.
+  for(const id of ['regions','types'])node(id).selectedOptions=node(id).children.filter(o=>o.selected);
+  submit();await settle();
+  const persistedB=await getLocal(db);
+  check('second submission persists newer selected values',()=>assert.deepEqual(persistedB.persona.prefs,B));
+  check('second submission form matches durable values',()=>assert.deepEqual(formValues(),B));
+  check('no catalog mutation across preference submissions',()=>assert.deepEqual(persistedB.catalog,persistedA.catalog));
+  check('normal final successful status restored',()=>assert.match(node('status').textContent,/已儲存於此瀏覽器/));
+  edit(A.regions,A.types,A.notices);factory.rejectNextWrite();submit();
+  const C={regions:['臺北市','新北市'],types:['音樂'],notices:true};edit(C.regions,C.types,C.notices);
+  await settle(); const failed=await getLocal(db);
+  check('failed older save preserves durable preferences',()=>assert.deepEqual(failed.persona.prefs,persistedB.persona.prefs));
+  check('failed older save leaves newer form edits intact',()=>assert.deepEqual(formValues(),C));
+  check('failed older save does not falsely claim success',()=>assert.doesNotMatch(node('status').textContent,/已儲存/));
+  for(const id of ['regions','types'])node(id).selectedOptions=node(id).children.filter(o=>o.selected);
+  submit();await settle();
+  const committedC=await getLocal(db);
+  check('resubmitting retained edits commits correct settings',()=>assert.deepEqual(committedC.persona.prefs,C));
+  check('catalog retained after recovery',()=>assert.deepEqual(committedC.catalog,persistedA.catalog));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R07_PENDING_PREFERENCE_EDITS '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R07_PENDING_PREFERENCE_EDITS failures');
 }
 
 async function testOfflineActivityDetails() {
@@ -2270,9 +2415,103 @@ async function testOfflineColdShell(html,js) {
   await clicked();
   assert.equal(registrations,beforeV38+1,"exact previous v38 worker can be upgraded");
   console.log("PASS R06_PREVIOUS_V38_WORKER_EXACT_UPGRADE");
+  const exactV39=app+"?v3_offline_worker=ER-V3-G04-39";
+  const beforeV39=registrations;
+  foreignURL=exactV39+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV39,"modified v39 worker remains foreign");
+  foreignURL=exactV39;
+  await clicked();
+  assert.equal(registrations,beforeV39+1,"exact previous v39 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V39_WORKER_EXACT_UPGRADE");
+  const exactV40=app+"?v3_offline_worker=ER-V3-G04-40";
+  const beforeV40=registrations;
+  foreignURL=exactV40+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV40,"modified v40 worker remains foreign");
+  foreignURL=exactV40;
+  await clicked();
+  assert.equal(registrations,beforeV40+1,"exact previous v40 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V40_WORKER_EXACT_UPGRADE");
+  const exactV41=app+"?v3_offline_worker=ER-V3-G04-41";
+  const beforeV41=registrations;
+  foreignURL=exactV41+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV41,"modified v41 worker remains foreign");
+  foreignURL=exactV41;
+  await clicked();
+  assert.equal(registrations,beforeV41+1,"exact previous v41 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V41_WORKER_EXACT_UPGRADE");
+  const exactV42=app+"?v3_offline_worker=ER-V3-G04-42";
+  const beforeV42=registrations;
+  foreignURL=exactV42+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV42,"modified v42 worker remains foreign");
+  foreignURL=exactV42;
+  await clicked();
+  assert.equal(registrations,beforeV42+1,"exact previous v42 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V42_WORKER_EXACT_UPGRADE");
   console.log("PASS V3_G04_OPT_IN_ATOMIC_SHELL_COLD_START_LKG_NODE_MODEL");
 }
 
+
+async function testCandidateDetailCallbackBinding(html) {
+  const cut=(start,end)=>{const a=html.indexOf(start),b=html.indexOf(end,a+start.length);assert.ok(a>=0&&b>a);return html.slice(a,b);};
+  const nodes=new Map(),createNode=()=>({hidden:false,style:{},textContent:'',value:'',children:[],listeners:{},
+    classList:Object.assign(new Set(),{remove(name){this.delete(name);}}),
+    replaceChildren(...children){this.children=children;},append(...children){this.children.push(...children);},
+    removeAttribute(key){delete this[key];},addEventListener(type,fn){this.listeners[type]=fn;}});
+  const node=id=>{if(!nodes.has(id))nodes.set(id,createNode());return nodes.get(id);};
+  let suspended=0,formalRenders=0;
+  const formalUrl='https://example.invalid/formal',formalRows=[{title:'Formal untouched',url:formalUrl}];
+  const context=vm.createContext({URL,TextDecoder,window:{EventRadarV3Local:{suspend(){suspended++;}}},
+    allEvents:formalRows,readEvents:[formalUrl],formalEventDetailEvidence(){return [];},
+    document:{getElementById:node,querySelector:node,createElement:createNode},
+    closeModal(){node('detail-modal').classList.remove('open');},
+    renderList(){formalRenders++;},renderPagination(){}});
+  vm.runInContext(cut('let candidateReviewActive = false;','    let allEvents = [];')+
+    cut('function candidateReviewField(','    // UI budget for the entire same-origin read'),context);
+  const select=async rows=>{const blob=new Blob([JSON.stringify(rows)]);await context.loadCandidateReview({target:{value:'fixture-local',files:[blob]}});};
+  const record=(prefix,index)=>({title:prefix+' '+index,source_event_id:prefix+index,platform:'Fixture',
+    url:'https://example.invalid/'+prefix+'/'+index,_candidate:{scope:'CANDIDATE_PREVIEW_ONLY',decision:'REVIEW',published:false,
+      formal_field_pass:false,golden_accepted:false,hold_reasons:['fixture']}});
+  const modal=()=>node('detail-modal').classList.has('open'),title=()=>node('m-title').textContent,link=()=>node('m-link').href;
+  const click=i=>node('candidate-review-cards').children[i].listeners.click;
+  const checks=[],check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const A=[record('A',0),record('A',1)],B=[record('B',0),record('B',1)],C=[record('C',0),record('C',1)];
+  await select(A);const old=click(1);old();
+  check('initial current card exact detail',()=>{assert.ok(modal());assert.equal(title(),A[1].title);assert.equal(link(),A[1].url);});
+  await select(B);
+  check('successful replacement closes old modal',()=>assert.equal(modal(),false));
+  const beforeStale=[title(),link()]; old();
+  check('stale callback cannot open detail in replacement file',()=>assert.equal(modal(),false));
+  check('stale callback cannot overwrite title or link',()=>assert.deepEqual([title(),link()],beforeStale));
+  const current=click(1);current();
+  check('new callback opens exact replacement detail',()=>{assert.ok(modal());assert.equal(title(),B[1].title);assert.equal(link(),B[1].url);});
+  context.closeModal();await select([]);
+  check('rejected replacement keeps current cards',()=>assert.equal(node('candidate-review-cards').children.length,2));
+  current();
+  check('rejected replacement preserves current click authority',()=>{assert.ok(modal());assert.equal(title(),B[1].title);});
+  context.closeModal();await context.loadCandidateReview({target:{value:'',files:[]}});
+  current();
+  check('cancel leaves current click usable',()=>assert.equal(title(),B[1].title));
+  context.closeCandidateReview();current();
+  check('closed candidate mode denies old callback',()=>assert.equal(modal(),false));
+  await select(C);current();
+  check('reopened mode cannot reuse old callback',()=>assert.equal(modal(),false));
+  click(1)();
+  check('reopened current callback selects exact C row',()=>{assert.equal(title(),C[1].title);assert.equal(link(),C[1].url);});
+  context.openCandidateDetail(0);
+  check('legacy direct current index still usable',()=>{assert.equal(title(),C[0].title);assert.equal(link(),C[0].url);});
+  check('formal rows untouched',()=>assert.deepEqual(context.allEvents,formalRows));
+  check('formal read receipts untouched',()=>assert.deepEqual(context.readEvents,[formalUrl]));
+  check('successful imports only suspend 3 times',()=>assert.equal(suspended,3));
+  check('only explicit close mode renders formal list',()=>assert.equal(formalRenders,1));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R06_CANDIDATE_DETAIL_CALLBACK_BINDING '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R06_CANDIDATE_DETAIL_CALLBACK_BINDING failures');
+}
 
 async function testCandidateFileSelectionOrder(html) {
   const cut = (start, end) => {
@@ -2722,7 +2961,9 @@ async function testAdopted0800CumulativeRepairs(html, js) {
     const html=inputSource;
     const a=html.indexOf("function formalCardPriceSummary("),b=html.indexOf("function formalEventDetailEvidence(",a);
     if(a<0||b<a)throw Error("SOURCE_ANCHOR_MISSING");
-    const summary=new Function("isCandidateOfficialUrl",html.slice(a,b)+"\nreturn formalCardPriceSummary;")(raw=>{let url=new URL(raw);return url.protocol==="https:"&&!url.username&&!url.password;});
+    const stampStart=html.indexOf("function formalObservationStamp("),stampEnd=html.indexOf("    // L8: only an exact-source receipt",stampStart);
+    if(stampStart<0||stampEnd<stampStart)throw Error("SOURCE_OBSERVATION_ANCHOR_MISSING");
+    const summary=new Function("isCandidateOfficialUrl",html.slice(stampStart,stampEnd)+html.slice(a,b)+"\nreturn formalCardPriceSummary;")(raw=>{let url=new URL(raw);return url.protocol==="https:"&&!url.username&&!url.password;});
     const cases=[["一般票 NT$1,200NT$1,500","票價詳官方資訊"],["一般票 1,2001,500","票價詳官方資訊"],["一般票 NT$1,200,,1,500","票價詳官方資訊"],["一般票 1,200／／1,500","票價詳官方資訊"],["一般票 NT$1,200／","票價詳官方資訊"],["一般票 ／NT$1,200","票價詳官方資訊"],["一般票 1,200 1,500","票價詳官方資訊"],["一般票 12001500","票價詳官方資訊"],["一般票 1,200,1,500","票價詳官方資訊"],["一般票 1,20／1,500","票價詳官方資訊"],["一般入場票 NT$2,880／3,380／3,880／4,880；VIP 套票 NT$5,880／6,880","NT$2,880 起（詳官方）"],["一般票 NT$1,680、2,280；VIP 升級 NT$2,900","NT$1,680 起（詳官方）"],["一般票 1,200，1,500","票價詳官方資訊"],["一般票 1,200, 1,500","NT$1,200 起（詳官方）"],["一般票 1200元","NT$1,200 起（詳官方）"],["NT$1,200","NT$1,200（詳官方）"],["免費","免費（詳官方）"],["一般票 NT$1200／會員優惠 NT$500","票價詳官方資訊"]];
     const url="https://example.invalid/event";
     const row=price=>({url,price,formal_field_pass:true,golden_accepted:true,_formal_field_evidence:{price:{source:url,value:price,role:"EVENT_ADMISSION_PRICE",decision:"GOLDEN_ACCEPTED",accepted:true,observed_at:"2027-01-01T00:00:00Z"}}});
@@ -2758,8 +2999,8 @@ async function testAdopted0800CumulativeRepairs(html, js) {
     const cut=s=>{const a=s.indexOf("  const STATES ="),b=s.indexOf("  function taipei(",a);if(a<0||b<a)throw Error("SOURCE_ANCHOR");return s.slice(a,b)};
     function run(x){
      const {summarize}=new Function(cut(x)+"\nreturn {summarize};")();
-     const rows=cases.map(([name,stamp,report,valid,validReport])=>{const feed=[{published:true,scraped_at:stamp}],status={reportDate:report,publisherStatus:{state:"SUCCESS",last_verified_at:stamp,last_success:stamp,last_attempt:stamp,counts:{added:3,retained:2}},production:{eventFeedReleaseState:"HARD_HOLD_NO_PUBLICATION"}};const orig=JSON.stringify([feed,status]);const v=summarize(feed,status);const actual={observed:v.lastObserved,verified:v.lastVerified,success:v.lastSuccess,attempt:v.lastAttempt,report:v.statusReportDate,hold:v.state,counts:v.counts,unchanged:JSON.stringify([feed,status])===orig,ttl:v.ttlAuthority};const expected={observed:valid,verified:valid,success:valid,attempt:valid,report:validReport,hold:"HOLD",counts:{added:3,changed:null,retained:2,rejected:null},unchanged:true,ttl:"NOT_AVAILABLE_NO_TRUSTED_GATEWAY"};return {name,expected,actual,pass:JSON.stringify(expected)===JSON.stringify(actual)}});
-     const feed=[{published:true,scraped_at:"2027-02-30T11:12:13Z"},{published:true,scraped_at:"2027-02-28T10:00:00Z"},{published:false,scraped_at:"2027-03-04T10:00:00Z"}];
+     const rows=cases.map(([name,stamp,report,valid,validReport])=>{const feed=[{title:'fixture',published:true,scraped_at:stamp}],status={reportDate:report,publisherStatus:{state:"SUCCESS",last_verified_at:stamp,last_success:stamp,last_attempt:stamp,counts:{added:3,retained:2}},production:{eventFeedReleaseState:"HARD_HOLD_NO_PUBLICATION"}};const orig=JSON.stringify([feed,status]);const v=summarize(feed,status);const actual={observed:v.lastObserved,verified:v.lastVerified,success:v.lastSuccess,attempt:v.lastAttempt,report:v.statusReportDate,hold:v.state,counts:v.counts,unchanged:JSON.stringify([feed,status])===orig,ttl:v.ttlAuthority};const expected={observed:valid,verified:valid,success:valid,attempt:valid,report:validReport,hold:"HOLD",counts:{added:3,changed:null,retained:2,rejected:null},unchanged:true,ttl:"NOT_AVAILABLE_NO_TRUSTED_GATEWAY"};return {name,expected,actual,pass:JSON.stringify(expected)===JSON.stringify(actual)}});
+     const feed=[{title:'fixture invalid timestamp',published:true,scraped_at:"2027-02-30T11:12:13Z"},{title:'fixture valid timestamp',published:true,scraped_at:"2027-02-28T10:00:00Z"},{title:'fixture unpublished',published:false,scraped_at:"2027-03-04T10:00:00Z"}];
      const summary=summarize(feed,{production:{eventFeedReleaseState:"HARD_HOLD_NO_PUBLICATION"}});const actual=summary.lastObserved,expected="2027-02-28T10:00:00Z";rows.push({name:"invalid newer observation does not eclipse valid published source",actual,expected,pass:actual===expected&&summary.publishedCount===2&&summary.state==="HOLD"});return rows;
     }
     
@@ -2836,8 +3077,8 @@ async function main() {
   assert.equal(summarize(published, {
     publisherStatus: { state: "SUCCESS", last_success: "2026-11-10" }
   }).lastSuccess, null);
-  assert.equal(summarize([{ published: true, scraped_at: "bad" }], held).lastObserved, null);
-  assert.equal(summarize([{ published: false }, { published: true }], held).publishedCount, 1);
+  assert.equal(summarize([{ title: 'fixture', published: true, scraped_at: "bad" }], held).lastObserved, null);
+  assert.equal(summarize([{ title: 'fixture unpublished', published: false }, { title: 'fixture published', published: true }], held).publishedCount, 1);
   assert.throws(() => summarize({}, held), /READONLY_SCHEMA_HOLD/);
   assert.throws(() => summarize([], []), /READONLY_SCHEMA_HOLD/);
 
@@ -2951,19 +3192,23 @@ async function main() {
   assert.doesNotMatch(js, /repository_dispatch|workflow_dispatch|api\\.github\\.com|Authorization\\s*:|github_pat_|ghp_/);
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
   await testCandidateFileSelectionOrder(html);
+  await testCandidateDetailCallbackBinding(html);
   await testFormalRefreshShapeContract(html);
   await testFormalObservationRegression(html);
   await testFormalReadProjection(html);
   await testFormalObservationPresentation(html);
   await testFormalDetailRefreshBinding(html);
   await testFormalCardDetailIdentity(html);
+  await testReceiptObservationCalendar(html);
   await testFormalDisappearedFacetsCanBeCleared(html);
+  await testFreshnessFormalSchemaParity(html,js);
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);
   await testLocalV3();
   await testLocalSortControl(html);
   await testLocalSortSameSnapshot(require('../../docs/pwa-freshness.js').v3Local);
+  await testPendingPreferenceEdits(require('../../docs/pwa-freshness.js').v3Local);
   await testMissingFavoriteShelf(html);
   await testStaleFavoriteCardDoesNotCreateGhost();
   await testLocalPreferenceReasons(html);

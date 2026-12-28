@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-39">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-43">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -384,9 +384,7 @@
         const receipt = meta.field_evidence && meta.field_evidence[key];
         const sources = Array.isArray(meta.sources) ? meta.sources : [];
         const timestamp = receipt && receipt.observed_at;
-        const validTime = typeof timestamp === 'string'
-            && /(Z|[+-]\d{2}:\d{2})$/i.test(timestamp)
-            && !Number.isNaN(Date.parse(timestamp));
+        const validTime = formalObservationStamp(timestamp) !== null;
         const proven = receipt && typeof receipt === 'object'
             && validTime && receipt.value === value
             && typeof receipt.source === 'string'
@@ -403,6 +401,18 @@
             : { value: '未確認', hold: 'FIELD_' + key.toUpperCase() + '_PROVENANCE_HOLD' };
     }
 
+
+    // Same strict observation semantics as the existing local R06 snapshot.
+    // This is an in-page observation floor, NOT a publisher version or trusted clock.
+    function formalObservationStamp(value) {
+      if (typeof value !== 'string') return null;
+      const match=/^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.exec(value);
+      if (!match || match[1].startsWith('0000-')) return null;
+      const day=Date.parse(match[1]+'T00:00:00Z');
+      if (!Number.isFinite(day) || new Date(day).toISOString().slice(0,10)!==match[1]) return null;
+      const stamp=Date.parse(value);
+      return Number.isFinite(stamp) ? stamp : null;
+    }
 
     // L8: only an exact-source receipt can authorize a display-price summary.
     // General admission is separated from service fees, VIP add-ons and presale conditions.
@@ -441,9 +451,7 @@
         if (!r || r.source !== row.url || r.image_url !== row.img_url
             || r.role !== 'EVENT_IMAGE' || r.decision !== 'REVIEW'
             || !Array.isArray(meta.sources) || !meta.sources.includes(row.url)
-            || typeof r.observed_at !== 'string'
-            || !/(Z|[+-]\d{2}:\d{2})$/i.test(r.observed_at)
-            || Number.isNaN(Date.parse(r.observed_at))
+            || formalObservationStamp(r.observed_at) === null
             || !isCandidateOfficialUrl(row.img_url)) return null;
         return new URL(row.img_url).href;
     }
@@ -458,9 +466,7 @@
             && typeof r.value === 'string' && r.value.trim() && r.value.length <= 500
             && roles.has(r.role) && r.decision === 'REVIEW'
             && r.source === row.url && Array.isArray(meta.sources) && meta.sources.includes(row.url)
-            && typeof r.observed_at === 'string'
-            && /(Z|[+-]\d{2}:\d{2})$/i.test(r.observed_at)
-            && !Number.isNaN(Date.parse(r.observed_at)))
+            && formalObservationStamp(r.observed_at) !== null)
             .map(r => ({label:r.label,role:r.role,value:r.value}));
     }
 
@@ -658,7 +664,9 @@
                 card.append(im);
             }
             card.append(body);
-            card.addEventListener('click', () => openCandidateDetail(i));
+            card.addEventListener('click', () => {
+                if (candidateReviewRows[i] === eventItem) openCandidateDetail(i);
+            });
             root.append(card);
         });
         applyCandidateReviewFilters();
@@ -775,17 +783,6 @@
         return formalInitPending;
     }
 
-    // Same strict observation semantics as the existing local R06 snapshot.
-    // This is an in-page observation floor, NOT a publisher version or trusted clock.
-    function formalObservationStamp(value) {
-      if (typeof value !== 'string') return null;
-      const match=/^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.exec(value);
-      if (!match || match[1].startsWith('0000-')) return null;
-      const day=Date.parse(match[1]+'T00:00:00Z');
-      if (!Number.isFinite(day) || new Date(day).toISOString().slice(0,10)!==match[1]) return null;
-      const stamp=Date.parse(value);
-      return Number.isFinite(stamp) ? stamp : null;
-    }
     function formalLatestObservation(rows) {
         const value = rows[0]?.scraped_at;
         return formalObservationStamp(value) !== null ? value : null;
@@ -1183,9 +1180,7 @@
         const receipt = ev._formal_field_evidence && ev._formal_field_evidence.price;
         if (!receipt || receipt.accepted !== true || receipt.decision !== 'GOLDEN_ACCEPTED'
             || receipt.role !== 'EVENT_ADMISSION_PRICE' || receipt.source !== ev.url
-            || receipt.value !== ev.price || typeof receipt.observed_at !== 'string'
-            || !/(Z|[+-]\d{2}:\d{2})$/i.test(receipt.observed_at)
-            || Number.isNaN(Date.parse(receipt.observed_at)))
+            || receipt.value !== ev.price || formalObservationStamp(receipt.observed_at) === null)
             return '票價詳官方資訊';
         const p = ev.price.trim();
         if (p === '免費' || p === '免門票') return '免費（詳官方）';
@@ -1231,9 +1226,7 @@
             && typeof r.value === 'string' && r.value.trim() && r.value.length <= 500
             && r.source === ev.url && allowed.has(r.role)
             && r.decision === 'GOLDEN_ACCEPTED'
-            && typeof r.observed_at === 'string'
-            && /(Z|[+-]\d{2}:\d{2})$/i.test(r.observed_at)
-            && !Number.isNaN(Date.parse(r.observed_at)))
+            && formalObservationStamp(r.observed_at) !== null)
             .map(r => ({label:r.label,role:r.role,value:r.value}));
     }
 
