@@ -472,7 +472,8 @@ function scanReminders(db,now,proof,stillCurrent=()=>true) {
   });
 }
 class FavoriteNotInCurrentCatalog extends Error {}
-function savePersonal(db,change,now=Date.now()) {
+class ReminderObservationChanged extends Error {}
+function savePersonal(db,change,now=Date.now(),withSnapshot=false,expectedObservation=null,stillCurrent=()=>true) {
   return transact(db,true,(catalog,persona,s)=>{
     if (change.type==='prefs') persona.prefs=sanitizePreferences(change.values,persona.prefs);
     else if (change.type==='sort') {
@@ -509,6 +510,8 @@ function savePersonal(db,change,now=Date.now()) {
     else if (change.type==='reminder') {
       persona.reminders ??= {};
       if (change.enabled) {
+        if (expectedObservation && (catalog?.version!==expectedObservation.version ||
+            catalog?.feedStamp!==expectedObservation.feedStamp || !stillCurrent())) throw new ReminderObservationChanged();
         const source=reminderPoint(catalog,change.id,change.key);
         if (!source || source.row.url!==change.source || source.point.at<=now || !Number.isSafeInteger(now) || now<=0 ||
             !Object.hasOwn(KIND_LABEL,source.point.kind) || isOwn(persona.notices,change.key) ||
@@ -523,7 +526,7 @@ function savePersonal(db,change,now=Date.now()) {
       else throw new Error('找不到要取消的提醒');
     }
     else throw new Error('無法儲存指定個人狀態');
-    s.put(persona,'persona');return persona;
+    s.put(persona,'persona');return withSnapshot ? {catalog,persona} : persona;
   });
 }
 
@@ -683,6 +686,11 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
   }
   function stillFresh(check) {
     if (knownOffline()) return null;
+    if (check && proof===check && (snapshot?.catalog?.version!==check.version ||
+        snapshot?.catalog?.feedStamp!==check.feedStamp)) {
+      invalidateProof();
+      return null;
+    }
     const time=localClock();
     return check && proof===check && check.epoch===observation && visible() &&
       time && time.m>=check.started && time.m-check.started<FRESH_OBSERVATION_MS ? time : null;
@@ -726,9 +734,18 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
           return;
         }
       }
-      let persona;
-      try { persona=await savePersonal(db,change,clock()); }
+      let saved;
+      const expectedObservation=change.type==='reminder' && change.enabled ? proof : null;
+      try { saved=await savePersonal(db,change,clock(),change.type==='pauseDismiss',
+        expectedObservation,()=>stillFresh(expectedObservation)); }
       catch (error) {
+        if (error instanceof ReminderObservationChanged) {
+          invalidateProof();
+          snapshot=await getLocal(db);
+          if (opened && snapshot) render();
+          status('先成功更新公開清單，再設定本機提醒。');
+          return;
+        }
         if (!(error instanceof FavoriteNotInCurrentCatalog)) throw error;
         snapshot=await getLocal(db);
         if (proof && (proof.version!==snapshot.catalog?.version || proof.feedStamp!==snapshot.catalog?.feedStamp))
@@ -742,7 +759,9 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       }
       if (change.type==='pauseDismiss') {
         // Dismissing a history record is not an occasion to scan or notify.
-        snapshot={...snapshot,persona};
+        snapshot=saved;
+        if (proof && (proof.version!==snapshot.catalog?.version || proof.feedStamp!==snapshot.catalog?.feedStamp))
+          invalidateProof();
         render();
         status('已移除此暫停提醒紀錄。');
         return;
@@ -769,8 +788,9 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       try {
         // Only the personal preference transaction: changing the order must
         // not run a reminder scan or read the network.
-        const persona=await savePersonal(db,{type:'sort',value});
-        snapshot={...snapshot,persona};
+        snapshot=await savePersonal(db,{type:'sort',value},undefined,true);
+        if (proof && (proof.version!==snapshot.catalog?.version || proof.feedStamp!==snapshot.catalog?.feedStamp))
+          invalidateProof();
         render();
         status('排序已儲存於此瀏覽器。');
       } catch {
@@ -1124,9 +1144,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-32";
-  const htmlSha = "bed8b4ed511df1e10364150846098d58ec6df7bcb078f0a69e2522386c3067ca";
-  const jsSha = "88c1002b89b2d1def9006f80414c875876cca7ba3f738322974daa49e24dc9e8";
+  const version = "ER-V3-G04-39";
+  const htmlSha = "d278bad803bbdd58e5df45f5b0c043e5e9451d247e659b42ec3becd8b1aab880";
+  const jsSha = "b3c6e4fd9403b7c0ae9da41ecd6a4066c24cff1d3568e0dc5249ffec3ef6f623";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1157,7 +1177,13 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-28',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-29',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-30',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-31'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-31',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-32','pwa-freshness.js?v3_offline_worker=ER-V3-G04-33',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-34',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-35',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-36',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-37',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-38'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;

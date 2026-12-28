@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-32">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-39">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -319,6 +319,7 @@
 <script>
     // Stage B: candidate file is never added to allEvents, localStorage, notification or docs/data.json.
     let candidateReviewActive = false;
+    let formalDetailBinding = null;
     let candidateReviewRows = [];
     let candidateReviewSelection = 0;
     let allEvents = [];
@@ -544,6 +545,7 @@
             });
             // A successful mode switch retires both formal and older candidate details.
             document.getElementById('detail-modal').classList.remove('open');
+            formalDetailBinding = null;
             candidateReviewRows = items;
             candidateReviewActive = true;
             resetCandidateReviewFilters();
@@ -773,6 +775,56 @@
         return formalInitPending;
     }
 
+    // Same strict observation semantics as the existing local R06 snapshot.
+    // This is an in-page observation floor, NOT a publisher version or trusted clock.
+    function formalObservationStamp(value) {
+      if (typeof value !== 'string') return null;
+      const match=/^(\d{4}-\d{2}-\d{2})[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.exec(value);
+      if (!match || match[1].startsWith('0000-')) return null;
+      const day=Date.parse(match[1]+'T00:00:00Z');
+      if (!Number.isFinite(day) || new Date(day).toISOString().slice(0,10)!==match[1]) return null;
+      const stamp=Date.parse(value);
+      return Number.isFinite(stamp) ? stamp : null;
+    }
+    function formalLatestObservation(rows) {
+        const value = rows[0]?.scraped_at;
+        return formalObservationStamp(value) !== null ? value : null;
+    }
+    function formalFeedKnownObservations(rows) {
+        const known = new Map();
+        // Match only explicit source + event identity, with the existing local
+        // Catalog's source-ID normalization. Never guess from title or location.
+        const part = value => typeof value === 'string' && value.length <= 100
+            && !/[\x00-\x1f\x7f]/.test(value) ? value.trim() : '';
+        for (const row of rows) {
+            const source = part(row.platform);
+            const id = typeof row.source_event_id === 'number' && Number.isSafeInteger(row.source_event_id)
+                ? String(row.source_event_id) : part(row.source_event_id);
+            if (!source || !id) return null;
+            const key = JSON.stringify([source, id]);
+            if (known.has(key)) return null;
+            known.set(key, formalObservationStamp(row.scraped_at));
+        }
+        return known;
+    }
+
+    function formalFeedObservationRegressed(previous, incoming) {
+        const old = formalFeedKnownObservations(previous);
+        const next = formalFeedKnownObservations(incoming);
+        // A changed membership may be legitimate expiry/removal/addition.
+        // An equal or unknown timestamp is not publisher version evidence.
+        if (!old || !next || !old.size || old.size !== next.size) return false;
+        let regressed = false;
+        for (const [key, stamp] of next) {
+            if (!old.has(key)) return false;
+            const prior = old.get(key);
+            if (stamp === null || prior === null) continue;
+            if (stamp > prior) return false;
+            if (stamp < prior) regressed = true;
+        }
+        return regressed;
+    }
+
     async function initFormalFeedOnce(epoch) {
         const controller = new AbortController();
         let timer;
@@ -785,8 +837,18 @@
         try {
             checkNotifyStatus();
             const events = await Promise.race([readFormalEvents(controller.signal), deadline]);
-            allEvents = events.sort((a,b) => new Date(b.scraped_at) - new Date(a.scraped_at));
-            const latestTime = allEvents[0]?.scraped_at;
+            // Retain the current in-page LKG for a known observation regression
+            // of the same identifiable activity set, not for normal membership changes.
+            if (hasLoadedFormalFeed && formalFeedObservationRegressed(allEvents, events))
+                throw new Error('FORMAL_FEED_OBSERVATION_REGRESSION');
+            allEvents = events.sort((a,b) => {
+                const left = formalObservationStamp(a.scraped_at);
+                const right = formalObservationStamp(b.scraped_at);
+                if (left === null) return right === null ? 0 : 1;
+                if (right === null) return -1;
+                return right - left;
+            });
+            const latestTime = formalLatestObservation(allEvents);
             const lastKnownTime = readLocalPreference('lastDataTime');
             // As before, do not notify unless the deduplication marker was saved.
             if (latestTime && latestTime !== lastKnownTime
@@ -800,6 +862,7 @@
             document.getElementById('event-list').innerHTML = '';
             renderChips();
             applyFilters();
+            reconcileFormalDetail();
             hasLoadedFormalFeed = true;
             // Personalization is an optional observer of the existing successful
             // static read, not another fetch or a replacement of formal cards.
@@ -808,7 +871,7 @@
         } catch (error) {
             console.error('Formal event refresh failed:', error);
             if (hasLoadedFormalFeed) {
-                const latestTime = allEvents[0]?.scraped_at;
+                const latestTime = formalLatestObservation(allEvents);
                 document.getElementById('update-time').textContent = latestTime
                     ? `更新於: ${new Date(latestTime).toLocaleString()}（暫未能重新讀取）`
                     : '暫未能重新讀取';
@@ -849,7 +912,7 @@
         readEvents = Array.from(uniqueReads);
         saveLocalPreference('readEvents', JSON.stringify(readEvents));
         updateStatusCounts();
-        renderList();
+        applyFilters();
     }
 
     function checkIsFav(title) {
@@ -1178,6 +1241,9 @@
         currentPage = clampFormalPage(currentPage);
         const start = (currentPage - 1) * PAGE_SIZE;
         const pageData = filteredEvents.slice(start, start + PAGE_SIZE);
+        const renderEpoch = (renderList.formalRenderEpoch || 0) + 1;
+        renderList.formalRenderEpoch = renderEpoch;
+        renderList.formalRenderedRows = pageData;
         const list = document.getElementById('event-list');
         
         if(pageData.length === 0) { 
@@ -1195,14 +1261,14 @@
             // Unknown 會回傳 undefined，下方邏輯會自動處理為不顯示
         };
 
-        list.innerHTML = pageData.map(e => {
+        list.innerHTML = pageData.map((e, i) => {
             const isFav = checkIsFav(e.title);
             const isNew = !readEvents.includes(e.url);
             
             // [新增] 取得該活動的地區中文標籤 (若無 region 或 region 為 Unknown，則為空字串)
             const regionLabel = regionLabelMap[eventRegion(e)] || '';
 
-            return `<div class="card ${!isNew ? 'read' : ''}" onclick="openDetail('${e.url}')">
+            return `<div class="card ${!isNew ? 'read' : ''}" onclick="openDetailRow(${renderEpoch},${i})">
                     ${e.img_url ? `<img src="${e.img_url}" class="card-img" loading="lazy">` : ''}
                     <div class="card-info">
                         <div class="badges">
@@ -1232,13 +1298,38 @@
 
     function openDetail(url) {
         if (candidateReviewActive) return; // review records use a separate read-only detail handler
+        const matches = allEvents.filter(e => e.url === url);
+        if (matches.length !== 1) return;
+        openFormalDetailRow(matches[0], true);
+    }
+
+    function openDetailRow(epoch, index) {
+        if (candidateReviewActive || epoch !== renderList.formalRenderEpoch || !Number.isInteger(index)) return;
+        const ev = renderList.formalRenderedRows?.[index];
+        if (!ev || !allEvents.includes(ev)) return;
+        const matches = allEvents.filter(e => e.url === ev.url);
+        if (matches.length !== 1) {
+            // Shared links cannot uniquely bind legacy URL-only read receipts.
+            // Open exact displayed rows only when their source identities are distinct.
+            const identities = formalFeedKnownObservations(matches);
+            if (!identities) return;
+            const counts = new Map();
+            for (const row of allEvents) {
+                const known = formalFeedKnownObservations([row]);
+                const key = known?.keys().next().value;
+                if (identities.has(key)) counts.set(key, (counts.get(key) || 0) + 1);
+            }
+            if (counts.size !== identities.size || [...counts.values()].some(n => n !== 1)) return;
+        }
+        openFormalDetailRow(ev, matches.length === 1);
+    }
+
+    function openFormalDetailRow(ev, allowRead) {
+        const url = ev.url;
         const evidence = document.getElementById('m-candidate-evidence');
         evidence.replaceChildren(); evidence.hidden = true;
-
-        const ev = allEvents.find(e => e.url === url);
-        if(!ev) return;
-        
-        if(!readEvents.includes(url)) { 
+        const newlyRead = allowRead && !readEvents.includes(url);
+        if(newlyRead) { 
             readEvents.push(url); 
             saveLocalPreference('readEvents', JSON.stringify(readEvents)); 
             updateStatusCounts(); 
@@ -1279,10 +1370,25 @@
         }
 
         document.getElementById('detail-modal').classList.add('open');
-        renderList();
+        formalDetailBinding = {url,signature:formalDetailSignature(ev)};
+        if (newlyRead) applyFilters();
+        else renderList();
     }
 
-    function closeModal() { document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open')); }
+    function formalDetailSignature(ev) {
+        return JSON.stringify([ev.title,ev.platform,ev.type,ev.url,ev.source_event_id,
+            ev.date,ev.location,ev.price,ev.description,ev.img_url,formalEventDetailEvidence(ev)]);
+    }
+
+    function reconcileFormalDetail() {
+        if (candidateReviewActive || !formalDetailBinding) return;
+        const matches = allEvents.filter(e => e.url === formalDetailBinding.url);
+        if (matches.length === 1 && formalDetailSignature(matches[0]) === formalDetailBinding.signature) return;
+        document.getElementById('detail-modal').classList.remove('open');
+        formalDetailBinding = null;
+    }
+
+    function closeModal() { formalDetailBinding = null; document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open')); }
     function openSettings() { renderKeywords(); checkNotifyStatus(); document.getElementById('settings-modal').classList.add('open'); }
     function renderKeywords() { document.getElementById('keywords-tags').innerHTML = myKeywords.map((k, i) => `<div class="tag">${k} <span onclick="removeKeyword(${i})" style="cursor:pointer; color:#f87171">×</span></div>`).join(''); }
     function removeKeyword(i) { myKeywords.splice(i, 1); renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); }

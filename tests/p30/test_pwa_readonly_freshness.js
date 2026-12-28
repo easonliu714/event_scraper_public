@@ -103,6 +103,9 @@ async function testFormalRefreshShapeContract(html) {
   assert.equal(calls, 1);
   const list = ui.nodes.get("event-list");
   const originalMarkup = list.innerHTML;
+  let retainedMarkup = originalMarkup;
+  const cardEpoch = markup => Number(/onclick="openDetailRow\((\d+),0\)"/.exec(markup)?.[1]);
+  const visibleMarkup = markup => markup.replace(/onclick="openDetailRow\(\d+,0\)"/, 'onclick="openDetailRow(EPOCH,0)"');
   const originalStamp = ui.nodes.get("update-time").textContent;
   assert.match(originalMarkup, /Last known usable card/);
   assert.deepEqual(observed, [current.title]);
@@ -116,13 +119,17 @@ async function testFormalRefreshShapeContract(html) {
     const before = calls;
     await ui.context.init();
     assert.equal(calls, before + 1, "schema errors are terminal without refetch");
-    assert.equal(list.innerHTML, originalMarkup, "whole malformed feed keeps the visible prior list");
+    assert.equal(list.innerHTML, retainedMarkup, "whole malformed feed keeps the exact currently rendered list, including its click binding");
     assert.equal(ui.nodes.get("update-time").textContent, originalStamp + "（暫未能重新讀取）");
     assert.equal(ui.context.localStorage.getItem("lastDataTime"), current.scraped_at);
     assert.deepEqual(observed, [current.title], "never publish a partial snapshot to the observer");
     assert.equal(vm.runInContext("allEvents.length", ui.context), 1);
     assert.doesNotThrow(() => ui.context.applyFilters(), "search still works on the preserved data");
-    assert.equal(list.innerHTML, originalMarkup);
+    // Explicit rerender must keep all card bytes except the retired click generation.
+    assert.equal(visibleMarkup(list.innerHTML), visibleMarkup(originalMarkup));
+    assert.ok(Number.isSafeInteger(cardEpoch(retainedMarkup)));
+    assert.equal(cardEpoch(list.innerHTML), cardEpoch(retainedMarkup) + 1, "explicit rerender retires the old click generation");
+    retainedMarkup = list.innerHTML;
   }
 
   feed = [future];
@@ -135,6 +142,298 @@ async function testFormalRefreshShapeContract(html) {
   assert.equal(ui.nodes.get("update-time").textContent, "無活動更新時間");
   assert.deepEqual(observed, [current.title, future.title, ""], "a genuine empty feed is accepted");
   console.log("PASS PUB_OD_02_INVALID_ROW_REFRESH_PRESERVES_LKG");
+}
+
+// R06: real inline app, synthetic same-origin feed only; no source fetch.
+async function testFormalObservationRegression(html) {
+  const inline = /<script>([^]*?)<\/script>/.exec(html)[1];
+  const clock=makeClock();
+  const observed=[];
+  const row=(title,stamp,id='1')=>({title,platform:'Fixture',type:'Test',
+    source_event_id:id,url:'https://example.invalid/event/'+id,scraped_at:stamp});
+  const current=row('Current activity','2026-12-16T01:00:00Z');
+  const older=row('Older activity','2026-12-15T01:00:00Z');
+  const newer=row('Newer activity','2026-12-17T01:00:00Z');
+  let feed=[current], calls=0;
+  const ui=browserContext(clock,async url=>{
+    assert.match(url,/^data\.json\?t=\d+$/);
+    calls++;
+    return response(JSON.parse(JSON.stringify(feed)));
+  });
+  ui.context.EventRadarV3Local={observe:rows=>observed.push(rows.map(r=>r.title).join('|'))};
+  vm.runInContext(inline,ui.context);
+  await ui.context.init();
+  const list=ui.nodes.get('event-list'), update=ui.nodes.get('update-time');
+  const state=()=>JSON.parse(vm.runInContext('JSON.stringify(allEvents)',ui.context));
+  const checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const beforeMarkup=list.innerHTML,beforeStamp=update.textContent;
+  feed=[older]; const beforeCalls=calls;
+  await ui.context.init();
+  check('R06 older observation preserves actual allEvents',()=>assert.deepEqual(state(),[current]));
+  check('R06 older observation preserves actual rendered cards',()=>assert.equal(list.innerHTML,beforeMarkup));
+  check('R06 older observation preserves dedup marker',()=>assert.equal(ui.context.localStorage.getItem('lastDataTime'),current.scraped_at));
+  check('R06 older observation does not notify observer',()=>assert.deepEqual(observed,[current.title]));
+  check('R06 no extra fetch for regression',()=>assert.equal(calls,beforeCalls+1));
+  check('R06 visible retained-list warning',()=>assert.equal(update.textContent,beforeStamp+'（暫未能重新讀取）'));
+  // Same unique identities, but one invalid future-looking calendar value.
+  const current2=row('Second current activity','2026-12-16T02:00:00Z','2');
+  feed=[current,current2]; await ui.context.init();
+  const twoBefore=state();
+  feed=[older,row('Impossible future','2027-02-30T10:00:00Z','2')];
+  await ui.context.init();
+  check('R06 malformed calendar cannot mask a known same-set regression',()=>assert.deepEqual(state(),twoBefore));
+  feed=[newer]; await ui.context.init();
+  check('R06 legitimate later observation accepted',()=>assert.deepEqual(state(),[newer]));
+  check('R06 later observation advances dedup marker',()=>assert.equal(ui.context.localStorage.getItem('lastDataTime'),newer.scraped_at));
+  feed=[row('Equal observation correction','2026-12-17T09:00:00+08:00')]; await ui.context.init();
+  check('R06 equal instant remains legacy-compatible',()=>assert.equal(state()[0].title,'Equal observation correction'));
+  feed=[row('Legacy unknown observation','')]; await ui.context.init();
+  check('R06 unknown ordering does not invent version rejection',()=>assert.equal(state()[0].title,'Legacy unknown observation'));
+  feed=[]; await ui.context.init();
+  check('R06 existing empty feed contract unchanged',()=>assert.deepEqual(state(),[]));
+  check('R06 empty feed does not alter prior marker',()=>assert.equal(ui.context.localStorage.getItem('lastDataTime'),'2026-12-17T09:00:00+08:00'));
+  // Removing the most recently observed row can be a valid feed change.
+  const remaining=row('Remaining activity','2026-12-17T01:00:00Z','3');
+  const removed=row('Removed activity','2026-12-18T01:00:00Z','4');
+  feed=[remaining,removed]; await ui.context.init();
+  feed=[remaining]; await ui.context.init();
+  check('R06 legitimate membership removal is not a timestamp rollback',()=>assert.deepEqual(state(),[remaining]));
+  const withoutID={...remaining,source_event_id:undefined,title:'Legacy ID absent'};
+  feed=[withoutID]; await ui.context.init();
+  check('R06 absent source ID is not guessed',()=>assert.equal(state()[0].title,'Legacy ID absent'));
+  const mixed1=row('First old','2026-12-15T01:00:00Z','5');
+  const mixed2=row('Second old','2026-12-15T02:00:00Z','6');
+  feed=[mixed1,mixed2]; await ui.context.init();
+  const mixedNew=[{...mixed1,scraped_at:'2026-12-14T01:00:00Z'},
+    {...mixed2,scraped_at:'2026-12-16T02:00:00Z'}];
+  feed=mixedNew; await ui.context.init();
+  check('R06 mixed observations do not imply whole-feed rollback',()=>assert.deepEqual(state(),[mixedNew[1],mixedNew[0]]));
+  for(const result of checks) console.log(JSON.stringify(result));
+  const failed=checks.filter(x=>!x.pass);
+  console.log(`R06_FORMAL_OBSERVATION_REGRESSION ${checks.length-failed.length}/${checks.length}`);
+  if(failed.length) throw new Error(`R06_FORMAL_OBSERVATION_REGRESSION: ${failed.length} failures`);
+}
+
+async function testFormalReadProjection(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1], checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const row=i=>({title:'Fixture card '+String(i).padStart(3,'0'),platform:'Fixture',type:'Test',
+    url:'https://example.invalid/event/'+i,source_event_id:String(i),scraped_at:'2026-12-16T01:00:00Z'});
+  const feed=Array.from({length:51},(_,i)=>row(i+1));
+  async function create() {
+    const ui=browserContext(makeClock(),async url=>{assert.match(url,/^data\.json\?t=\d+$/);return response(JSON.parse(JSON.stringify(feed)));});
+    let open=false;
+    ui.context.document.getElementById('detail-modal').classList={add(v){if(v==='open')open=true;}};
+    ui.context.confirm=()=>true;
+    vm.runInContext(inline,ui.context);await ui.context.init();
+    return {ui,opened:()=>open,run:code=>vm.runInContext(code,ui.context)};
+  }
+  const {ui,opened,run}=await create();
+  const result=()=>ui.nodes.get('result-count').textContent;
+  const chips=()=>ui.nodes.get('status-chips').innerHTML;
+  const list=()=>ui.nodes.get('event-list').innerHTML;
+  run("filters.status.add('isNew'); currentPage=2; applyFilters();");
+  ui.context.openDetail(feed[50].url);
+  check('opened detail remains visible',()=>{assert.equal(opened(),true);assert.equal(ui.nodes.get('m-title').textContent,feed[50].title);});
+  check('new-only card removed',()=>assert.equal(run('filteredEvents.length'),50));
+  check('new-only page clamps',()=>assert.equal(run('currentPage'),1));
+  check('read card no longer present',()=>assert.doesNotMatch(list(),/Fixture card 051/));
+  check('new-only projected count',()=>assert.match(result(),/顯示 50 筆活動/));
+  check('new chip count',()=>assert.match(chips(),/新進活動 <span>50<\/span>/));
+  check('read persisted once',()=>assert.deepEqual(JSON.parse(ui.context.localStorage.getItem('readEvents')),[feed[50].url]));
+  ui.context.openDetail(feed[50].url);
+  check('repeat detail no duplicate receipt',()=>assert.deepEqual(JSON.parse(ui.context.localStorage.getItem('readEvents')),[feed[50].url]));
+  ui.context.confirm=()=>false;ui.context.markAllRead();
+  check('cancel mark all is no-op',()=>assert.equal(run('readEvents.length'),1));
+  ui.context.confirm=()=>true;ui.context.markAllRead();
+  check('mark all new-only projection empty',()=>assert.equal(run('filteredEvents.length'),0));
+  check('mark all result count zero',()=>assert.match(result(),/顯示 0 筆活動/));
+  check('mark all renders empty view',()=>assert.match(list(),/沒有符合條件的活動/));
+  check('mark all retains raw catalog',()=>assert.equal(run('allEvents.length'),51));
+  check('mark all receipt count',()=>assert.equal(JSON.parse(ui.context.localStorage.getItem('readEvents')).length,51));
+  run("filters.status.clear(); applyFilters();");
+  check('clearing filter restores all read cards',()=>assert.equal(run('filteredEvents.length'),51));
+  const ordinary=await create();ordinary.ui.context.openDetail(feed[0].url);
+  check('ordinary new-priority order rederived',()=>assert.equal(ordinary.run('filteredEvents[50].url'),feed[0].url));
+  check('ordinary catalog membership retained',()=>assert.equal(ordinary.run('filteredEvents.length'),51));
+  const failed=await create();failed.ui.context.localStorage.setItem=()=>{throw Error('synthetic storage failure');};
+  failed.run("filters.status.add('isNew'); applyFilters();");
+  failed.ui.context.openDetail(feed[0].url);
+  check('storage failure current session still reprojects',()=>assert.equal(failed.run('filteredEvents.length'),50));
+  const review=await create();review.run('candidateReviewActive=true;');
+  review.ui.context.markAllRead();review.ui.context.openDetail(feed[0].url);
+  check('candidate mode cannot mutate formal read state',()=>assert.equal(review.run('readEvents.length'),0));
+  for(const item of checks)console.log(JSON.stringify(item));
+  const passed=checks.filter(x=>x.pass).length;
+  console.log('R07_FORMAL_READ_PROJECTION '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R07_FORMAL_READ_PROJECTION failures');
+}
+
+async function testFormalObservationPresentation(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1],checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const row=(id,stamp)=>({title:'Fixture '+id,platform:'Fixture',type:'Test',url:'https://example.invalid/event/'+id,source_event_id:id,scraped_at:stamp});
+  const old=row('old','2026-12-15T01:00:00Z'), valid=row('valid','2026-12-16T09:00:00+08:00');
+  const invalid=row('invalid','not-a-date'), rollover=row('rollover','2027-02-30T10:00:00Z');
+  let feed=[invalid,old,rollover,valid], calls=0, notifications=[];
+  const ui=browserContext(makeClock(),async url=>{
+    assert.match(url,/^data\.json\?t=\d+$/);calls++;return response(JSON.parse(JSON.stringify(feed)));
+  });
+  function FakeNotification(...args){ notifications.push(args); }
+  FakeNotification.permission='granted'; ui.context.Notification=FakeNotification;
+  ui.context.localStorage.setItem('myKeywords',JSON.stringify(['Fixture']));
+  vm.runInContext(inline,ui.context);await ui.context.init();
+  const order=()=>JSON.parse(vm.runInContext('JSON.stringify(allEvents.map(e=>e.source_event_id))',ui.context));
+  const label=()=>ui.nodes.get('update-time').textContent;
+  const marker=()=>ui.context.localStorage.getItem('lastDataTime');
+  const expectedLabel=value=>'更新於: '+new Date(value).toLocaleString();
+  check('invalid leading and rollover rows retain membership but cannot outrank valid',()=>assert.deepEqual(order(),['valid','old','invalid','rollover']));
+  check('valid latest raw observation saved',()=>assert.equal(marker(),valid.scraped_at));
+  check('valid latest label',()=>assert.equal(label(),expectedLabel(valid.scraped_at)));
+  check('valid observation permits existing notification',()=>assert.equal(notifications.length,1));
+  feed=[invalid,rollover]; await ui.context.init();
+  check('unknown-only feed retains rows stable',()=>assert.deepEqual(order(),['invalid','rollover']));
+  check('unknown-only feed does not overwrite prior marker',()=>assert.equal(marker(),valid.scraped_at));
+  check('unknown-only feed has no invented timestamp',()=>assert.equal(label(),'無活動更新時間'));
+  check('unknown-only feed does not notify',()=>assert.equal(notifications.length,1));
+  const before=calls;feed={bad:'shape'};await ui.context.init();
+  check('terminal malformed refresh is one fetch',()=>assert.equal(calls,before+1));
+  check('unknown-only retained feed shows plain failure',()=>assert.equal(label(),'暫未能重新讀取'));
+  check('retained list remains intact',()=>assert.deepEqual(order(),['invalid','rollover']));
+  const equal=row('equal','2026-12-16T01:00:00Z'),later=row('later','2026-12-17T01:00:00.123456Z');
+  feed=[valid,equal,later];await ui.context.init();
+  check('strict valid order and stable equal ties',()=>assert.deepEqual(order(),['later','valid','equal']));
+  check('valid fractional raw marker retained',()=>assert.equal(marker(),later.scraped_at));
+  check('valid timestamp resumes notification',()=>assert.equal(notifications.length,2));
+  feed={bad:'shape'};await ui.context.init();
+  check('valid retained timestamp warning uses same observation',()=>assert.equal(label(),expectedLabel(later.scraped_at)+'（暫未能重新讀取）'));
+  check('malformed refresh not notified',()=>assert.equal(notifications.length,2));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R06_FORMAL_OBSERVATION_PRESENTATION '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R06_FORMAL_OBSERVATION_PRESENTATION failures');
+}
+
+async function testFormalDetailRefreshBinding(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1],checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const row=(id,stamp)=>({title:'Fixture '+id,platform:'Fixture',type:'Test',url:'https://example.invalid/event/'+id,source_event_id:id,scraped_at:stamp,location:'Fixture venue',price:'Fixture price'});
+  const original=row('1','2026-12-16T01:00:00Z'), other=row('2','2026-12-16T01:00:00Z');
+  let feed=[original,other],calls=0;
+  const ui=browserContext(makeClock(),async url=>{assert.match(url,/^data\.json\?t=\d+$/);calls++;return response(JSON.parse(JSON.stringify(feed)));});
+  function classes(){const values=new Set();return {add:x=>values.add(x),remove:x=>values.delete(x),contains:x=>values.has(x)};}
+  const modal=ui.context.document.getElementById('detail-modal'),settings=ui.context.document.getElementById('settings-modal');
+  modal.classList=classes();settings.classList=classes();
+  ui.context.document.querySelectorAll=()=>[modal,settings];
+  ui.context.document.getElementById('m-img').removeAttribute=()=>{};
+  vm.runInContext(inline,ui.context);await ui.context.init();
+  const opened=()=>modal.classList.contains('open'), read=()=>JSON.parse(ui.context.localStorage.getItem('readEvents')||'[]');
+  ui.context.openDetail(original.url);
+  check('formal detail initially opened',()=>assert.equal(opened(),true));
+  const same={...original,scraped_at:'2026-12-17T01:00:00Z'};
+  feed=[same,other];await ui.context.init();
+  check('timestamp-only successful refresh preserves detail',()=>assert.equal(opened(),true));
+  check('same displayed fields stay visible',()=>assert.equal(ui.nodes.get('m-title').textContent,original.title));
+  const before=calls;feed={bad:'shape'};await ui.context.init();
+  check('malformed refresh preserves existing detail',()=>assert.equal(opened(),true));
+  check('terminal failed refresh one fetch',()=>assert.equal(calls,before+1));
+  const changed={...same,location:'Changed venue',scraped_at:'2026-12-18T01:00:00Z'};
+  settings.classList.add('open');feed=[changed,other];await ui.context.init();
+  check('changed material field retires stale modal',()=>assert.equal(opened(),false));
+  check('formal detail invalidation does not close settings',()=>assert.equal(settings.classList.contains('open'),true));
+  check('invalidation does not change read mark',()=>assert.deepEqual(read(),[original.url]));
+  ui.context.openDetail(changed.url);
+  check('manual reopen sees latest field',()=>assert.equal(ui.nodes.get('m-location').textContent,'Changed venue'));
+  feed=[other];await ui.context.init();
+  check('removed event retires modal',()=>assert.equal(opened(),false));
+  check('removal does not mark another row',()=>assert.deepEqual(read(),[original.url]));
+  ui.context.openDetail(other.url);
+  feed=[other,{...other,title:'Ambiguous second URL'}];await ui.context.init();
+  check('duplicate URL becomes ambiguous and retires detail',()=>assert.equal(opened(),false));
+  feed=[original];await ui.context.init();ui.context.openDetail(original.url);
+  ui.context.closeModal();
+  modal.classList.add('open');
+  vm.runInContext("candidateReviewActive=true",ui.context);
+  ui.nodes.get('m-title').textContent='Independent review detail';
+  feed=[];await ui.context.init();
+  check('candidate review detail untouched by formal refresh',()=>assert.equal(opened(),true));
+  check('candidate review displayed fields untouched',()=>assert.equal(ui.nodes.get('m-title').textContent,'Independent review detail'));
+  vm.runInContext("candidateReviewActive=false",ui.context);
+  ui.context.closeModal();feed=[original];await ui.context.init();ui.context.openDetail(original.url);
+  feed=[];await ui.context.init();
+  check('valid empty formal feed retires detail',()=>assert.equal(opened(),false));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R06_FORMAL_DETAIL_REFRESH_BINDING '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R06_FORMAL_DETAIL_REFRESH_BINDING failures');
+}
+
+async function testFormalCardDetailIdentity(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1],checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const url='https://example.invalid/shared',unique='https://example.invalid/unique';
+  const row=(title,id,link=url)=>({title,platform:'Fixture',source_event_id:id,url:link,type:'Test',
+    location:title+' venue',scraped_at:'2026-12-16T01:00:00Z'});
+  const a=row('First','1'),b=row('Second','2'),c=row('Unique','3',unique);
+  async function mount(initial) {
+    let feed=initial;const ui=clockless();
+    function clockless(){return browserContext(makeClock(),async path=>{assert.match(path,/^data\.json\?t=\d+$/);return response(JSON.parse(JSON.stringify(feed)));});}
+    let opened=false; const modal=ui.context.document.getElementById('detail-modal');
+    modal.classList={add(v){if(v==='open')opened=true;},remove(v){if(v==='open')opened=false;}};
+    ui.context.document.querySelectorAll=()=>[modal];
+    vm.runInContext(inline,ui.context);await ui.context.init();
+    return {ui,opened:()=>opened,title:()=>ui.nodes.get('m-title')?.textContent,location:()=>ui.nodes.get('m-location')?.textContent,
+      read:()=>JSON.parse(ui.context.localStorage.getItem('readEvents')||'[]'),
+      handlers:()=>[...ui.nodes.get('event-list').innerHTML.matchAll(/class="card [^"]*" onclick="([^"]+)"/g)].map(m=>m[1]),
+      invoke:s=>vm.runInContext(s,ui.context),refresh:async value=>{feed=value;await ui.context.init();}};
+  }
+  const shared=await mount([a,b,c]);
+  const h=shared.handlers();assert.equal(h.length,3);
+  shared.invoke(h[1]);
+  check('second shared URL card displays exact selected event',()=>assert.equal(shared.title(),b.title));
+  check('second shared URL card displays exact location',()=>assert.equal(shared.location(),b.location));
+  check('shared URL selected detail opens',()=>assert.equal(shared.opened(),true));
+  check('shared URL selection does not conflate read markers',()=>assert.deepEqual(shared.read(),[]));
+  shared.ui.context.closeModal();
+  shared.invoke(shared.handlers()[0]);
+  check('first shared URL card still selects first event',()=>assert.equal(shared.title(),a.title));
+  check('shared URL cards retained',()=>assert.equal(shared.handlers().length,3));
+  const direct=await mount([a,b,c]);
+  direct.ui.context.openDetail(url);
+  check('legacy ambiguous direct URL fails closed',()=>assert.equal(direct.opened(),false));
+  check('legacy ambiguous direct URL cannot mark read',()=>assert.deepEqual(direct.read(),[]));
+  direct.ui.context.openDetail(unique);
+  check('unique legacy direct URL remains usable',()=>assert.equal(direct.title(),c.title));
+  check('unique legacy direct URL read receipt unchanged',()=>assert.deepEqual(direct.read(),[unique]));
+  const stale=await mount([a,b,c]);
+  const oldHandler=stale.handlers()[1];
+  await stale.refresh([c,{...b,title:'Updated second',scraped_at:'2026-12-17T01:00:00Z'},a]);
+  stale.invoke(oldHandler);
+  check('old card token after successful refresh rejected',()=>assert.equal(stale.opened(),false));
+  check('old card token cannot write read',()=>assert.deepEqual(stale.read(),[]));
+  const duplicate=await mount([a,{...b,source_event_id:'1'},c]);
+  duplicate.invoke(duplicate.handlers()[1]);
+  check('shared URL duplicate explicit identity cannot select',()=>assert.equal(duplicate.opened(),false));
+  check('shared URL duplicate identity cannot mark read',()=>assert.deepEqual(duplicate.read(),[]));
+  const missing=await mount([a,{...b,source_event_id:undefined},c]);
+  missing.invoke(missing.handlers()[1]);
+  check('shared URL missing explicit identity cannot select',()=>assert.equal(missing.opened(),false));
+  const elsewhere=await mount([a,b,c,{...a,url:'https://example.invalid/other'}]);
+  elsewhere.invoke(elsewhere.handlers()[1]);
+  check('shared group identity duplicated elsewhere fails closed',()=>assert.equal(elsewhere.opened(),false));
+  const legacy=await mount([{...c,source_event_id:undefined}]);
+  legacy.invoke(legacy.handlers()[0]);
+  check('unique legacy card remains usable',()=>assert.equal(legacy.title(),c.title));
+  check('unique legacy card read persisted',()=>assert.deepEqual(legacy.read(),[unique]));
+  const review=await mount([a,b,c]);vm.runInContext('candidateReviewActive=true',review.ui.context);
+  review.invoke(review.handlers()[1]);
+  check('review mode ignores formal card handler',()=>assert.equal(review.opened(),false));
+  check('review mode does not mark read',()=>assert.deepEqual(review.read(),[]));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R07_FORMAL_CARD_DETAIL_IDENTITY '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R07_FORMAL_CARD_DETAIL_IDENTITY failures');
 }
 
 async function testFormalDisappearedFacetsCanBeCleared(html) {
@@ -762,6 +1061,74 @@ async function testLocalSortControl(html) {
   console.log("PASS V3_G04_LOCAL_SORT_CHOOSER_PERSISTENCE_ABORT_AND_OFFLINE");
 }
 
+async function testLocalSortSameSnapshot(local) {
+  const {bindLocalPanel,openDB,getLocal,savePersonal}=local;
+  const {webcrypto}=require('node:crypto');
+  const factory=testFactory(),db=await openDB(factory),wall=Date.parse('2026-12-14T12:00:00+08:00');
+  const stamp1='2026-12-14T10:00:00+08:00',stamp2='2026-12-14T11:00:00+08:00';
+  const item=(id,title,date,stamp)=>({source_event_id:id,platform:'fixture',title,date,location:'臺北市',type:'展覽',
+    url:'https://example.invalid/'+id,scraped_at:stamp});
+  const removed=item('gone','Removed activity','2027-01-01',stamp1);
+  const old=item('kept','Old retained activity','2027-01-02',stamp1);
+  const newest={...old,title:'Renewed activity',date:'2027-01-04',scraped_at:stamp2};
+  const added={...item('new','Added activity','2027-01-03T10:00:00+08:00',stamp2),published:true,formal_field_pass:true};
+  added._formal_field_evidence={date:{role:'EVENT_SHOW_START',decision:'ACCEPTED',source:added.url,source_url:added.url,event_id:'new',value:added.date,observed_at:stamp2}};
+  const official=()=>true;
+  let fetches=0,timers=0;
+  const mount=()=>{const ui=browserContext(makeClock(),()=>{fetches++;assert.fail('no network');});
+    return {ui,node:id=>ui.nodes.get('v3-local-'+id),panel:bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,
+      clock:()=>wall,mono:()=>0,arm:()=>{timers++;assert.fail('no timer');}})};};
+  const a=mount(),b=mount(),receipt=epoch=>({epoch,wall,mono:0}),noPrice=()=>'';
+  const titles=ctx=>ctx.node('rows').children.map(row=>row.children[0].textContent);
+  const choose=(ctx,value)=>{const n=ctx.node('sort');n.value=value;return n.listeners.change();};
+  const allText=n=>[n.textContent,...n.children.flatMap(c=>allText(c))];
+  const checks=[],check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  await a.panel.activate([removed,old],noPrice,official,receipt(1));
+  await b.panel.activate(undefined,noPrice);
+  await b.panel.observe([newest,added],noPrice,official,receipt(1));
+  check('stale tab has old list before user action',()=>assert.deepEqual(titles(a),['Removed activity','Old retained activity']));
+  check('other tab current list',()=>assert.deepEqual(titles(b),['Added activity','Renewed activity']));
+  a.node('rows').children.find(r=>r.children[0].textContent==='Old retained activity').children.find(n=>n.className==='v3-activity-detail').open=true;
+  const before=await getLocal(db), keptId=before.catalog.rows.find(row=>row.title===newest.title).id;
+  await savePersonal(db,{type:'mark',bucket:'favorites',id:keptId,enabled:true});
+  await choose(a,'date');
+  const after=await getLocal(db);
+  check('sort reads latest catalog and order',()=>assert.deepEqual(titles(a),['Added activity','Renewed activity']));
+  check('sort does not show removed row',()=>assert.ok(!titles(a).includes('Removed activity')));
+  check('sort latest personal mark appears on corresponding current card',()=>assert.ok(a.node('rows').children.find(r=>r.children[0].textContent==='Renewed activity')?.children.some(n=>n.textContent==='取消收藏')));
+  check('latest catalog does not inherit stale tab reminder proof',()=>assert.ok(allText(a.node('rows')).includes('需成功更新清單才能設定。')));
+  check('retained same-ID disclosure stays open with new data',()=>assert.equal(a.node('rows').children.find(r=>r.children[0].textContent==='Renewed activity')?.children.find(n=>n.className==='v3-activity-detail')?.open,true));
+  check('sort persists requested mode',()=>assert.equal(after.persona.prefs.sort,'date'));
+  check('sort keeps latest catalog bytewise',()=>assert.deepEqual(after.catalog,before.catalog));
+  check('sort keeps independent favorite',()=>assert.equal(after.persona.favorites[keptId],true));
+  check('sort no new notices/read/reminders',()=>{for(const key of ['notices','read','reminders'])assert.deepEqual(after.persona[key],before.persona[key]);});
+  check('sort avoids network/timers',()=>assert.deepEqual([fetches,timers],[0,0]));
+  factory.rejectNextWrite(); await choose(a,'title');
+  check('failed sort save restores persisted mode',()=>assert.equal(a.node('sort').value,'date'));
+  check('failed sort retains latest coherent view',()=>assert.deepEqual(titles(a),['Added activity','Renewed activity']));
+  const final=await getLocal(db);
+  check('failed sort keeps stored state',()=>assert.deepEqual(final,after));
+  const defaultResult=await savePersonal(db,{type:'sort',value:'title'});
+  check('default savePersonal return contract remains persona',()=>assert.equal(defaultResult.prefs.sort,'title'));
+  const paused={key:'prior-pause',rowId:keptId,kind:'show',at:wall+10000,reason:'missing',title:'Prior activity'};
+  const legacy=await getLocal(db);factory.setLegacyPersona({...legacy.persona,pausedReminders:[paused]});
+  const stale=mount();await stale.panel.activate(undefined,noPrice);
+  const button=stale.node('paused-reminders').children[0].children.find(n=>n.textContent==='移除這筆紀錄');
+  const finalRow={...newest,title:'Latest activity',scraped_at:'2026-12-14T11:30:00+08:00'};
+  await b.panel.observe([finalRow],noPrice,official,receipt(2));
+  const priorDismiss=await getLocal(db);
+  await button.listeners.click();
+  const dismissed=await getLocal(db);
+  check('pause dismissal projects same latest catalog',()=>assert.deepEqual(titles(stale),['Latest activity']));
+  check('pause dismissal removes only history',()=>assert.deepEqual(dismissed.persona.pausedReminders,[]));
+  check('pause dismissal leaves exact latest catalog',()=>assert.deepEqual(dismissed.catalog,priorDismiss.catalog));
+  check('pause dismissal no timer or fetch',()=>assert.deepEqual([fetches,timers],[0,0]));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R07_LOCAL_SORT_SAME_SNAPSHOT '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R07_LOCAL_SORT_SAME_SNAPSHOT failures');
+}
+
 async function testOfflineActivityDetails() {
   const {bindLocalPanel,openDB,getLocal}=require("../../docs/pwa-freshness.js").v3Local;
   const {webcrypto}=require("node:crypto");
@@ -1217,6 +1584,82 @@ async function testUnreadNoticeInbox(html) {
   await bindLocalPanel(offline.context.document,{factory:f,crypto:webcrypto}).activate(null,()=>"");
   assert.match(n("inbox-count",offline).textContent,/未讀 0 筆｜本機共 52 筆｜顯示 50 筆/);
   console.log("PASS V3_G05_INBOX_UNREAD_BEFORE_DISPLAY_CAP");
+}
+
+async function testLocalReminderProofBinding(local) {
+  const {bindLocalPanel,openDB,getLocal}=local;
+  const {webcrypto}=require('node:crypto');
+  const wall=Date.parse('2030-01-04T12:00:00+08:00'), stamp='2030-01-04T10:00:00+08:00';
+  const nextStamp='2030-01-04T11:00:00+08:00', start='2030-01-06T19:30:00+08:00';
+  const source='https://fixture.invalid/program/1';
+  const item={title:'Fixture old',platform:'fixture',source_event_id:'1',url:source,date:start,location:'臺北市',type:'展覽',
+    scraped_at:stamp,published:true,formal_field_pass:true,
+    _formal_field_evidence:{date:{role:'EVENT_SHOW_START',decision:'ACCEPTED',source,source_url:source,event_id:'1',value:start,observed_at:stamp}}};
+  const price=()=>'',official=u=>u===source,receipt=epoch=>({epoch,wall,mono:0});
+  const checks=[],check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  let fetches=0,timers=0;
+  async function scenario() {
+    const factory=testFactory(),db=await openDB(factory);
+    const mount=()=>{const ui=browserContext(makeClock(),()=>{fetches++;assert.fail('no network');});
+      return {node:id=>ui.nodes.get('v3-local-'+id),panel:bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,
+        clock:()=>wall,mono:()=>0,arm:()=>{timers++;assert.fail('no timer');}})};};
+    const a=mount(),b=mount();
+    await a.panel.activate([item],price,official,receipt(1)); await b.panel.activate(undefined,price);
+    return {a,b,db};
+  }
+  const deep=(n,match)=>match(n)?n:n.children.map(c=>deep(c,match)).find(Boolean);
+  const find=(ctx,name)=>deep(ctx.node('rows'),n=>n.textContent===name);
+  const enable=ctx=>find(ctx,'設定活動開始提醒');
+  const mustEnable=ctx=>{const b=enable(ctx);if(!b)throw Error('fixture reminder button missing');return b;};
+  const newer={...item,title:'Fixture newer',scraped_at:nextStamp};
+  const viaFavorite=await scenario();
+  const a=viaFavorite.a,b=viaFavorite.b;
+  const favorite=find(a,'收藏');
+  check('own fresh observation initially authorizes reminder',()=>assert.ok(enable(a)));
+  await b.panel.observe([newer],price,official,receipt(1));
+  await favorite.listeners.click();
+  check('favorite adoption displays new catalog',()=>assert.ok(find(a,newer.title)));
+  check('new catalog from other tab must not inherit prior proof',()=>assert.ok(!enable(a)&&find(a,'需成功更新清單才能設定。')));
+  const favored=await getLocal(viaFavorite.db);
+  check('favorite operation itself persists',()=>assert.equal(Object.keys(favored.persona.favorites).length,1));
+  await a.panel.observe([newer],price,official,receipt(2));
+  check('fresh observation of same stored version reauthorizes',()=>assert.ok(enable(a)));
+  const viaForeground=await scenario();
+  const old=await getLocal(viaForeground.db);
+  const stampOnly={...item,scraped_at:nextStamp};
+  await viaForeground.b.panel.observe([stampOnly],price,official,receipt(1));
+  const updated=await getLocal(viaForeground.db);
+  check('fixture changes only feedStamp not catalog version',()=>{assert.equal(updated.catalog.version,old.catalog.version);assert.ok(updated.catalog.feedStamp>old.catalog.feedStamp);});
+  await viaForeground.a.panel.foreground();
+  check('foreground adopts new feedStamp and retires proof',()=>assert.ok(!enable(viaForeground.a)&&find(viaForeground.a,'需成功更新清單才能設定。')));
+  await viaForeground.a.panel.observe([stampOnly],price,official,receipt(2));
+  check('stamp-only own observation reauthorizes',()=>assert.ok(enable(viaForeground.a)));
+  const staleClick=await scenario(),button=mustEnable(staleClick.a);
+  await staleClick.b.panel.observe([newer],price,official,receipt(1));
+  const before=await getLocal(staleClick.db);
+  await button.listeners.click();
+  const after=await getLocal(staleClick.db);
+  check('stale click before adoption cannot arm against new version',()=>assert.deepEqual(after.persona.reminders,before.persona.reminders));
+  check('stale click keeps current catalog unchanged',()=>assert.deepEqual(after.catalog,before.catalog));
+  check('stale click refreshes local view with retired proof',()=>assert.ok(find(staleClick.a,newer.title)&&!enable(staleClick.a)));
+  const valid=await scenario(); await valid.a.panel.observe([item],price,official,receipt(2));
+  await mustEnable(valid.a).listeners.click();
+  const armed=await getLocal(valid.db);
+  check('valid current proof arms reminder normally',()=>assert.equal(Object.keys(armed.persona.reminders).length,1));
+  const stampClick=await scenario(),stampButton=mustEnable(stampClick.a);
+  await stampClick.b.panel.observe([stampOnly],price,official,receipt(1));
+  await stampButton.listeners.click();
+  const stampAfter=await getLocal(stampClick.db);
+  check('stale click same version new stamp cannot arm',()=>assert.deepEqual(stampAfter.persona.reminders,{}));
+  const fenced=await scenario(),fencedButton=mustEnable(fenced.a);
+  const pending=fencedButton.listeners.click();queueMicrotask(()=>fenced.a.panel.beginObservation(2));await pending;
+  const fencedAfter=await getLocal(fenced.db);
+  check('observation fenced while transaction pending cannot arm',()=>assert.deepEqual(fencedAfter.persona.reminders,{}));
+  check('no network or timer added',()=>assert.deepEqual([fetches,timers],[0,0]));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R06_LOCAL_REMINDER_PROOF_BINDING '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R06_LOCAL_REMINDER_PROOF_BINDING failures');
 }
 
 async function testLocalDueReminders() {
@@ -1764,6 +2207,69 @@ async function testOfflineColdShell(html,js) {
   foreignURL=previousWorkerURL;
   await clicked();
   assert.equal(registrations,beforePrevious+1,"exact previous v31 worker can be upgraded");
+  const exactV32=app+"?v3_offline_worker=ER-V3-G04-32";
+  const beforeV32=registrations;
+  foreignURL=exactV32+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV32,"modified v32 worker remains foreign");
+  foreignURL=exactV32;
+  await clicked();
+  assert.equal(registrations,beforeV32+1,"exact previous v32 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V32_WORKER_EXACT_UPGRADE");
+  const exactV33=app+"?v3_offline_worker=ER-V3-G04-33";
+  const beforeV33=registrations;
+  foreignURL=exactV33+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV33,"modified v33 worker remains foreign");
+  foreignURL=exactV33;
+  await clicked();
+  assert.equal(registrations,beforeV33+1,"exact previous v33 worker can be upgraded");
+  console.log("PASS R07_PREVIOUS_V33_WORKER_EXACT_UPGRADE");
+  const exactV34=app+"?v3_offline_worker=ER-V3-G04-34";
+  const beforeV34=registrations;
+  foreignURL=exactV34+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV34,"modified v34 worker remains foreign");
+  foreignURL=exactV34;
+  await clicked();
+  assert.equal(registrations,beforeV34+1,"exact previous v34 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V34_WORKER_EXACT_UPGRADE");
+  const exactV35=app+"?v3_offline_worker=ER-V3-G04-35";
+  const beforeV35=registrations;
+  foreignURL=exactV35+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV35,"modified v35 worker remains foreign");
+  foreignURL=exactV35;
+  await clicked();
+  assert.equal(registrations,beforeV35+1,"exact previous v35 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V35_WORKER_EXACT_UPGRADE");
+  const exactV36=app+"?v3_offline_worker=ER-V3-G04-36";
+  const beforeV36=registrations;
+  foreignURL=exactV36+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV36,"modified v36 worker remains foreign");
+  foreignURL=exactV36;
+  await clicked();
+  assert.equal(registrations,beforeV36+1,"exact previous v36 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V36_WORKER_EXACT_UPGRADE");
+  const exactV37=app+"?v3_offline_worker=ER-V3-G04-37";
+  const beforeV37=registrations;
+  foreignURL=exactV37+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV37,"modified v37 worker remains foreign");
+  foreignURL=exactV37;
+  await clicked();
+  assert.equal(registrations,beforeV37+1,"exact previous v37 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V37_WORKER_EXACT_UPGRADE");
+  const exactV38=app+"?v3_offline_worker=ER-V3-G04-38";
+  const beforeV38=registrations;
+  foreignURL=exactV38+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV38,"modified v38 worker remains foreign");
+  foreignURL=exactV38;
+  await clicked();
+  assert.equal(registrations,beforeV38+1,"exact previous v38 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V38_WORKER_EXACT_UPGRADE");
   console.log("PASS V3_G04_OPT_IN_ATOMIC_SHELL_COLD_START_LKG_NODE_MODEL");
 }
 
@@ -2446,12 +2952,18 @@ async function main() {
   console.log("PASS PUB_OD_02_BFCACHE_FOREGROUND_FORMAL_CARDS_REFRESH");
   await testCandidateFileSelectionOrder(html);
   await testFormalRefreshShapeContract(html);
+  await testFormalObservationRegression(html);
+  await testFormalReadProjection(html);
+  await testFormalObservationPresentation(html);
+  await testFormalDetailRefreshBinding(html);
+  await testFormalCardDetailIdentity(html);
   await testFormalDisappearedFacetsCanBeCleared(html);
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);
   await testLocalV3();
   await testLocalSortControl(html);
+  await testLocalSortSameSnapshot(require('../../docs/pwa-freshness.js').v3Local);
   await testMissingFavoriteShelf(html);
   await testStaleFavoriteCardDoesNotCreateGhost();
   await testLocalPreferenceReasons(html);
@@ -2461,6 +2973,7 @@ async function main() {
   await testPaginationTracksResultPreferences();
   await testOfflineActivityDetails();
   await testUnreadNoticeInbox(html);
+  await testLocalReminderProofBinding(require('../../docs/pwa-freshness.js').v3Local);
   await testLocalDueReminders();
   await testOfflineColdShell(html,js);
   await testAdopted0800CumulativeRepairs(html, js);
