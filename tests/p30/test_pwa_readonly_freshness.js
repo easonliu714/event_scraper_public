@@ -570,6 +570,189 @@ async function testFreshnessFormalSchemaParity(html,js) {
   if(passed!==checks.length)throw Error('R06_FRESHNESS_FORMAL_SCHEMA_PARITY failures');
 }
 
+async function testFreshnessFormalObservationParity(html,js) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1],checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const row=(id,title,stamp)=>({title,source_event_id:id,platform:'Fixture',type:'Test',
+    url:'https://example.invalid/'+id,scraped_at:stamp,published:true});
+  const old=row('1','Old fixture','2026-12-15T01:00:00Z'), current=row('1','Current fixture','2026-12-16T01:00:00Z');
+  const newer=row('1','Newer fixture','2026-12-17T01:00:00Z'), alternate=row('2','Other fixture','2026-12-14T01:00:00Z');
+  const status={production:{eventFeedReleaseState:'HARD_HOLD_NO_PUBLICATION'}};
+  async function mount(initial,withFormal=true) {
+    let formal=[initial],summary=[initial],cardCalls=0,summaryCalls=0;
+    const ui=browserContext(makeClock(),async path=>{
+      if(/^data\.json\?t=\d+$/.test(path)){cardCalls++;return response(JSON.parse(JSON.stringify(formal)));}
+      if(/^\.\/data\.json\?read_only=\d+$/.test(path)){summaryCalls++;return response(JSON.parse(JSON.stringify(summary)));}
+      if(/^\.\/platform_status\.json\?read_only=\d+$/.test(path)){summaryCalls++;return response(status);}
+      assert.fail('unexpected fetch '+path);
+    });
+    if(withFormal) vm.runInContext(inline,ui.context);
+    vm.runInContext(js,ui.context);
+    if(withFormal)await ui.context.init();
+    const api=ui.context.EventRadarReadOnlyFreshness;
+    return {ui,api,summary:async rows=>{summary=rows;return api.refresh();},formal:async rows=>{formal=rows;return ui.context.init();},
+      target:()=>ui.nodes.get('pwa-freshness-detail').textContent,list:()=>ui.nodes.get('event-list')?.innerHTML,
+      counts:()=>[cardCalls,summaryCalls]};
+  }
+  const first=await mount(current),valid=await first.summary([current]);
+  check('same visible observation summary initially valid',()=>assert.equal(valid.lastObserved,current.scraped_at));
+  const known=first.list(),before=first.counts();
+  const regressed=await first.summary([old]);
+  check('older same-set summary rejected',()=>assert.equal(regressed,null));
+  check('older same-set shows unavailable not false numeric',()=>{assert.match(first.target(),/FAIL\/UNKNOWN/);assert.doesNotMatch(first.target(),/正式已發布 \d+ 筆/);});
+  check('freshness rejection retains visible formal card bytes',()=>assert.equal(first.list(),known));
+  check('older summary does not trigger more reads',()=>assert.deepEqual(first.counts(),[before[0],before[1]+2]));
+  const different=await first.summary([alternate]);
+  check('changed membership old timestamp accepted',()=>assert.equal(different.lastObserved,alternate.scraped_at));
+  const unknown=await first.summary([{...old,scraped_at:''}]);
+  check('unknown same-id timestamp not deemed regression',()=>{assert.equal(unknown.lastObserved,null);assert.equal(unknown.publishedCount,1);});
+  const empty=await first.summary([]);
+  check('genuine empty accepted as zero',()=>assert.equal(empty.publishedCount,0));
+  const again=await first.summary([newer]);
+  check('later summary still accepted',()=>assert.equal(again.lastObserved,newer.scraped_at));
+  await first.formal([old]);
+  check('rejected formal refresh preserves valid newer summary',()=>assert.match(first.target(),/正式已發布 1 筆/));
+  const second=await mount(old);await second.summary([old]);
+  const beforeNew=second.counts();
+  await second.formal([current]);
+  check('independent summary arriving before newer cards retired',()=>assert.match(second.target(),/FAIL\/UNKNOWN/));
+  check('retirement needs no additional summary fetch',()=>assert.deepEqual(second.counts(),[beforeNew[0]+1,beforeNew[1]]));
+  check('new formal card accepted normally',()=>assert.match(second.list(),/Current fixture/));
+  const recovered=await second.summary([current]);
+  check('matching current summary recovers',()=>assert.equal(recovered.lastObserved,current.scraped_at));
+  const third=await mount(old);await third.summary([alternate]);await third.formal([current]);
+  check('independent different member summary is not falsely retired',()=>assert.match(third.target(),/正式已發布 1 筆/));
+  const standalone=await mount(current,false);const result=await standalone.summary([old]);
+  check('standalone read-only API unchanged without formal authority',()=>assert.equal(result.lastObserved,old.scraped_at));
+  for(const r of checks)console.log(JSON.stringify(r));
+  const passed=checks.filter(r=>r.pass).length;
+  console.log('R06_FRESHNESS_FORMAL_OBSERVATION_PARITY '+passed+'/'+checks.length);
+  if(passed!==checks.length)throw Error('R06_FRESHNESS_FORMAL_OBSERVATION_PARITY failures');
+}
+
+async function testFormalReadReceiptMerge(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1], checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const urls=Array.from({length:4},(_,i)=>'https://example.invalid/read/'+i);
+  const row=i=>({title:'Read merge '+i,platform:'Fixture',type:'Test',url:urls[i],source_event_id:String(i),scraped_at:'2026-12-16T01:00:00Z'});
+  const saved=new Map();
+  async function mount(indices) {
+    const ui=browserContext(makeClock(),async()=>response(indices.map(row)));
+    ui.context.localStorage={getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)};
+    ui.context.document.getElementById('detail-modal').classList={add(){},remove(){}};
+    ui.context.confirm=()=>true;
+    vm.runInContext(inline,ui.context);await ui.context.init();
+    const run=code=>vm.runInContext(code,ui.context);
+    run("filters.status.add('isNew');applyFilters()");
+    return {ui,run,open:i=>ui.context.openDetail(urls[i]),bulk:()=>ui.context.markAllRead()};
+  }
+  const markers=()=>JSON.parse(saved.get('readEvents')||'[]');
+  const A=await mount([0,1]), B=await mount([0,1]), C=await mount([2]);
+  A.open(0);
+  check('first tab persists exact read',()=>assert.deepEqual(markers(),[urls[0]]));
+  B.open(1);
+  check('stale tab detail preserves other saved read',()=>assert.deepEqual(markers(),[urls[0],urls[1]]));
+  check('stale tab reprojects both read rows',()=>assert.equal(B.run('filteredEvents.length'),0));
+  check('stale tab reprojects status count',()=>assert.match(B.ui.nodes.get('status-chips').innerHTML,/新進活動 <span>0<\/span>/));
+  C.bulk();
+  check('stale tab bulk preserves earlier receipts not in its feed',()=>assert.deepEqual(markers(),[urls[0],urls[1],urls[2]]));
+  check('bulk local projection complete',()=>assert.equal(C.run('filteredEvents.length'),0));
+  const D=await mount([3]);D.ui.context.localStorage.setItem=()=>{throw Error('synthetic local storage write failure');};
+  D.open(3);
+  check('failed storage maintains current session receipt',()=>assert.ok(D.run('readEvents.includes('+JSON.stringify(urls[3])+')')));
+  check('failed storage leaves saved other receipts',()=>assert.deepEqual(markers(),[urls[0],urls[1],urls[2]]));
+  D.ui.context.localStorage.setItem=(key,value)=>saved.set(key,value);D.bulk();
+  check('next successful mutation preserves session pending receipt',()=>assert.deepEqual(markers(),urls));
+  B.bulk();
+  check('old tab bulk cannot erase later saved receipts',()=>assert.deepEqual(markers(),urls));
+  const F=await mount([0,1,2,3]);
+  saved.set('readEvents',JSON.stringify([...urls,'legacy-extra']));
+  F.ui.context.localStorage.getItem=()=>{throw Error('synthetic local storage read failure');};
+  F.bulk();
+  check('failed read does not replace unknown stored receipts',()=>assert.deepEqual(markers(),[...urls,'legacy-extra']));
+  saved.set('readEvents',JSON.stringify(urls));
+  const E=await mount([0,1,2,3]);
+  check('restarted view sees all four read receipts',()=>assert.equal(E.run('filteredEvents.length'),0));
+  for(const item of checks)console.log(JSON.stringify(item));
+  const passed=checks.filter(x=>x.pass).length;
+  assert.equal(passed,checks.length,'formal read receipt merge '+passed+'/'+checks.length);
+}
+
+async function testFormalDetailLinkAvailability(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1], checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const urls=['https://example.invalid/first',undefined,null,'','   ',42,'not a URL','/relative-event','http://example.invalid/legacy','https://example.invalid/last'];
+  const feed=urls.map((url,i)=>({title:'Link card '+i,platform:'Fixture',type:'Test',url,source_event_id:String(i),scraped_at:'2026-12-16T01:00:00Z'}));
+  const ui=browserContext(makeClock(),async()=>response(JSON.parse(JSON.stringify(feed))));
+  const node=id=>ui.context.document.getElementById(id);
+  const link=node('m-link');link.style.display='block';link.removeAttribute=key=>delete link[key];
+  node('detail-modal').classList={add(){},remove(){}};
+  vm.runInContext(inline,ui.context);await ui.context.init();
+  ui.context.openDetail(urls[0]);
+  check('initial valid source link available',()=>{assert.equal(link.href,urls[0]);assert.equal(link.style.display,'block');});
+  for(let i=1;i<=7;i++){
+    ui.context.openDetail(urls[i]);
+    check('unknown source detail remains visible '+i,()=>assert.equal(node('m-title').textContent,feed[i].title));
+    check('unknown source link removed and hidden '+i,()=>{assert.ok(!Object.hasOwn(link,'href'));assert.equal(link.style.display,'none');});
+    check('unknown source fallback does not promise link '+i,()=>{assert.match(node('m-desc').textContent,/尚無可用的來源連結/);assert.doesNotMatch(node('m-desc').textContent,/請點擊下方按鈕/);});
+  }
+  ui.context.openDetail(urls[8]);
+  check('legacy HTTP link remains available',()=>{assert.equal(link.href,urls[8]);assert.equal(link.style.display,'block');});
+  ui.context.openDetail(urls[9]);
+  check('later HTTPS link restored',()=>{assert.equal(link.href,urls[9]);assert.equal(link.style.display,'block');});
+  check('valid source fallback remains',()=>assert.match(node('m-desc').textContent,/請點擊下方按鈕/));
+  ui.context.openDetail(urls[1]);
+  vm.runInContext("candidateReviewActive=true;candidateReviewRows=[{title:'Candidate source',platform:'Fixture',type:'Test',url:'https://example.invalid/review',description:'',reasons:[],detailEvidence:[]}]",ui.context);
+  node('m-img').removeAttribute=key=>delete node('m-img')[key];
+  ui.context.openCandidateDetail(0);
+  check('candidate mode restores own verified link',()=>{assert.equal(link.href,'https://example.invalid/review');assert.equal(link.style.display,'block');});
+  for(const item of checks)console.log(JSON.stringify(item));
+  const passed=checks.filter(x=>x.pass).length;
+  assert.equal(passed,checks.length,'formal detail link availability '+passed+'/'+checks.length);
+}
+
+async function testFormalReadKeyAuthority(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1], checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const values=[undefined,null,'','  ',7,'https://example.invalid/a','https://example.invalid/shared','https://example.invalid/shared'];
+  let feed=values.map((url,i)=>({title:'Read key '+i,platform:'Fixture',type:'Test',url,source_event_id:String(i),scraped_at:'2026-12-16T01:00:00Z'}));
+  const ui=browserContext(makeClock(),async()=>response(JSON.parse(JSON.stringify(feed))));
+  ui.context.document.getElementById('detail-modal').classList={add(){},remove(){}};
+  ui.context.confirm=()=>true;
+  const sourceLink=ui.context.document.getElementById('m-link');
+  sourceLink.removeAttribute=key=>delete sourceLink[key];
+  ui.context.localStorage.setItem('readEvents',JSON.stringify(['','  ']));
+  vm.runInContext(inline,ui.context);await ui.context.init();
+  const run=code=>vm.runInContext(code,ui.context);
+  const saved=()=>JSON.parse(ui.context.localStorage.getItem('readEvents'));
+  const visible=()=>Array.from(run('filteredEvents.map(e=>e.title)'));
+  run("filters.status.add('isNew');applyFilters()");
+  check('legacy blank receipts do not hide unknown activities',()=>assert.equal(visible().length,8));
+  check('initial new count includes all display rows',()=>assert.match(ui.nodes.get('status-chips').innerHTML,/新進活動 <span>8<\/span>/));
+  ui.context.openDetail(undefined);
+  check('unknown URL detail remains available',()=>assert.equal(ui.nodes.get('m-title').textContent,'Read key 0'));
+  check('unknown URL detail does not add receipt',()=>assert.equal(run('readEvents.length'),2));
+  ui.context.openDetail(7);
+  check('numeric URL detail does not add receipt',()=>assert.equal(run('readEvents.length'),2));
+  ui.context.openDetail('https://example.invalid/a');
+  check('valid exact URL receipt saved',()=>assert.ok(saved().includes('https://example.invalid/a')));
+  ui.context.markAllRead();
+  check('bulk does not add invalid markers',()=>assert.deepEqual(saved(),['','  ','https://example.invalid/a','https://example.invalid/shared']));
+  check('unknown rows remain in unread projection',()=>assert.deepEqual(visible(),['Read key 0','Read key 1','Read key 2','Read key 3','Read key 4']));
+  check('new count retains unknown rows',()=>assert.match(ui.nodes.get('status-chips').innerHTML,/新進活動 <span>5<\/span>/));
+  check('bulk keeps all raw rows',()=>assert.equal(run('allEvents.length'),8));
+  run('filters.status.clear();applyFilters()');
+  check('unknown records retain new badges',()=>assert.equal((ui.nodes.get('event-list').innerHTML.match(/badge new/g)||[]).length,5));
+  check('known valid records retain read classes',()=>assert.equal((ui.nodes.get('event-list').innerHTML.match(/class="card read"/g)||[]).length,3));
+  feed=feed.map((e,i)=>({...e,title:'Next activity '+i,source_event_id:'new-'+i}));
+  await ui.context.init();run("filters.status.add('isNew');applyFilters()");
+  check('new unknown identities not suppressed by earlier bulk',()=>assert.deepEqual(visible(),['Next activity 0','Next activity 1','Next activity 2','Next activity 3','Next activity 4']));
+  check('existing valid exact URL read behavior preserved',()=>assert.ok(!visible().includes('Next activity 5')));
+  for(const item of checks)console.log(JSON.stringify(item));
+  const passed=checks.filter(x=>x.pass).length;
+  assert.equal(passed,checks.length,'formal read key authority '+passed+'/'+checks.length);
+}
+
 async function testBoundedReads(html, js) {
   // Both halves: pending headers and unresolved body; a late old result cannot win.
   for (const [name, phase, opposite] of [
@@ -2451,6 +2634,69 @@ async function testOfflineColdShell(html,js) {
   await clicked();
   assert.equal(registrations,beforeV42+1,"exact previous v42 worker can be upgraded");
   console.log("PASS R06_PREVIOUS_V42_WORKER_EXACT_UPGRADE");
+  const exactV43=app+"?v3_offline_worker=ER-V3-G04-43";
+  const beforeV43=registrations;
+  foreignURL=exactV43+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV43,"modified v43 worker remains foreign");
+  foreignURL=exactV43;
+  await clicked();
+  assert.equal(registrations,beforeV43+1,"exact previous v43 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V43_WORKER_EXACT_UPGRADE");
+  const exactV44=app+"?v3_offline_worker=ER-V3-G04-44";
+  const beforeV44=registrations;
+  foreignURL=exactV44+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV44,"modified v44 worker remains foreign");
+  foreignURL=exactV44;
+  await clicked();
+  assert.equal(registrations,beforeV44+1,"exact previous v44 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V44_WORKER_EXACT_UPGRADE");
+  const exactV45=app+"?v3_offline_worker=ER-V3-G04-45";
+  const beforeV45=registrations;
+  foreignURL=exactV45+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV45,"modified v45 worker remains foreign");
+  foreignURL=exactV45;
+  await clicked();
+  assert.equal(registrations,beforeV45+1,"exact previous v45 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V45_WORKER_EXACT_UPGRADE");
+  const exactV46=app+"?v3_offline_worker=ER-V3-G04-46";
+  const beforeV46=registrations;
+  foreignURL=exactV46+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV46,"modified v46 worker remains foreign");
+  foreignURL=exactV46;
+  await clicked();
+  assert.equal(registrations,beforeV46+1,"exact previous v46 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V46_WORKER_EXACT_UPGRADE");
+  const exactV47=app+"?v3_offline_worker=ER-V3-G04-47";
+  const beforeV47=registrations;
+  foreignURL=exactV47+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV47,"modified v47 worker remains foreign");
+  foreignURL=exactV47;
+  await clicked();
+  assert.equal(registrations,beforeV47+1,"exact previous v47 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V47_WORKER_EXACT_UPGRADE");
+  const exactV48=app+"?v3_offline_worker=ER-V3-G04-48";
+  const beforeV48=registrations;
+  foreignURL=exactV48+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV48,"modified v48 worker remains foreign");
+  foreignURL=exactV48;
+  await clicked();
+  assert.equal(registrations,beforeV48+1,"exact previous v48 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V48_WORKER_EXACT_UPGRADE");
+  const exactV49=app+"?v3_offline_worker=ER-V3-G04-49";
+  const beforeV49=registrations;
+  foreignURL=exactV49+"&other=1";
+  await clicked();
+  assert.equal(registrations,beforeV49,"modified v49 worker remains foreign");
+  foreignURL=exactV49;
+  await clicked();
+  assert.equal(registrations,beforeV49+1,"exact previous v49 worker can be upgraded");
+  console.log("PASS R06_PREVIOUS_V49_WORKER_EXACT_UPGRADE");
   console.log("PASS V3_G04_OPT_IN_ATOMIC_SHELL_COLD_START_LKG_NODE_MODEL");
 }
 
@@ -3043,7 +3289,143 @@ async function testAdopted0800CumulativeRepairs(html, js) {
   console.log("PASS ADOPTED_0800_EIGHT_BOUNDED_REGRESSIONS");
 }
 
+async function testKeywordEditMerge(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1], checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const shared=new Map([['myKeywords',JSON.stringify(['Alpha','Beta'])]]);
+  const rows=['Alpha','Beta','Gamma','Delta','Epsilon','Zeta'].map((title,i)=>({title,platform:'Fixture',type:'Test',url:'https://example.invalid/keyword/'+i,source_event_id:String(i),scraped_at:'2026-12-16T01:00:00Z'}));
+  async function mount() {
+    const ui=browserContext(makeClock(),async()=>response(rows));
+    ui.context.localStorage={getItem:key=>shared.get(key),setItem:(key,value)=>shared.set(key,value)};
+    vm.runInContext(inline,ui.context);await ui.context.init();
+    const run=code=>vm.runInContext(code,ui.context);
+    run("filters.status.add('isFav');applyFilters()");
+    const add=value=>{const input=ui.context.document.getElementById('keyword-input');input.value=value;input.onkeypress({key:'Enter',target:input});};
+    return {ui,run,add,remove:i=>ui.context.removeKeyword(i),keywords:()=>Array.from(run('myKeywords')),visible:()=>Array.from(run('filteredEvents.map(e=>e.title)'))};
+  }
+  const saved=()=>JSON.parse(shared.get('myKeywords'));
+  const A=await mount(),B=await mount(),C=await mount();
+  A.add('Gamma');
+  check('first add persisted',()=>assert.deepEqual(saved(),['Alpha','Beta','Gamma']));
+  B.remove(0);
+  check('stale deletion preserves other tab addition',()=>assert.deepEqual(saved(),['Beta','Gamma']));
+  check('deleted keyword no longer matches; other add visible',()=>assert.deepEqual(B.visible(),['Beta','Gamma']));
+  C.add('Delta');
+  check('stale addition does not resurrect removed keyword',()=>assert.deepEqual(saved(),['Beta','Gamma','Delta']));
+  check('stale addition current UI coherent',()=>assert.deepEqual(C.keywords(),['Beta','Gamma','Delta']));
+  C.add('Alpha');
+  check('explicit re-add succeeds despite old tabs',()=>assert.deepEqual(saved(),['Beta','Gamma','Delta','Alpha']));
+  A.remove(1);
+  check('remove binds clicked old Beta not latest index',()=>assert.deepEqual(saved(),['Gamma','Delta','Alpha']));
+  A.add('Gamma');
+  check('duplicate add leaves exact order and uniqueness',()=>assert.deepEqual(saved(),['Gamma','Delta','Alpha']));
+  const D=await mount(),E=await mount();
+  D.ui.context.localStorage.setItem=()=>{throw Error('synthetic write failure');};D.add('Epsilon');
+  check('failed save remains usable locally',()=>assert.ok(D.keywords().includes('Epsilon')));
+  E.remove(1);
+  check('independent remove while D save failed',()=>assert.deepEqual(saved(),['Gamma','Alpha']));
+  D.ui.context.localStorage.setItem=(key,value)=>shared.set(key,value);D.add('Zeta');
+  check('next explicit edit preserves independent delete without silently retrying failed add',()=>assert.deepEqual(saved(),['Gamma','Alpha','Zeta']));
+  D.add('Epsilon');
+  check('explicit retry persists prior failed keyword',()=>assert.deepEqual(saved(),['Gamma','Alpha','Zeta','Epsilon']));
+  const F=await mount();
+  shared.set('myKeywords',JSON.stringify(['Alpha','Zeta','Delta']));
+  F.ui.context.localStorage.getItem=()=>{throw Error('synthetic read failure');};F.remove(0);
+  check('unknown storage cannot be overwritten',()=>assert.deepEqual(saved(),['Alpha','Zeta','Delta']));
+  check('failed read local removal usable',()=>assert.ok(!F.keywords().includes('Gamma')));
+  F.ui.context.localStorage.getItem=key=>shared.get(key);F.add('Beta');
+  check('pending exact deletion absent remains no-op, new add retained',()=>assert.deepEqual(saved(),['Alpha','Zeta','Delta','Beta']));
+  const G=await mount();
+  check('reloaded preferences and matching count coherent',()=>{assert.deepEqual(G.keywords(),['Alpha','Zeta','Delta','Beta']);assert.equal(G.visible().length,4);});
+  shared.set('myKeywords',JSON.stringify(['Alpha','Alpha','alpha']));
+  const H=await mount();H.remove(0);
+  check('legacy duplicate removes one exact value and preserves case',()=>assert.deepEqual(saved(),['Alpha','alpha']));
+  shared.set('myKeywords','{');H.add('Beta');
+  check('malformed old preference recovers with only explicit new edit',()=>assert.deepEqual(saved(),['Beta']));
+  for(const item of checks)console.log(JSON.stringify(item));
+  const passed=checks.filter(x=>x.pass).length;
+  assert.equal(passed,checks.length,'keyword edit merge '+passed+'/'+checks.length);
+}
+
+async function testLocalPreferenceFieldIntent(local) {
+  const {bindLocalPanel,openDB,getLocal,savePersonal}=local;
+  const {webcrypto}=require('node:crypto');
+  const factory=testFactory(),db=await openDB(factory),wall=Date.parse('2026-12-14T12:00:00+08:00');
+  const row=(id,type,location)=>({source_event_id:id,platform:'fixture',title:'Fixture '+id,type,location,url:'https://example.invalid/event/'+id,date:'2027-01-01',scraped_at:'2026-12-14T10:00:00+08:00'});
+  const rows=[row('a','展覽','臺北市'),row('b','音樂','新北市')];
+  async function mount(raw) {
+    const ui=browserContext(makeClock(),()=>assert.fail('preference edit cannot fetch'));
+    const panel=bindLocalPanel(ui.context.document,{factory,crypto:webcrypto,clock:()=>wall,mono:()=>0,arm:()=>assert.fail('preference edit cannot schedule')});
+    await panel.activate(raw,()=>'',undefined,raw?{epoch:1,wall,mono:0}:undefined);
+    const node=id=>ui.nodes.get('v3-local-'+id);
+    const set=(id,values)=>{const n=node(id);for(const option of n.children)option.selected=values.includes(option.value);};
+    const values=()=>({regions:node('regions').children.filter(n=>n.selected).map(n=>n.value),types:node('types').children.filter(n=>n.selected).map(n=>n.value),notices:node('notices').checked});
+    const edit=(patch)=>{for(const [key,value] of Object.entries(patch)){if(key==='notices')node(key).checked=value;else set(key,value);}node('preferences').listeners.input({});};
+    const submit=()=>{for(const id of ['regions','types'])node(id).selectedOptions=node(id).children.filter(o=>o.selected);node('preferences').listeners.submit({preventDefault(){}});};
+    return {node,edit,submit,values};
+  }
+  const A=await mount(rows),B=await mount();
+  const settle=async()=>{for(let i=0;i<8;i++)await flush();};
+  const prefs=async()=>(await getLocal(db)).persona.prefs;
+  const checks=[],check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  B.edit({regions:['新北市'],types:['音樂']});B.submit();await settle();
+  const first=await prefs();check('B explicit fields persist',()=>assert.deepEqual(first,{regions:['新北市'],types:['音樂'],notices:false}));
+  A.edit({notices:true});A.submit();await settle();
+  const second=await prefs();check('stale A notice-only keeps B fields',()=>assert.deepEqual(second,{regions:['新北市'],types:['音樂'],notices:true}));
+  check('A clean form refreshes untouched fields',()=>assert.deepEqual(A.values(),second));
+  B.edit({regions:['臺北市']});B.submit();await settle();
+  const third=await prefs();check('B explicit region replacement preserves A notice',()=>assert.deepEqual(third,{regions:['臺北市'],types:['音樂'],notices:true}));
+  A.edit({types:[]});A.submit();await settle();
+  const fourth=await prefs();check('explicit clear type keeps current region',()=>assert.deepEqual(fourth,{regions:['臺北市'],types:[],notices:true}));
+  const C=await mount(),D=await mount();
+  D.edit({regions:['新北市']});D.submit();await settle();
+  C.edit({regions:[]});C.edit({regions:['臺北市']});C.submit();await settle();
+  const fifth=await prefs();check('reverted field does not overwrite other tab value',()=>assert.deepEqual(fifth,{regions:['新北市'],types:[],notices:true}));
+  const E=await mount();
+  E.edit({notices:false});E.submit();E.edit({notices:true});E.submit();await settle();
+  const sixth=await prefs();check('queued same-tab revert remains explicit',()=>assert.equal(sixth.notices,true));
+  const F=await mount();
+  F.edit({regions:['臺北市']});F.submit();F.edit({regions:['新北市']});F.submit();await settle();
+  const reversal=await prefs();check('queued region revert remains explicit',()=>assert.deepEqual(reversal.regions,['新北市']));
+  const G=await mount();
+  G.edit({types:['展覽']});factory.rejectNextWrite();G.submit();G.edit({types:['音樂']});G.submit();await settle();
+  const afterFailed=await prefs();check('queued submission after failed prior saves intended replacement',()=>assert.deepEqual(afterFailed.types,['音樂']));
+  const persisted=await getLocal(db);
+  factory.setLegacyPersona({...persisted.persona,prefs:{regions:['未知縣市'],types:['未標示'],notices:true}});
+  const H=await mount();H.edit({notices:false});H.submit();await settle();
+  const legacy=await prefs();check('notice edit does not clear undisplayed historical constraints',()=>assert.deepEqual(legacy,{regions:['未知縣市'],types:['未標示'],notices:false}));
+  await savePersonal(db,{type:'sort',value:'title'});
+  await savePersonal(db,{type:'prefs',values:{regions:[],types:['展覽'],notices:false}});
+  const seventh=await prefs();check('direct full preference API and sort retained',()=>assert.deepEqual(seventh,{regions:[],types:['展覽'],notices:false,sort:'title'}));
+  for(const item of checks)console.log(JSON.stringify(item));
+  const passed=checks.filter(x=>x.pass).length;
+  assert.equal(passed,checks.length,'local preference field intent '+passed+'/'+checks.length);
+}
+
+async function testFormalCardLiteralDisplay(html) {
+  const inline=/<script>([^]*?)<\/script>/.exec(html)[1], checks=[];
+  const check=(label,fn)=>{try{fn();checks.push({label,pass:true});}catch(e){checks.push({label,pass:false,error:e.message});}};
+  const feed=[{title:'演出 <Encore> & 夏日',platform:'A & B',type:'音樂 <Live>',date:'2027-01-01 <Evening>',location:'城市劇院 & 廣場',
+    img_url:'https://example.invalid/poster?name="春日"&size=1',url:'https://example.invalid/a',source_event_id:'a',scraped_at:'2026-12-16T01:00:00Z'},
+    {title:'普通活動',platform:'Fixture',type:'Test',url:'https://example.invalid/b',source_event_id:'b',scraped_at:'2026-12-16T01:00:00Z'}];
+  const ui=browserContext(makeClock(),async()=>response(JSON.parse(JSON.stringify(feed))));
+  vm.runInContext(inline,ui.context);await ui.context.init();
+  const list=()=>ui.nodes.get('event-list').innerHTML;
+  check('literal event title kept as text',()=>assert.match(list(),/演出 &lt;Encore&gt; &amp; 夏日/));
+  check('literal platform label kept as text',()=>assert.match(list(),/A &amp; B/));
+  check('literal category kept as text',()=>assert.match(list(),/音樂 &lt;Live&gt;/));
+  check('literal date kept as text',()=>assert.match(list(),/2027-01-01 &lt;Evening&gt;/));
+  check('literal location kept as text',()=>assert.match(list(),/城市劇院 &amp; 廣場/));
+  check('image attribute spelling preserved as markup text',()=>assert.ok(list().includes('src="https://example.invalid/poster?name=&quot;春日&quot;&amp;size=1"')));
+  check('ordinary row and card handler retained',()=>{assert.match(list(),/普通活動/);assert.match(list(),/openDetailRow\(\d+,0\)/);assert.match(list(),/openDetailRow\(\d+,1\)/);});
+  check('raw formal row exact unaffected',()=>assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(allEvents)',ui.context)),feed));
+  for(const item of checks)console.log(JSON.stringify(item));
+  const passed=checks.filter(x=>x.pass).length;
+  assert.equal(passed,checks.length,'formal card literal display '+passed+'/'+checks.length);
+}
+
 async function main() {
+  await testLocalPreferenceFieldIntent(require('../../docs/pwa-freshness.js').v3Local);
   // The legacy platform report date is NOT last_success or last_attempt.
   const base = summarize(published, held);
   assert.equal(base.state, "HOLD");
@@ -3143,6 +3525,7 @@ async function main() {
   console.log("PASS PUB_OD_02_ASYMMETRIC_FAILURE_SINGLE_FLIGHT_RECOVERY");
 
   const html = fs.readFileSync(path.join(__dirname, "../../docs/index.html"), "utf8");
+  await testFormalCardLiteralDisplay(html);
   const js = fs.readFileSync(path.join(__dirname, "../../docs/pwa-freshness.js"), "utf8");
   assert.equal((html.match(/id="pwa-freshness-detail"/g) || []).length, 1);
   assert.equal((html.match(/src="pwa-freshness\.js"/g) || []).length, 1);
@@ -3202,6 +3585,11 @@ async function main() {
   await testReceiptObservationCalendar(html);
   await testFormalDisappearedFacetsCanBeCleared(html);
   await testFreshnessFormalSchemaParity(html,js);
+  await testFreshnessFormalObservationParity(html,js);
+  await testFormalReadKeyAuthority(html);
+  await testFormalDetailLinkAvailability(html);
+  await testFormalReadReceiptMerge(html);
+  await testKeywordEditMerge(html);
   await testBoundedReads(html, js);
   await testLocalPreferenceIsolation(html);
   await testOptionalNotificationIsolation(html);

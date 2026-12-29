@@ -113,6 +113,20 @@
     }
   }
   let pending = null;
+  let summaryObservationRows = null;
+  function summaryRegressed(rows) {
+    return root && typeof root.formalReadOnlyFreshnessRegressed === 'function' &&
+      root.formalReadOnlyFreshnessRegressed(rows);
+  }
+  function renderUnavailable(target) {
+    summaryObservationRows = null;
+    if (target) target.textContent = "只讀新鮮度資訊暫不可驗證（FAIL/UNKNOWN）；" +
+      "不影響既有正式活動卡片，亦不會啟動擷取或發布。請稍後下拉重新讀取。";
+  }
+  function reconcileVisibleCards() {
+    if (summaryObservationRows && summaryRegressed(summaryObservationRows))
+      renderUnavailable(document.getElementById("pwa-freshness-detail"));
+  }
   function refresh() {
     if (typeof document !== "undefined" &&
         document.querySelector?.('meta[name="eventradar-offline-state"]')?.content === "cached")
@@ -129,12 +143,14 @@
           throw new Error("READONLY_PAIR_HOLD");
         }
         const summary = summarize(feedResult.value, statusResult.value);
+        if (summaryRegressed(feedResult.value)) throw new Error("READONLY_OBSERVATION_REGRESSION_HOLD");
+        summaryObservationRows = feedResult.value.map(row => ({platform:row.platform,
+          source_event_id:row.source_event_id,scraped_at:row.scraped_at}));
         renderSummary(summary, target);
         return summary;
       })
       .catch(() => {
-        target.textContent = "只讀新鮮度資訊暫不可驗證（FAIL/UNKNOWN）；" +
-          "不影響既有正式活動卡片，亦不會啟動擷取或發布。請稍後下拉重新讀取。";
+        renderUnavailable(target);
         return null;
       })
       .finally(() => { pending = null; });
@@ -155,7 +171,7 @@
       .finally(() => { cardsPending = null; });
     return cardsPending;
   }
-  const api = { summarize, renderSummary, refresh, refreshPublishedCards };
+  const api = { summarize, renderSummary, refresh, refreshPublishedCards, reconcileVisibleCards };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root && typeof document !== "undefined") {
     root.EventRadarReadOnlyFreshness = api;
@@ -482,7 +498,14 @@ class FavoriteNotInCurrentCatalog extends Error {}
 class ReminderObservationChanged extends Error {}
 function savePersonal(db,change,now=Date.now(),withSnapshot=false,expectedObservation=null,stillCurrent=()=>true) {
   return transact(db,true,(catalog,persona,s)=>{
-    if (change.type==='prefs') persona.prefs=sanitizePreferences(change.values,persona.prefs);
+    if (change.type==='prefs') {
+      const next=sanitizePreferences(change.values,persona.prefs);
+      if (Array.isArray(change.fields)) {
+        if (change.fields.some(key=>!['regions','types','notices'].includes(key))) throw new Error('不支援的偏好欄位');
+        if (!change.fields.length) return withSnapshot ? {catalog,persona} : persona;
+        persona.prefs={...persona.prefs,...Object.fromEntries(change.fields.map(key=>[key,next[key]]))};
+      } else persona.prefs=next;
+    }
     else if (change.type==='sort') {
       if (!SORT_ORDERS.includes(change.value)) throw new Error('不支援的排序方式');
       persona.prefs={...persona.prefs,sort:change.value};
@@ -571,7 +594,9 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
     mono=()=>view?.performance?.now(), arm=(fn,ms)=>view?.setTimeout(fn,ms), clear=id=>view?.clearTimeout(id)}) {
   const node = id => document.getElementById('v3-local-'+id);
   let db, work = Promise.resolve(), opened = false, snapshot, dirty = false, bound=false;
-  let preferenceEditRevision=0;
+  let preferenceEditRevision=0, preferenceFormBaseline;
+  const samePreferenceField=(a,b)=>Array.isArray(a) && Array.isArray(b)
+    ? JSON.stringify([...new Set(a)].sort())===JSON.stringify([...new Set(b)].sort()) : a===b;
   let observation=0, fencedThrough=0, proof, timer, clockBlocked=false;
   const browseFacets={region:'',type:'',day:''};
   let facetVersion, availableFacets={region:[],type:[]};
@@ -742,6 +767,10 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
           return;
         }
       }
+      if (change.type==='prefs' && change.baseline) {
+        change.fields=['regions','types','notices'].filter(key=>
+          !samePreferenceField(change.values[key],change.baseline[key]));
+      }
       let saved;
       const expectedObservation=change.type==='reminder' && change.enabled ? proof : null;
       try { saved=await savePersonal(db,change,clock(),change.type==='pauseDismiss',
@@ -784,7 +813,12 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         else if (change.fromShelf) node('favorite').focus?.();
         return;
       }
-      if (change.type==='prefs' && change.editRevision===preferenceEditRevision) dirty=false;
+      if (change.type==='prefs') {
+        // A queued submit shares the baseline of the form it came from.
+        // Advance only successfully saved fields; a newer draft remains intact.
+        if (change.baseline) for (const key of change.fields) change.baseline[key]=change.values[key];
+        if (change.editRevision===preferenceEditRevision) dirty=false;
+      }
       await refreshDue();
       render(true);
       status(change.type==='prefs' && dirty ? '已儲存送出的設定；目前新變更尚未儲存。' : '已儲存於此瀏覽器。');
@@ -851,6 +885,8 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
       const types=[...new Set([...persona.prefs.types,...(catalog?.rows??[]).map(r=>r.type)].filter(knownCategory))].sort();
       choices('types',types,persona.prefs.types);
       node('notices').checked=persona.prefs.notices;
+      preferenceFormBaseline={regions:REGIONS.filter(value=>persona.prefs.regions.includes(value)),
+        types:types.filter(value=>persona.prefs.types.includes(value)),notices:persona.prefs.notices};
     }
     const sort=sortOrder(persona.prefs.sort);
     node('sort').value=sort;
@@ -1095,7 +1131,7 @@ function bindLocalPanel(document, {factory, crypto, view, clock=()=>Date.now(),
         node('preferences').addEventListener('input', () => { dirty=true; ++preferenceEditRevision; });
         node('preferences').addEventListener('submit', event => {
           event.preventDefault();
-          void personally({type:'prefs',editRevision:preferenceEditRevision,
+          void personally({type:'prefs',editRevision:preferenceEditRevision,baseline:preferenceFormBaseline,
             values:{regions:selections('regions'),types:selections('types'),notices:node('notices').checked}});
         });
       }
@@ -1153,9 +1189,9 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
  * changing this shell. No formal or personal data enters the shell cache. */
 (function (root, worker) {
   "use strict";
-  const version = "ER-V3-G04-43";
-  const htmlSha = "88f8ff944386da2be27073d064bcfc506fd8c1349f05d8591e578da7c0eefb72";
-  const jsSha = "a1b61a21ab54cf2201da0339b562c27bcee0c5603c217fbbb8e02ba5d02a6a38";
+  const version = "ER-V3-G04-50";
+  const htmlSha = "f01bf19b59abfadee4e73c3c0fc2da922332555e97ae2fb4009f3b9897c7e8e4";
+  const jsSha = "d85d0ee1d9cccafb47d801698645a3d8a620f6f7062ca8b6c5228d7e285d05d8";
   const assetLimit = 512 * 1024;
   const storedLimit = assetLimit * 7;
   const htmlMarker = '<meta name="eventradar-offline-shell" content="' + version + '">';
@@ -1196,7 +1232,14 @@ if (root && typeof document !== 'undefined' && document.getElementById('v3-local
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-39',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-40',
     'pwa-freshness.js?v3_offline_worker=ER-V3-G04-41',
-    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-42'];
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-42',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-43',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-44',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-45',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-46',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-47',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-48',
+    'pwa-freshness.js?v3_offline_worker=ER-V3-G04-49'];
   const isShellScope = scope => scope.pathname !== "/" ||
     ["localhost","127.0.0.1","[::1]"].includes(scope.hostname);
   const exactOne = (text,marker) => text.split(marker).length === 2;

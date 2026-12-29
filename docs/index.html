@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>台灣活動情報雷達 📡</title>
     <link rel="manifest" href="manifest.json">
-    <meta name="eventradar-offline-shell" content="ER-V3-G04-43">
+    <meta name="eventradar-offline-shell" content="ER-V3-G04-50">
     <meta name="theme-color" content="#1a1a1a">
     <meta name="apple-mobile-web-app-capable" content="yes">
     
@@ -686,7 +686,7 @@
         document.getElementById('m-desc').textContent =
             (e.description || '官方摘要尚未確認') + '\n\n待驗：' + e.reasons.join('；');
         const link = document.getElementById('m-link');
-        link.href = e.url; link.rel = 'noopener noreferrer';
+        link.href = e.url; link.rel = 'noopener noreferrer'; link.style.display = 'block';
         const img = document.getElementById('m-img');
         img.removeAttribute('src'); img.style.display = 'none';
         if (e.imageUrl) {
@@ -822,6 +822,10 @@
         return regressed;
     }
 
+    function formalReadOnlyFreshnessRegressed(rows) {
+        return hasLoadedFormalFeed && formalFeedObservationRegressed(allEvents, rows);
+    }
+
     async function initFormalFeedOnce(epoch) {
         const controller = new AbortController();
         let timer;
@@ -861,6 +865,7 @@
             applyFilters();
             reconcileFormalDetail();
             hasLoadedFormalFeed = true;
+            window.EventRadarReadOnlyFreshness?.reconcileVisibleCards?.();
             // Personalization is an optional observer of the existing successful
             // static read, not another fetch or a replacement of formal cards.
             plannedObservation={epoch,wall:Date.now(),mono:window.performance?.now()};
@@ -887,7 +892,7 @@
 
     function checkAndNotifyNewFavs() {
         if (window.Notification?.permission !== "granted") return;
-        const newFavs = allEvents.filter(e => !readEvents.includes(e.url) && checkIsFav(e.title));
+        const newFavs = allEvents.filter(e => !(typeof e.url === 'string' && e.url.trim() && readEvents.includes(e.url)) && checkIsFav(e.title));
         if (newFavs.length > 0) {
             try {
                 new window.Notification("📡 活動雷達：發現關注活動！", {
@@ -904,10 +909,8 @@
     function markAllRead() {
         if (candidateReviewActive) return; // do not change stored formal read flags from review mode
         if(!confirm("確定要將所有活動設為已讀嗎？")) return;
-        const currentUrls = allEvents.map(e => e.url);
-        const uniqueReads = new Set([...readEvents, ...currentUrls]);
-        readEvents = Array.from(uniqueReads);
-        saveLocalPreference('readEvents', JSON.stringify(readEvents));
+        const currentUrls = allEvents.map(e => e.url).filter(url => typeof url === 'string' && url.trim());
+        persistReadReceipts(currentUrls);
         updateStatusCounts();
         applyFilters();
     }
@@ -1066,7 +1069,7 @@
     }
     
     function updateStatusCounts() {
-        const newCount = allEvents.filter(e => !readEvents.includes(e.url)).length;
+        const newCount = allEvents.filter(e => !(typeof e.url === 'string' && e.url.trim() && readEvents.includes(e.url))).length;
         const favCount = allEvents.filter(e => checkIsFav(e.title)).length;
         
         const isNewActive = filters.status.has('isNew') ? 'active' : '';
@@ -1096,7 +1099,7 @@
         // 使用 let 宣告 tempEvents 以便後續排序
         let tempEvents = allEvents.filter(e => {
             const isFav = checkIsFav(e.title);
-            const isNew = !readEvents.includes(e.url);
+            const isNew = !(typeof e.url === 'string' && e.url.trim() && readEvents.includes(e.url));
             
             // 關鍵字搜尋
             if (query && !e.title.toLowerCase().includes(query)) return false;
@@ -1152,8 +1155,8 @@
             // 修正：Boolean 相減 true=1, false=0。 b(1)-a(0)=1 -> b 在前。 b(0)-a(1)=-1 -> a 在前。正確。
 
             // (C) 新活動優先 (New)
-            const aNew = !readEvents.includes(a.url);
-            const bNew = !readEvents.includes(b.url);
+            const aNew = !(typeof a.url === 'string' && a.url.trim() && readEvents.includes(a.url));
+            const bNew = !(typeof b.url === 'string' && b.url.trim() && readEvents.includes(b.url));
             if (aNew !== bNew) return bNew - aNew;
 
             return 0; // 保持原始順序
@@ -1254,27 +1257,29 @@
             // Unknown 會回傳 undefined，下方邏輯會自動處理為不顯示
         };
 
+        // Preserve literal event text and image-attribute spelling in the card markup.
+        const cardText = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
         list.innerHTML = pageData.map((e, i) => {
             const isFav = checkIsFav(e.title);
-            const isNew = !readEvents.includes(e.url);
+            const isNew = !(typeof e.url === 'string' && e.url.trim() && readEvents.includes(e.url));
             
             // [新增] 取得該活動的地區中文標籤 (若無 region 或 region 為 Unknown，則為空字串)
             const regionLabel = regionLabelMap[eventRegion(e)] || '';
 
             return `<div class="card ${!isNew ? 'read' : ''}" onclick="openDetailRow(${renderEpoch},${i})">
-                    ${e.img_url ? `<img src="${e.img_url}" class="card-img" loading="lazy">` : ''}
+                    ${e.img_url ? `<img src="${cardText(e.img_url)}" class="card-img" loading="lazy">` : ''}
                     <div class="card-info">
                         <div class="badges">
-                            <span class="badge" style="color:#60a5fa">${e.platform}</span>
+                            <span class="badge" style="color:#60a5fa">${cardText(e.platform)}</span>
                             
                             ${regionLabel ? `<span class="badge" style="background:#4b5563; color:#fff">${regionLabel}</span>` : ''}
                             
                             ${isNew ? '<span class="badge new">NEW</span>' : ''}
                             ${isFav ? '<span class="badge fav">⭐ 關注</span>' : ''}
-                            <span class="badge">${e.type}</span>
+                            <span class="badge">${cardText(e.type)}</span>
                         </div>
-                        <div style="font-weight:500; font-size:1rem;">${e.title}</div>
-                        <div style="font-size:0.8rem; color:#888;">${e.date || '詳內文'} ${e.location ? `| ${e.location}` : ''}</div>
+                        <div style="font-weight:500; font-size:1rem;">${cardText(e.title)}</div>
+                        <div style="font-size:0.8rem; color:#888;">${cardText(e.date || '詳內文')} ${e.location ? `| ${cardText(e.location)}` : ''}</div>
                         <div class="formal-card-price" style="font-size:0.82rem;color:#fbbf24;">💰 ${formalCardPriceSummary(e)}</div>
                     </div></div>`;
         }).join('');
@@ -1321,23 +1326,38 @@
         const url = ev.url;
         const evidence = document.getElementById('m-candidate-evidence');
         evidence.replaceChildren(); evidence.hidden = true;
-        const newlyRead = allowRead && !readEvents.includes(url);
+        const newlyRead = allowRead && typeof url === 'string' && url.trim() && !readEvents.includes(url);
         if(newlyRead) { 
-            readEvents.push(url); 
-            saveLocalPreference('readEvents', JSON.stringify(readEvents)); 
+            persistReadReceipts([url]); 
             updateStatusCounts(); 
         }
 
         document.getElementById('m-title').textContent = ev.title;
         document.getElementById('m-platform').textContent = ev.platform;
         document.getElementById('m-type').textContent = ev.type;
-        document.getElementById('m-link').href = ev.url;
+        const link = document.getElementById('m-link');
+        let hasSourceLink = false;
+        if (typeof ev.url === 'string' && ev.url.trim()) {
+            try {
+                const parsed = new URL(ev.url);
+                hasSourceLink = ['https:', 'http:'].includes(parsed.protocol) && Boolean(parsed.hostname)
+                    && !parsed.username && !parsed.password;
+            } catch (_) { /* no usable source link */ }
+        }
+        if (hasSourceLink) {
+            link.href = ev.url;
+            link.style.display = 'block';
+        } else {
+            link.removeAttribute('href');
+            link.style.display = 'none';
+        }
         
         document.getElementById('m-date').textContent = ev.date || '詳內文';
         document.getElementById('m-location').textContent = ev.location || '詳內文';
         document.getElementById('m-price').textContent = ev.price || '詳內文';
         
-        const desc = ev.description ? ev.description : '暫無詳細簡介，請點擊下方按鈕前往官網查看。';
+        const desc = ev.description ? ev.description : (hasSourceLink
+            ? '暫無詳細簡介，請點擊下方按鈕前往官網查看。' : '暫無詳細簡介；尚無可用的來源連結。');
         document.getElementById('m-desc').textContent = desc;
 
         // Accepted role receipts supplement, but never replace, existing detail.
@@ -1368,6 +1388,20 @@
         else renderList();
     }
 
+    function persistReadReceipts(urls) {
+        // Merge already-saved markers before a mutation; localStorage has no CAS.
+        let stored = [], canWrite = true;
+        try {
+            const raw = window.localStorage.getItem('readEvents');
+            try {
+                const decoded = JSON.parse(raw);
+                if (Array.isArray(decoded)) stored = decoded.filter(item => typeof item === 'string');
+            } catch (_) { /* existing corrupt preference recovery */ }
+        } catch (_) { canWrite = false; }
+        readEvents = Array.from(new Set([...readEvents, ...stored, ...urls]));
+        if (canWrite) saveLocalPreference('readEvents', JSON.stringify(readEvents));
+    }
+
     function formalDetailSignature(ev) {
         return JSON.stringify([ev.title,ev.platform,ev.type,ev.url,ev.source_event_id,
             ev.date,ev.location,ev.price,ev.description,ev.img_url,formalEventDetailEvidence(ev)]);
@@ -1384,8 +1418,38 @@
     function closeModal() { formalDetailBinding = null; document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open')); }
     function openSettings() { renderKeywords(); checkNotifyStatus(); document.getElementById('settings-modal').classList.add('open'); }
     function renderKeywords() { document.getElementById('keywords-tags').innerHTML = myKeywords.map((k, i) => `<div class="tag">${k} <span onclick="removeKeyword(${i})" style="cursor:pointer; color:#f87171">×</span></div>`).join(''); }
-    function removeKeyword(i) { myKeywords.splice(i, 1); renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); }
-    document.getElementById('keyword-input').onkeypress = (e) => { if(e.key === 'Enter') { const val = e.target.value.trim(); if(val && !myKeywords.includes(val)) { myKeywords.push(val); e.target.value = ''; renderKeywords(); saveLocalPreference('myKeywords', JSON.stringify(myKeywords)); applyFilters(); updateStatusCounts(); } } };
+    function applyKeywordEdit(list, edit) {
+        const index = list.indexOf(edit.value);
+        if (edit.add && index < 0) { list.push(edit.value); return true; }
+        if (!edit.add && index >= 0) { list.splice(index, 1); return true; }
+        return false;
+    }
+    function changeKeyword(edit) {
+        // Apply the explicit edit to the latest readable stored list rather
+        // than overwriting another tab's additions or removals. No CAS claim.
+        let current = myKeywords.slice(), canWrite = true;
+        try {
+            const raw = window.localStorage.getItem('myKeywords');
+            let saved;
+            try { saved = JSON.parse(raw); } catch (_) { /* old corrupt preference */ }
+            current = Array.isArray(saved) ? saved.filter(value => typeof value === 'string') : [];
+        } catch (_) { canWrite = false; }
+        const changed = applyKeywordEdit(current, edit);
+        myKeywords = current;
+        if (canWrite && changed) saveLocalPreference('myKeywords', JSON.stringify(myKeywords));
+        renderKeywords(); applyFilters(); updateStatusCounts();
+        return changed;
+    }
+    function removeKeyword(i) {
+        if (Number.isInteger(i) && i >= 0 && i < myKeywords.length)
+            changeKeyword({add:false,value:myKeywords[i]});
+    }
+    document.getElementById('keyword-input').onkeypress = (e) => {
+        if (e.key === 'Enter') {
+            const val = e.target.value.trim();
+            if (val && changeKeyword({add:true,value:val})) e.target.value = '';
+        }
+    };
     
     function requestNotifyPermission() { 
         if (typeof window.Notification?.requestPermission !== 'function') {
