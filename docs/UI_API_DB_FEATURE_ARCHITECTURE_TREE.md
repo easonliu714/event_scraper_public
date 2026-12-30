@@ -1,6 +1,17 @@
 # 活動暨售票雷達｜UI／API／資料儲存／CI 功能架構樹
 
-## 2026-12-28｜現行架構對照
+## 2026-12-30｜現行架構對照
+
+本文件對應 Roadmap 唯一 CURRENT／NEXT，不建立獨立 NEXT_ACTION。
+
+- Owner 2026-12-30 08:52 決策：先 C1–C4（既有 R06/R07/R08 v50 產品驗收及前端整合準備），再 B1–B5（R02/R03/R05/R09/R10 核心資料供應），仍沿用原雙治理、唯一 Writer、E/V。歷史 72 與近期 29 個零施工時槽、17 批自主隔離產品工程及 STALLED_ESCALATE 原樣保留；本次 Owner-direct 方向與工程準備不冒充自主產品增量。
+- #249 Draft exact HEAD `334ad0262a1646c9368f98553cd55551d32b98ff`，main `37f0ad0f18fd0cc87221c40afa69523ea437304c`；相對 main 前進 45 commits、落後 0，完整 Changed Files 5：`docs/index.html`（fd272fd20175749825f9c4a1b3c0b171e16a81c1）、`docs/pwa-freshness.js`（e6ab22cc36be90e90ec48063fd18fbe997ec114b）、`tests/p30/test_pwa_readonly_freshness.js`（2d3942dc5dfed67c2508ac794a7f75d36f11d546）；兩份 CI workflow `.github/workflows/eventradar_pwa_readonly_freshness.yml`（新增，f8c5555e67297cef9e0cca95a794cd55da9b77f0）、`.github/workflows/eventradar_pwa_source_groups.yml`（修改，d39c18569fa0eddfe6e66f0b4085d993a6cbc567）。前者為只讀 PR exact-head、五檔及正式資料/status/scraper 凍結、無發布；後者僅使已合併 #238 三檔 scope 檢查不誤套其他 Draft。既有 [CI 52446427678](https://github.com/easonliu714/event_scraper_public/actions/runs/52446427678) 516 PASS / 0 FAIL、已驗 Artifact 18113786821（SHA-256 `240a06012cad838aaa9bc6bc6ff465cc527d66b9fc2ec93e4c61c91fb9e3ef45`），本期不重跑。R04 #247 769 項已採認，不重跑。正式 data.json Blob `342eb7c101115b05dbc6ff90de7bd97d5bd63d59` 僅 1 筆歷史活動（2026-11-20），無真實活動增量。
+- C2：E/V 分別取得 exact v50 Source/Test；實際 Chromium wrapper 存在但 /usr/lib/chromium/chromium 缺失，啟動 Exit 127；雲端瀏覽器對隔離 loopback 嘗試 ERR_CONNECTION_REFUSED。Playwright library 不等於真正 runtime，瀏覽器驗收 NOT_RUN；合成離線原件/測試入口的本機 HTTP 與身分驗證不升格為瀏覽器／Android PASS。既有 Android Owner-attested PASS 凍結、不重驗；現行 v50 Android NOT_RUN。
+- C3：只用合成活動和隔離 loopback 驗收，提供可複製 PASS/FAIL/NOT_RUN 清單；不以假資料冒充正式活動，不發正式 GET。C4：前端 Merge/Pages、正式活動資料、Publisher/來源排程三者各自准入。只有完成適用真實 runtime/Android 驗收及工作流/資料相容性核對，才提出精確單次 Merge/部署範圍與回滾，未授權不執行。
+- B1–B5：法律/著作權、網站 terms/robots/license、工具實際拒絕、專案治理、技術欠缺、Owner 尚未授權六類分開處理；未逐次網站明示授權不代表全部公開資料禁止合理使用。按既有 23 來源索引/Adapter 設來源級端點、欄位、歸屬、LIST/DETAIL、頻率、冷卻、防重、401/403/429/robots 停止、個資/IP/圖片/摘要及政策變更條件；優先官方 Open Data/API/RSS/JSON/場館/合法票務。有限歷史政策已採認、不重做。#121340 現行 host/query HOLD、既有真實拒絕不重送/改途徑；沒有新 GET/Claim/init 授權。四政府來源 Catalog 不是其他來源永久禁令；依法使用既有 Core/Catalog 同一 SQLite Writer/選版/ERC2/PWA，合成相容測試可在合法獨立範圍進行，缺欄 UNKNOWN。不新增平行資料庫或 exporter。先完成一條合法真實資料鏈，正式出口、資料更新、Publisher 啟用另行精確授權。
+- NEVER_RERUN、NOT_ACTIVE、HARD_HOLD_NO_PUBLICATION 保留；無正式資料 GET、Claim、初始化、遭拒操作、main/merge/deploy/publication、額外費用。
+
+## 2026-12-28｜歷史架構對照（2026-12-30 起由上段補充）
 
 唯一正式 CURRENT／NEXT 以同 #8 Roadmap 頂部現行區塊為準。本文件僅記錄 A/B 資料流、介面、實作及驗證，不另立 CURRENT、NEXT_ACTION 或工程 Writer。
 
