@@ -97,7 +97,7 @@ def main():
     constants = {"HOLD", "_TOURISM_7778", "_TOURISM_LICENSE", "_TOURISM_ID",
                  "_TOURISM_TZ", "_NTPC_CATALOGUE", "_NTPC_ID", "_CE_CATALOGUE",
                  "_CE_KIND", "_CE_CAP", "_CE_MAX_ROWS", "_CE_ID", "_CE_CONTACT",
-                 "_CITY121340_CATALOGUE", "_CITY121340_KIND", "_OD_BOARD_KIND", "_OD_CLOCK"}
+                 "_CITY121340_CATALOGUE", "_CITY121340_KIND","_MOC6478_CATALOGUE", "_MOC6478_KIND", "_MOC6478_UID",  "_OD_BOARD_KIND", "_OD_CLOCK"}
     functions = {"utc", "_mark_open_data_list_only", "_tourism_match_hash",
                  "_ce_safe_text", "_ce_has_visible_label", "_ce_day", "_ce_json",
                  "cultureexpress_151940_list_review", "_od_board_catalogues",

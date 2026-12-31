@@ -6761,3 +6761,447 @@ class TestMobileR02PreclaimSnapshot(unittest.TestCase):
                 self.assertEqual(p.stdout, "")
         self.assertFalse(outfile.exists())
         self.assertEqual(snapshot.read_bytes(), original)
+
+
+class Moc6478FileListReview(unittest.TestCase):
+    catalogue = "https://data.gov.tw/dataset/6478"
+    observed = datetime(2026, 12, 30, 1, tzinfo=timezone.utc)
+    evaluated = datetime(2026, 12, 30, 2, tzinfo=timezone.utc)
+
+    def row(self, uid="art-a", venue="示例展演場館", title="示例活動"):
+        return {"UID": uid, "title": title, "category": "6",
+                "startDate": "2026/12/30", "endDate": "2027/01/02",
+                "showInfo": [{"locationName": venue, "time": "2026/12/30 10:00:00",
+                              "endTime": "2026/12/30 12:00:00", "price": "500"}]}
+
+    def review(self, rows=None, *, raw=None, **kwargs):
+        from scripts import p30_multisource_review_lkg as core
+        if raw is None:
+            raw = json.dumps(rows, ensure_ascii=False).encode()
+        args = dict(raw=raw, list_sha256=hashlib.sha256(raw).hexdigest(),
+                    catalogue=self.catalogue, observed_at=self.observed, as_of=self.evaluated)
+        args.update(kwargs)
+        with patch("urllib.request.urlopen", side_effect=AssertionError("NO NETWORK")):
+            return core.moc_6478_list_review(**args)
+
+    def test_01_multivenue_distinct_uid_without_cksmh_filter(self):
+        result = self.review([self.row("moc-b", "高雄文化場館"), self.row("moc-a", "桃園文化場館")])
+        self.assertEqual(result["kind"], "EVENTRADAR_MOC_6478_FILE_LIST_ONLY_V1")
+        self.assertEqual([r["_candidate"]["record_id"] for r in result["review_rows"]],
+                         ["MOC6478:moc-a", "MOC6478:moc-b"])
+        self.assertEqual([r["location"] for r in result["review_rows"]], ["桃園文化場館", "高雄文化場館"])
+        self.assertEqual(result["coverage"]["candidate_rows"], 2)
+        self.assertEqual(result["native_get"], 0)
+        self.assertEqual(result["published_delta"], 0)
+        self.assertEqual(result["independently_accepted_fields"], 0)
+        self.assertFalse(result["source_ready"])
+        self.assertFalse(result["commit_permitted"])
+        self.assertFalse(result["formal_data_mutated"])
+
+    def test_02_unknown_roles_privacy_and_source_not_event_detail(self):
+        item = self.row()
+        item.update(descriptionFilterHtml="<b>PrivateName</b>", imageURL="https://example.invalid/private.png",
+                    webSales="https://example.invalid/buy", sourceWebPromote="https://example.invalid/event",
+                    category="UNKNOWN_CATEGORY", showUnit="private@example.invalid")
+        item["showInfo"][0].update(Price="900", onSales="Y", location="0912345678")
+        result = self.review([item]); row = result["review_rows"][0]; candidate = row["_candidate"]
+        self.assertEqual(row["url"], self.catalogue)
+        self.assertEqual(row["price"], "未確認")
+        self.assertEqual(row["date"], "未確認")
+        for k in ("Price", "Showtimes", "Category"):
+            self.assertEqual(candidate["field_evidence"][k], "UNKNOWN")
+        self.assertEqual(candidate["detail_decision"], "HOLD")
+        self.assertEqual(candidate["evidence_mode"], "LIST_ONLY")
+        self.assertFalse(candidate["showtimes_verified"])
+        self.assertFalse(candidate["formal_field_pass"])
+        self.assertIsNone(result["detail_sha256"])
+        wire = json.dumps(result, ensure_ascii=False)
+        for forbidden in ("PrivateName", "private@example.invalid", "0912345678", "example.invalid", '"900"'):
+            self.assertNotIn(forbidden, wire)
+
+    def test_03_duplicate_uid_no_silent_overwrite_including_identical(self):
+        a = self.row("dup-a"); b = self.row("dup-b"); conflict = self.row("dup-b", venue="另一場館")
+        keep = self.row("keep")
+        for data in ([a, copy.deepcopy(a), b, conflict, keep], [keep, conflict, b, copy.deepcopy(a), a]):
+            result = self.review(data)
+            self.assertEqual(result["coverage"]["ambiguous_ids"], 2)
+            self.assertEqual([x["_candidate"]["source_event_id"] for x in result["review_rows"]], ["keep"])
+
+    def test_04_uid_type_and_exact_spelling(self):
+        bad = [None, 12, True, "a b", " a", "a/2", "a@b.invalid", "0912345678"]
+        result = self.review([self.row(v) for v in bad] + [self.row("A_B-2"), self.row("a_b-2")])
+        self.assertEqual(result["coverage"]["invalid_rows"], len(bad))
+        self.assertEqual([x["_candidate"]["source_event_id"] for x in result["review_rows"]], ["A_B-2", "a_b-2"])
+
+    def test_05_venue_roles_and_session_structure(self):
+        multi = self.row("multi"); multi["showInfo"].append({"locationName": "另一場館"})
+        missing = self.row("organizer"); missing["showInfo"] = [{"location": "地址"}]; missing["masterUnit"] = "主辦非場館"
+        wrong_shape = self.row("shape"); wrong_shape["showInfo"] = "場館"
+        contact = self.row("contact", venue="請聯絡 private@example.invalid")
+        result = self.review([multi, missing, wrong_shape, contact, self.row("keep")])
+        self.assertEqual(result["coverage"]["invalid_rows"], 4)
+        self.assertEqual(result["coverage"]["candidate_rows"], 1)
+        self.assertEqual(result["review_rows"][0]["_candidate"]["source_event_id"], "keep")
+
+    def test_06_alias_conflict_and_exact_historical_alias(self):
+        title_conflict = self.row("title-conflict"); title_conflict["titile"] = "不同活動"
+        session_conflict = self.row("session-conflict"); session_conflict["showinfo"] = [{"locationName": "另一場館"}]
+        valid = self.row("legacy"); valid["titile"] = valid.pop("title"); valid["showinfo"] = valid.pop("showInfo")
+        equal = self.row("equal"); equal["titile"] = equal["title"]; equal["showinfo"] = copy.deepcopy(equal["showInfo"])
+        result = self.review([title_conflict, session_conflict, valid, equal])
+        self.assertEqual(result["coverage"]["invalid_rows"], 2)
+        self.assertEqual([r["_candidate"]["source_event_id"] for r in result["review_rows"]], ["equal", "legacy"])
+
+    def test_07_clock_source_roles_expiry_and_session_period_conflicts(self):
+        invalid_period = self.row("bad-period"); invalid_period["endDate"] = "2026/12/29"
+        invalid_time = self.row("bad-time"); invalid_time["showInfo"][0]["time"] = "2026/12/30 25:00:00"
+        off_period = self.row("off-period"); off_period["showInfo"][0]["time"] = "2026/12/29 10:00:00"
+        reversed_time = self.row("reverse-time"); reversed_time["showInfo"][0]["endTime"] = "2026/12/30 09:00:00"
+        expired = self.row("expired"); expired.update(startDate="2026/12/20", endDate="2026/12/21"); expired["showInfo"] = [{"locationName": "舊場館"}]
+        result = self.review([invalid_period, invalid_time, off_period, reversed_time, expired, self.row("keep")])
+        self.assertEqual(result["coverage"]["invalid_rows"], 4)
+        self.assertEqual(result["coverage"]["expired_rows"], 1)
+        self.assertEqual(result["coverage"]["candidate_rows"], 1)
+        c = result["review_rows"][0]["_candidate"]
+        self.assertEqual((c["period_start_date"], c["period_end_date"]), ("2026-12-30", "2027-01-02"))
+        self.assertEqual(c["period_precision"], "LIST_CALENDAR_DAYS_ONLY")
+
+    def test_08_raw_pin_bounds_and_json_duplicate_constants(self):
+        for changes in ({"list_sha256": "0"*64}, {"catalogue": "https://data.gov.tw/dataset/10045"},
+                        {"observed_at": self.evaluated.replace(tzinfo=None)}, {"observed_at": self.evaluated.replace(hour=5)}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.review([self.row()], **changes)
+        for raw in (b'[{"UID":"a","UID":"b"}]', b'[{"x":NaN}]', b'{}', b'[]', b'\xff'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                self.review(raw=raw)
+
+    def test_09_no_valid_active_candidates_retains_lkg_hold(self):
+        row = self.row("dup")
+        with self.assertRaisesRegex(ValueError, "MOC6478_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD"):
+            self.review([row, copy.deepcopy(row)])
+
+    def test_10_multiple_sessions_same_venue_optional_unknown_preserved(self):
+        row = self.row("same")
+        row["showInfo"].append({"locationName": row["showInfo"][0]["locationName"], "time": None, "endTime": ""})
+        result = self.review([row])
+        self.assertEqual(result["coverage"]["candidate_rows"], 1)
+        self.assertFalse(result["review_rows"][0]["_candidate"]["showtimes_verified"])
+        self.assertEqual(result["coverage"]["price_verified"], 0)
+        self.assertEqual(result["coverage"]["showtimes_verified"], 0)
+
+
+import contextlib
+import sqlite3
+from datetime import timedelta
+class Moc6478ExistingCandidateCatalog(unittest.TestCase):
+    """Synthetic-only integration of file REVIEW into the existing catalog."""
+    def stage(self, root, *, minute=0, venue="示例展演場館", extra=()):
+        from scripts import p30_multisource_review_lkg as src
+        fixture=Moc6478FileListReview()
+        observed=fixture.observed+timedelta(minutes=minute)
+        evaluated=fixture.evaluated+timedelta(minutes=minute)
+        doc=fixture.review([fixture.row("moc-a",venue)], observed_at=observed,as_of=evaluated)
+        raw=src._mobile_export_json(doc)
+        path=root/"_isolated_review/moc6478.json"
+        path.write_bytes(raw)
+        snapshots=[{"file":path.name,"sha256":hashlib.sha256(raw).hexdigest()},*extra]
+        manifest={"as_of":evaluated.isoformat(),"snapshots":snapshots}
+        (root/"manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
+        return doc,raw,manifest
+
+    def test_moc_existing_board_catalog_readback_selection(self):
+        from scripts import p30_multisource_review_lkg as src
+        runner=MobilePinnedListCandidateCatalogTest()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"_isolated_review").mkdir(mode=0o700)
+            doc,raw,manifest=self.stage(root)
+            clocks={}
+            board=src._build_open_data_review_board([(raw,hashlib.sha256(raw).hexdigest())],
+                _stamp:=datetime.fromisoformat(manifest["as_of"]),candidate_clocks=clocks)
+            self.assertEqual(clocks,{"MOC6478":[doc["observed_at"],doc["as_of"]]})
+            self.assertEqual(board["inputs"][0]["source_id"],"MOC6478")
+            self.assertEqual(board["cards"][0]["members"][0]["record_id"],"MOC6478:moc-a")
+            self.assertEqual(board["cards"][0]["price"],"UNKNOWN")
+            self.assertEqual(board["cards"][0]["showtimes"],"UNKNOWN")
+            self.assertEqual(board["cards"][0]["detail"],"HOLD")
+            self.assertEqual(board["native_get"],0)
+            self.assertFalse(board["commit_permitted"])
+            first=runner.store(root)
+            self.assertEqual(first.returncode,0,first.stderr)
+            info=json.loads(first.stdout); pin=info["revision_sha256"]
+            self.assertFalse(info["production_authority"])
+            self.assertEqual((info["native_get"],info["source_claims"],info["published_delta"]),(0,0,0))
+            result=runner.readback(root,pin)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(json.loads(result.stdout)["candidate_sha256"],info["candidate_sha256"])
+            with contextlib.closing(sqlite3.connect((root/runner.target).as_uri()+"?mode=ro",uri=True)) as db:
+                stored=db.execute("SELECT payload FROM snapshot WHERE snapshot_sha256=?",(pin,)).fetchone()[0]
+                self.assertEqual(json.loads(stored),board)
+            self.stage(root,minute=1,venue="另一文化場館")
+            latest=runner.store(root,pin)
+            self.assertEqual(latest.returncode,0,latest.stderr)
+            head=json.loads(latest.stdout)["revision_sha256"]
+            self.assertNotEqual(head,pin)
+            with patch.object(src.Path,"cwd",return_value=root):
+                migrated=src.select_mobile_candidate_catalog_revision(root/runner.target,head,"migrate","EMPTY")
+                prior=src.select_mobile_candidate_catalog_revision(root/runner.target,head,"prior",migrated["selection_sha256"])
+                self.assertEqual(prior["selected_revision_sha256"],pin)
+                self.assertFalse(prior["production_authority"])
+                self.assertEqual((prior["native_get"],prior["source_claims"],prior["published_delta"]),(0,0,0))
+                current=src.select_mobile_candidate_catalog_revision(root/runner.target,head,"reselect-current",prior["selection_sha256"])
+                self.assertEqual(current["selected_revision_sha256"],head)
+
+    def test_moc_future_clock_and_tampered_board_rejected(self):
+        from scripts import p30_multisource_review_lkg as src
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"_isolated_review").mkdir(mode=0o700)
+            doc,raw,manifest=self.stage(root)
+            with self.assertRaisesRegex(ValueError,"OD_BOARD_FUTURE_SNAPSHOT_RETAIN_LKG_HOLD"):
+                src._build_open_data_review_board([(raw,hashlib.sha256(raw).hexdigest())],
+                    datetime.fromisoformat(manifest["as_of"])-timedelta(minutes=1))
+            for key,value in (("source_ready",True),("native_get",1),("published_delta",1),
+                              ("catalogue","https://data.gov.tw/dataset/10045")):
+                edited=src._mobile_export_json({**doc,key:value})
+                with self.assertRaisesRegex(ValueError,"OD_BOARD_SNAPSHOT_BINDING_HOLD"):
+                    src._build_open_data_review_board([(edited,hashlib.sha256(edited).hexdigest())],
+                        datetime.fromisoformat(manifest["as_of"]))
+
+    def test_moc_same_observation_conflict_and_downshift_keep_catalog(self):
+        runner=MobilePinnedListCandidateCatalogTest()
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/"_isolated_review").mkdir(mode=0o700)
+            self.stage(root)
+            initial=runner.store(root)
+            self.assertEqual(initial.returncode,0,initial.stderr)
+            old=json.loads(initial.stdout)["revision_sha256"]
+            self.stage(root,minute=1,venue="更新場館")
+            result=runner.store(root,old)
+            self.assertEqual(result.returncode,0,result.stderr)
+            head=json.loads(result.stdout)["revision_sha256"]
+            self.stage(root,minute=1,venue="不一致")
+            self.assertIn("MOBILE_CANDIDATE_SOURCE_DOWNSHIFT_HOLD",runner.store(root,head).stderr)
+            self.stage(root,minute=0)
+            self.assertIn("MOBILE_CANDIDATE_SOURCE_DOWNSHIFT_HOLD",runner.store(root,head).stderr)
+            self.assertEqual(runner.readback(root,head).returncode,0)
+
+
+class Moc6478RetainedCatalogSourceBinding(unittest.TestCase):
+    """Readback must validate first revision provenance just like appended revisions."""
+    def test_root_readback_rejects_unbound_member_or_duplicate_source(self):
+        from scripts import p30_multisource_review_lkg as src
+        runner=MobilePinnedListCandidateCatalogTest()
+        fixture=Moc6478ExistingCandidateCatalog()
+        for alteration in ("foreign-declared-source","duplicate-declared-source","malformed-pin","source-without-any-row"):
+            with self.subTest(alteration=alteration), tempfile.TemporaryDirectory() as d:
+                root=Path(d);(root/"_isolated_review").mkdir(mode=0o700)
+                fixture.stage(root)
+                first=runner.store(root)
+                self.assertEqual(first.returncode,0,first.stderr)
+                pin=json.loads(first.stdout)["revision_sha256"]
+                self.assertEqual(runner.readback(root,pin).returncode,0)
+                dbpath=root/runner.target
+                with contextlib.closing(sqlite3.connect(dbpath)) as db,db:
+                    payload,clock_raw=db.execute(
+                        "SELECT payload,source_clocks FROM snapshot WHERE snapshot_sha256=?",(pin,)).fetchone()
+                    board=json.loads(payload)
+                    clocks=json.loads(clock_raw)
+                    if alteration=="foreign-declared-source":
+                        board["inputs"][0]["source_id"]="TAIPEI121340"
+                        clocks["TAIPEI121340"]=clocks.pop("MOC6478")
+                    elif alteration=="duplicate-declared-source":
+                        board["inputs"].append(copy.deepcopy(board["inputs"][0]))
+                        board["coverage"].update(sources=2,input_rows=2,expired_rows=1)
+                    elif alteration=="malformed-pin":
+                        board["inputs"][0]["list_sha256"]="not-a-digest"
+                    else:
+                        board["inputs"].append({**board["inputs"][0],"source_id":"TAIPEI121340"})
+                        clocks["TAIPEI121340"]=clocks["MOC6478"]
+                        board["coverage"]["sources"]=2
+                        # Two active members from MOC, zero expired: no row
+                        # can substantiate the advertised second source.
+                        extra=copy.deepcopy(board["cards"][0])
+                        extra["members"][0].update(record_id="MOC6478:moc-b",source_event_id="moc-b")
+                        extra["group_id"]=src._gov_od_hash("fixture-extra")
+                        board["cards"].append(extra)
+                        board["coverage"].update(input_rows=2,display_cards=2,retained_source_rows=2)
+                    candidate=src._mobile_export_json(board)
+                    digest=hashlib.sha256(candidate).hexdigest()
+                    clock_bytes=src._mobile_export_json(clocks)
+                    new_pin=src._mobile_candidate_revision(None,digest,clock_bytes,None)
+                    db.execute("UPDATE snapshot SET snapshot_sha256=?,payload_sha256=?,payload=?,source_clocks=?",
+                               (new_pin,digest,candidate,clock_bytes))
+                    db.execute("UPDATE candidate_head SET snapshot_sha256=?",(new_pin,))
+                before=dbpath.read_bytes()
+                denied=runner.readback(root,new_pin)
+                self.assertNotEqual(denied.returncode,0,denied.stdout)
+                self.assertIn("MOBILE_CANDIDATE_SOURCE_BINDING_HOLD",denied.stderr)
+                self.assertEqual(dbpath.read_bytes(),before)
+
+
+    def test_declared_source_may_have_only_expired_rows(self):
+        from scripts import p30_multisource_review_lkg as src
+        fixture=Moc6478FileListReview()
+        moc=fixture.review([fixture.row("moc-active")])
+        ce=CultureExpress151940FileOnlyTest()
+        original=json.dumps([ce.row("ce-expired",StartDate="2026-12-01",EndDate="2026-12-29")],
+                            ensure_ascii=False).encode()
+        earlier=datetime(2026,12,12,10,tzinfo=timezone.utc)
+        expired=src.cultureexpress_151940_list_review(raw=original,list_sha256=hashlib.sha256(original).hexdigest(),
+                 catalogue=ce.catalogue,observed_at=earlier,as_of=earlier)
+        raws=[src._mobile_export_json(doc) for doc in (moc,expired)]
+        board=src._build_open_data_review_board([(r,hashlib.sha256(r).hexdigest()) for r in raws],fixture.evaluated)
+        self.assertEqual(board["coverage"]["expired_rows"],1)
+        self.assertEqual(board["coverage"]["sources"],2)
+        raw=src._mobile_export_json(board)
+        self.assertEqual(src._mobile_candidate_validated_board(raw,hashlib.sha256(raw).hexdigest()),board)
+
+
+class Moc6478DirectOriginalMvpTest(unittest.TestCase):
+    """First product Catalog from blank scratch: no source ledger or transport."""
+    def setUp(self):
+        import os
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.original_dir = self.root / "original"
+        self.original_dir.mkdir(mode=0o700)
+        self.manifest = self.original_dir / "manifest.json"
+        self.raw = self.original_dir / "moc.json"
+        self.target = self.root / "_isolated_review/.eventradar-v3-candidate/catalog.db"
+        self.fixture = Moc6478FileListReview()
+        self.net = patch("urllib.request.urlopen", side_effect=AssertionError("network prohibited"))
+        self.net.start()
+        self.addCleanup(self.net.stop)
+
+    def stage(self, rows=None, *, raw=None, minute=0):
+        body = raw if raw is not None else json.dumps(rows, ensure_ascii=False).encode()
+        self.raw.write_bytes(body)
+        self.raw.chmod(0o600)
+        manifest = {"catalogue": self.fixture.catalogue, "list_file": self.raw.name,
+                    "list_sha256": hashlib.sha256(body).hexdigest(),
+                    "observed_at": (self.fixture.observed+timedelta(minutes=minute)).isoformat(),
+                    "as_of": (self.fixture.evaluated+timedelta(minutes=minute)).isoformat()}
+        self.manifest.write_text(json.dumps(manifest), encoding="utf-8")
+        self.manifest.chmod(0o600)
+        return manifest
+
+    def store(self, manifest, expected=None):
+        from scripts import p30_multisource_review_lkg as src
+        with patch.object(src.Path, "cwd", return_value=self.root):
+            return src.write_mobile_candidate_catalog(
+                manifest, self.target, expected, city_original_manifest=self.manifest,
+                moc_original=True)
+
+    def readback(self, expected):
+        from scripts import p30_multisource_review_lkg as src
+        with patch.object(src.Path, "cwd", return_value=self.root):
+            return src.read_mobile_candidate_catalog(self.target, expected)
+
+    def state(self, revision):
+        with contextlib.closing(sqlite3.connect(self.target.as_uri()+"?mode=ro",uri=True)) as db:
+            self.assertEqual(db.execute("PRAGMA quick_check").fetchone(),("ok",))
+            return db.execute("SELECT payload FROM snapshot WHERE snapshot_sha256=?",(revision,)).fetchone()[0]
+
+    def test_blank_product_db_and_direct_pinned_input(self):
+        self.assertFalse(self.target.exists())
+        m = self.stage([self.fixture.row("moc-a"), self.fixture.row("moc-b", "場館二")])
+        receipt = self.store(m)
+        self.assertEqual(receipt["decision"],"MOBILE_LIST_ONLY_CANDIDATE_STORED")
+        rev = receipt["revision_sha256"]
+        data = json.loads(self.state(rev))
+        self.assertEqual({m["record_id"] for c in data["cards"] for m in c["members"]},
+                         {"MOC6478:moc-a","MOC6478:moc-b"})
+        self.assertFalse(receipt["production_authority"])
+        self.assertEqual((receipt["native_get"],receipt["source_claims"],receipt["published_delta"]),(0,0,0))
+        self.assertEqual(self.readback(rev)["candidate_sha256"],receipt["candidate_sha256"])
+        self.assertEqual(self.store(m,rev)["revision_sha256"],rev)
+        self.assertEqual(self.store(m,rev)["decision"],"MOBILE_LIST_ONLY_CANDIDATE_READBACK")
+
+    def test_update_existing_uid_and_preserve_prior(self):
+        m = self.stage([self.fixture.row("moc-a")])
+        first = self.store(m)["revision_sha256"]
+        old = self.state(first)
+        m = self.stage([self.fixture.row("moc-a", "新場館"), self.fixture.row("moc-b","場館二")],minute=1)
+        second = self.store(m,first)["revision_sha256"]
+        self.assertNotEqual(first,second)
+        self.assertEqual(self.state(first),old)
+        data = json.loads(self.state(second))
+        self.assertEqual(len(data["cards"]),2)
+        self.assertEqual(self.readback(second)["revision_sha256"],second)
+
+    def test_empty_corrupt_duplicates_invalid_clock_keep_lkg(self):
+        m = self.stage([self.fixture.row("moc-a"),self.fixture.row("moc-b","場館二")])
+        first = self.store(m)["revision_sha256"]
+        old = self.state(first)
+        invalid = self.fixture.row("moc-a")
+        invalid["showInfo"][0]["time"]="2026/02/30 10:00:00"
+        for rows,raw in (([],None),(None,b"{broken"),([self.fixture.row("moc-a"),self.fixture.row("moc-a")],None),
+                         ([invalid,self.fixture.row("moc-b","場館二")],None)):
+            with self.subTest(rows=rows,raw=raw):
+                m = self.stage(rows,raw=raw,minute=1)
+                with self.assertRaises(ValueError):
+                    self.store(m,first)
+                self.assertEqual(self.readback(first)["revision_sha256"],first)
+                self.assertEqual(self.state(first),old)
+
+    def test_wrong_source_digest_and_wrong_catalogue_no_db(self):
+        m = self.stage([self.fixture.row("moc-a")])
+        for modified in ({**m,"list_sha256":"0"*64},{**m,"catalogue":"https://data.gov.tw/dataset/10045"}):
+            with self.assertRaises(ValueError):
+                self.store(modified)
+            self.assertFalse(self.target.exists())
+
+    def test_scope_mixed_or_missing_original_rejected(self):
+        from scripts import p30_multisource_review_lkg as src
+        m=self.stage([self.fixture.row("moc-a")])
+        with patch.object(src.Path,"cwd",return_value=self.root):
+            for kw in ({"moc_original":True},{"moc_original":True,"culture_original":True,"city_original_manifest":self.manifest},
+                       {"moc_original":True,"city_input_quality":{},"city_original_manifest":self.manifest}):
+                with self.assertRaisesRegex(ValueError,"MOBILE_MOC_ORIGINAL_SCOPE_HOLD"):
+                    src.write_mobile_candidate_catalog(m,self.target,None,**kw)
+        self.assertFalse(self.target.exists())
+
+    def test_cli_manifest_pin_and_existing_catalog(self):
+        import contextlib, io, sys
+        self.stage([self.fixture.row("moc-a")])
+        from scripts import p30_multisource_review_lkg as src
+        args=[str(Path(src.__file__).resolve()),"--open-data-review-board","--mobile-catalog",
+              "--mobile-moc6478-original","--input",str(self.manifest),"--output",str(self.target)]
+        with patch.object(src.Path,"cwd",return_value=self.root):
+            for extra in ([],["--mobile-moc6478-manifest-sha256","0"*64]):
+                stdout,stderr=io.StringIO(),io.StringIO()
+                with patch.object(sys,"argv",args+extra),contextlib.redirect_stdout(stdout),contextlib.redirect_stderr(stderr):
+                    try:
+                        status=src.main()
+                    except SystemExit as exc:
+                        status=exc.code
+                self.assertNotEqual(status,0)
+                self.assertFalse(self.target.exists())
+            pin=hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+            stdout,stderr=io.StringIO(),io.StringIO()
+            with patch.object(sys,"argv",args+["--mobile-moc6478-manifest-sha256",pin]),contextlib.redirect_stdout(stdout),contextlib.redirect_stderr(stderr):
+                status=src.main()
+            self.assertEqual(status,0,stderr.getvalue())
+            out=json.loads(stdout.getvalue())
+            self.assertEqual(out["independent_manifest_sha256"],pin)
+            self.assertEqual(out["source_claims"],0)
+            self.assertTrue(self.target.is_file())
+
+    def test_direct_input_selected_json_digest_and_prior(self):
+        from scripts import p30_multisource_review_lkg as src
+        first=self.store(self.stage([self.fixture.row("moc-a")]))
+        p=first["revision_sha256"]
+        self.assertEqual(hashlib.sha256(self.state(p)).hexdigest(),first["candidate_sha256"])
+        with patch.object(src.Path,"cwd",return_value=self.root):
+            selector=src.select_mobile_candidate_catalog_revision(self.target,p,"migrate","EMPTY")
+        second=self.store(self.stage([self.fixture.row("moc-a","新場館")],minute=1),p)
+        n=second["revision_sha256"]
+        self.assertEqual(hashlib.sha256(self.state(n)).hexdigest(),second["candidate_sha256"])
+        with patch.object(src.Path,"cwd",return_value=self.root):
+            back=src.select_mobile_candidate_catalog_revision(
+                self.target,n,"prior",second["candidate_selection_sha256"])
+            self.assertEqual(back["selected_revision_sha256"],p)
+            self.assertEqual(back["selected_board_sha256"],first["candidate_sha256"])
+        self.assertFalse(back["production_authority"])
+        self.assertEqual((back["native_get"],back["source_claims"],back["published_delta"]),(0,0,0))

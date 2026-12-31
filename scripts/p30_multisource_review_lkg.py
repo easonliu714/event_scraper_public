@@ -1472,6 +1472,129 @@ def cultureexpress_151940_list_review(*, raw, list_sha256, catalogue, observed_a
             "independently_accepted_fields":0}
 
 
+_MOC6478_CATALOGUE = "https://data.gov.tw/dataset/6478"
+_MOC6478_KIND = "EVENTRADAR_MOC_6478_FILE_LIST_ONLY_V1"
+_MOC6478_UID = re.compile(r"[A-Za-z0-9_-]{1,128}", re.ASCII)
+_MOC6478_CAP = 20_000_000  # existing #243 MOC offline replay bound
+_MOC6478_MAX_ROWS = 100_000
+_MOC6478_CATEGORIES = frozenset(("1", "2", "3", "4", "5", "6", "7", "8",
+                                 "11", "13", "14", "15", "17", "19", "200"))
+
+
+def moc_6478_list_review(*, raw, list_sha256, catalogue, observed_at, as_of):
+    """Generic file-only MOC LIST projection; not acquisition or DETAIL evidence.
+
+    Keep a single unambiguous venue per UID. Separate UIDs at every venue may
+    coexist; multi-venue UIDs need a later session-identity contract. No Board
+    registration, native admission, write, or independently accepted FIELD.
+    """
+    if (catalogue != _MOC6478_CATALOGUE or type(raw) is not bytes
+            or not 0 < len(raw) <= _MOC6478_CAP
+            or not isinstance(observed_at, datetime) or observed_at.utcoffset() is None
+            or not isinstance(as_of, datetime) or as_of.utcoffset() is None
+            or not timedelta(0) <= as_of-observed_at <= timedelta(days=2)):
+        raise ValueError("MOC6478_MANIFEST_CLOCK_OR_SIZE_HOLD")
+    _tourism_match_hash(raw, list_sha256)
+    rows = _ce_json(raw)
+    if type(rows) is not list or not 0 < len(rows) <= _MOC6478_MAX_ROWS:
+        raise ValueError("MOC6478_UNVERIFIED_JSON_ENVELOPE_HOLD")
+    today = as_of.astimezone(_TOURISM_TZ).date()
+    seen, blocked, parsed = set(), set(), {}
+    counts = {"input_rows": len(rows), "invalid_rows": 0, "expired_rows": 0,
+              "ambiguous_ids": 0, "candidate_rows": 0,
+              "price_verified": 0, "showtimes_verified": 0}
+
+    def title_of(row):
+        aliases = [_ce_safe_text(row[k], 160) for k in ("title", "titile") if k in row]
+        if (not aliases or any(not _ce_has_visible_label(v) for v in aliases)
+                or len(set(aliases)) != 1):
+            raise ValueError("MOC6478_TITLE_HOLD")
+        return aliases[0]
+
+    def session_clock(value):
+        # Source-local literal only. Never turn the session into verified UTC.
+        if value is None or value == "":
+            return None
+        if type(value) is not str or not re.fullmatch(
+                r"[0-9]{4}([-\/])[0-9]{2}\1[0-9]{2} [0-9]{2}:[0-9]{2}(?::[0-9]{2})?", value):
+            raise ValueError("MOC6478_SESSION_CLOCK_HOLD")
+        fmt = "%Y-%m-%d %H:%M:%S" if len(value) == 19 else "%Y-%m-%d %H:%M"
+        return datetime.strptime(value.replace("/", "-"), fmt)
+
+    for item in rows:
+        uid = item.get("UID") if type(item) is dict else None
+        if (type(uid) is not str or not _MOC6478_UID.fullmatch(uid)
+                or _CE_CONTACT.fullmatch(uid)):
+            counts["invalid_rows"] += 1
+            continue
+        if uid in seen:
+            # Same UID records cannot supersede each other even if identical.
+            blocked.add(uid)
+            continue
+        seen.add(uid)
+        try:
+            title = title_of(item)
+            begin, end = (_ce_day(item.get(k)) for k in ("startDate", "endDate"))
+            if end < begin:
+                raise ValueError("MOC6478_PERIOD_HOLD")
+            if ("showInfo" in item and "showinfo" in item
+                    and item["showInfo"] != item["showinfo"]):
+                raise ValueError("MOC6478_SESSION_ALIAS_HOLD")
+            sessions = item.get("showinfo", item.get("showInfo"))
+            if type(sessions) is not list or not 0 < len(sessions) <= 500:
+                raise ValueError("MOC6478_SESSION_SCHEMA_HOLD")
+            venues = set()
+            for session in sessions:
+                if type(session) is not dict:
+                    raise ValueError("MOC6478_SESSION_SCHEMA_HOLD")
+                venue = _ce_safe_text(session.get("locationName"), 160)
+                if not _ce_has_visible_label(venue):
+                    raise ValueError("MOC6478_VENUE_HOLD")
+                venues.add(venue)
+                start, finish = (session_clock(session.get(k)) for k in ("time", "endTime"))
+                if ((start is not None and not begin <= start.date() <= end)
+                        or (finish is not None and not begin <= finish.date() <= end)
+                        or (start is not None and finish is not None and finish < start)):
+                    raise ValueError("MOC6478_SESSION_PERIOD_CONFLICT_HOLD")
+            if len(venues) != 1:
+                raise ValueError("MOC6478_MULTI_VENUE_UID_HOLD")
+            category = item.get("category")
+            category = category if type(category) is str and category in _MOC6478_CATEGORIES else None
+            parsed[uid] = (title, next(iter(venues)), begin, end, category)
+            if end < today:
+                counts["expired_rows"] += 1
+        except ValueError:
+            counts["invalid_rows"] += 1
+    candidates = []
+    for uid, (title, venue, begin, end, category) in sorted(parsed.items()):
+        if uid in blocked or end < today:
+            continue
+        row = {"title": title, "location": venue, "date": "未確認", "price": "未確認",
+               "type": "活動", "platform": "文化部藝文活動", "url": _MOC6478_CATALOGUE,
+               "_candidate": {"record_id": "MOC6478:" + uid, "source_event_id": uid,
+                   "platform_id": "MOC6478", "scope": "CANDIDATE_PREVIEW_ONLY",
+                   "decision": "REVIEW_WITH_HOLD", "formal_field_pass": False,
+                   "published": False, "period_start_date": begin.isoformat(),
+                   "period_end_date": end.isoformat(), "period_precision": "LIST_CALENDAR_DAYS_ONLY",
+                   "source_category": category, "showtimes_verified": False}}
+        _mark_open_data_list_only({"review_rows": [row]}, "NOT_ATTEMPTED", "LIST_CALENDAR_DAYS_ONLY")
+        candidates.append(row)
+    counts["ambiguous_ids"] = len(blocked)
+    counts["candidate_rows"] = len(candidates)
+    if not candidates:
+        raise ValueError("MOC6478_NO_ACTIVE_CANDIDATES_RETAIN_LKG_HOLD")
+    return {"kind": _MOC6478_KIND, "catalogue": _MOC6478_CATALOGUE, "license": _TOURISM_LICENSE,
+            "attribution": "資料來源：文化部，藝文活動-所有類別（政府資料開放授權條款第1版）",
+            "decision": "REVIEW_ONLY", "evidence_mode": "LIST_ONLY", "detail_decision": "HOLD",
+            "detail_hold_reason": "NOT_ATTEMPTED", "detail_sha256": None,
+            "input_authority": "PRESERVED_FILES_UNATTESTED_ACQUISITION",
+            "list_sha256": list_sha256, "observed_at": observed_at.isoformat(),
+            "as_of": as_of.isoformat(), "review_rows": candidates, "coverage": counts,
+            "source_ready": False, "release_state": HOLD, "commit_permitted": False,
+            "formal_data_mutated": False, "published_delta": 0, "native_get": 0,
+            "independently_accepted_fields": 0}
+
+
 _CITY121340_CATALOGUE="https://data.gov.tw/dataset/121340"
 _CITY121340_KIND="EVENTRADAR_TAIPEI_121340_FILE_LIST_ONLY_V1"
 
@@ -1681,7 +1804,9 @@ _OD_BOARD_KIND = "EVENTRADAR_OPEN_DATA_REVIEW_BOARD_V1"
 
 
 def _od_board_catalogues():
+    # File-only REVIEW sources, never a live acquisition or admission registry.
     return {
+        _MOC6478_KIND: ("MOC6478", _MOC6478_CATALOGUE, _MOC6478_UID, "文化部｜藝文活動-所有類別"),
         _CITY121340_KIND: ("TAIPEI121340",_CITY121340_CATALOGUE,_CE_ID,"臺北市政府資訊局｜市政網站熱門活動"),
         _CE_KIND: ("TAIPEI151940", _CE_CATALOGUE, _CE_ID, "臺北市政府文化局｜文化快遞"),
         "EVENTRADAR_NTPC_123038_ISOLATED_REVIEW_V1":
@@ -1772,7 +1897,7 @@ def _build_open_data_review_board(inputs, as_of, *, candidate_clocks=None):
         # A board cannot project that subset backwards. Legacy Tourism/NTPC
         # expose source modified dates, not equivalent observation/evaluation claims.
         clock_pair=None
-        if kind in (_CE_KIND,_CITY121340_KIND):
+        if kind in (_CE_KIND,_CITY121340_KIND,_MOC6478_KIND):
             observed=_od_review_clock(document.get("observed_at"))
             evaluated=_od_review_clock(document.get("as_of"))
             if not timedelta(0)<=evaluated-observed<=timedelta(days=2):
@@ -2481,6 +2606,10 @@ def main():
                     help="Import one privately preserved, pinned Culture Express JSON LIST without a derived file")
     direct_list.add_argument("--mobile-taipei-original-pair", action="store_true",
                     help="Import the two pinned Taipei LIST originals as one isolated candidate")
+    direct_list.add_argument("--mobile-moc6478-original", action="store_true",
+                     help="Import one pinned local iCulture LIST into the isolated candidate catalog; no GET")
+    ap.add_argument("--mobile-moc6478-manifest-sha256",
+                     help="Required exact private iCulture LIST manifest digest")
     ap.add_argument("--mobile-city121340-manifest-sha256",
                     help="Independently retained exact private Taipei LIST manifest digest (not acquisition proof)")
     ap.add_argument("--mobile-catalog", action="store_true",
@@ -2538,6 +2667,10 @@ def main():
         ap.error("--mobile-catalog-proof-revision-sha256 requires --open-data-mobile-catalog-readback")
     if args.mobile_export_readback_sha256 is not None and not args.open_data_mobile_export:
         ap.error("--mobile-export-readback-sha256 requires --open-data-mobile-export")
+    if args.mobile_moc6478_original != (args.mobile_moc6478_manifest_sha256 is not None):
+        ap.error("--mobile-moc6478-original requires its exact manifest pin")
+    if args.mobile_moc6478_original and not args.mobile_catalog:
+        ap.error("--mobile-moc6478-original requires --mobile-catalog")
     if args.mobile_city121340_manifest_sha256 is not None and not args.mobile_city121340_original:
         ap.error("--mobile-city121340-manifest-sha256 requires --mobile-city121340-original")
     if args.mobile_city121340_original and not args.mobile_catalog:
@@ -2590,9 +2723,10 @@ def main():
                         args.output.exists() and args.output.samefile(args.input)):
                     raise ValueError("MOBILE_CANDIDATE_MANIFEST_COLLISION_HOLD")
                 if (args.mobile_city121340_original or args.mobile_culture151940_original
-                        or args.mobile_taipei_original_pair):
+                        or args.mobile_taipei_original_pair or args.mobile_moc6478_original):
                     original_manifest=args.input.absolute()
-                    manifest_pin=args.mobile_city121340_manifest_sha256
+                    manifest_pin=(args.mobile_moc6478_manifest_sha256 if args.mobile_moc6478_original
+                                  else args.mobile_city121340_manifest_sha256)
                     if manifest_pin is not None:
                         _gov_od_require(_gov_od_digest(manifest_pin),"MOBILE_CITY_INDEPENDENT_MANIFEST_PIN_HOLD")
                     manifest_raw=_mobile_candidate_city_original_bytes(original_manifest,16384)
@@ -2600,15 +2734,16 @@ def main():
                         _gov_od_require(_mobile_export_sha(manifest_raw)==manifest_pin,
                                         "MOBILE_CITY_INDEPENDENT_MANIFEST_PIN_HOLD")
                     manifest=_ce_json(manifest_raw)
-                    city_input_quality={} if manifest_pin is not None else None
+                    city_input_quality={} if manifest_pin is not None and not args.mobile_moc6478_original else None
                     result=write_mobile_candidate_catalog(
                         manifest,args.output,args.previous_sha256,city_original_manifest=original_manifest,
                         culture_original=args.mobile_culture151940_original,
                         taipei_original_pair=args.mobile_taipei_original_pair,
-                        city_input_quality=city_input_quality)
+                        city_input_quality=city_input_quality,moc_original=args.mobile_moc6478_original)
                     if manifest_pin is not None:
-                        result={**result,"independent_manifest_sha256":manifest_pin,
-                                "source_field_quality":city_input_quality}
+                        result={**result,"independent_manifest_sha256":manifest_pin}
+                        if city_input_quality is not None:
+                            result["source_field_quality"]=city_input_quality
                 else:
                     manifest=_ce_json(_tourism_read(args.input,16384))
                     result=write_mobile_candidate_catalog(manifest,args.output,args.previous_sha256)
@@ -5634,6 +5769,22 @@ def _mobile_candidate_validated_board(raw, board_sha):
                     and coverage["possible_duplicate_groups"]==sum(
                         c["group_decision"]=="POSSIBLE_DUPLICATE_REVIEW" for c in cards)
                     and coverage["retained_source_rows"]==member_count,hold)
+    # Root revisions also require the declared-source and member-binding
+    # checks otherwise provided by the predecessor diff. A content digest
+    # alone is no substitute for source identity and semantic consistency.
+    known={source[0] for source in _od_board_catalogues().values()}
+    declared=set()
+    hold="MOBILE_CANDIDATE_SOURCE_BINDING_HOLD"
+    for item in inputs:
+        _gov_od_require(type(item) is dict
+                        and set(item)=={"source_id","snapshot_sha256","list_sha256"}
+                        and type(item["source_id"]) is str and item["source_id"] in known
+                        and item["source_id"] not in declared
+                        and all(_gov_od_digest(item[key]) for key in ("snapshot_sha256","list_sha256")),hold)
+        declared.add(item["source_id"])
+    represented={member["source_id"] for card in cards for member in card["members"]}
+    _gov_od_require(represented<=declared
+                    and len(declared-represented)<=coverage["expired_rows"],hold)
     return board
 
 
@@ -5650,7 +5801,7 @@ def _mobile_candidate_clock_bindings(board, clock_raw):
             continue
         pair=clocks[source_id]
         observed=evaluated=None
-        if kind in (_CE_KIND,_CITY121340_KIND):
+        if kind in (_CE_KIND,_CITY121340_KIND,_MOC6478_KIND):
             require(type(pair) is list and len(pair)==2,"MOBILE_CANDIDATE_SOURCE_CLOCK_HOLD")
             observed,evaluated=(_od_review_clock(value) for value in pair)
             require([observed.isoformat(),evaluated.isoformat()]==pair
@@ -5769,8 +5920,11 @@ def _mobile_candidate_city_original_bytes(path, cap):
 
 
 def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, culture_original=False,
-                                      retain_city_expired_evidence=False, city_input_quality=None):
-    """Validate one pinned Taipei LIST for the private candidate board."""
+                                      retain_city_expired_evidence=False, city_input_quality=None,
+                                      moc_original=False):
+    """Validate one pinned LIST for the existing private candidate board."""
+    _gov_od_require(not moc_original or (not culture_original and city_input_quality is None),
+                    "MOBILE_MOC_ORIGINAL_SCOPE_HOLD")
     _gov_od_require(isinstance(manifest,dict) and set(manifest)==
                     {"catalogue","list_file","list_sha256","observed_at","as_of"},
                     "MOBILE_CITY_ORIGINAL_MANIFEST_HOLD")
@@ -5783,9 +5937,13 @@ def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, cultur
                     not (target.exists() and original.is_file() and target.samefile(original)),
                     "MOBILE_CITY_ORIGINAL_COLLISION_HOLD")
     as_of=_od_review_clock(manifest["as_of"])
-    parser=cultureexpress_151940_list_review if culture_original else taipei_city_121340_list_review
-    options={} if culture_original else {"_retain_expired_evidence":retain_city_expired_evidence}
-    candidate=parser(raw=_mobile_candidate_city_original_bytes(original,_CE_CAP),
+    if moc_original:
+        parser, cap, options = moc_6478_list_review, _MOC6478_CAP, {}
+    else:
+        parser = cultureexpress_151940_list_review if culture_original else taipei_city_121340_list_review
+        cap = _CE_CAP
+        options = {} if culture_original else {"_retain_expired_evidence":retain_city_expired_evidence}
+    candidate=parser(raw=_mobile_candidate_city_original_bytes(original,cap),
         catalogue=manifest["catalogue"],list_sha256=manifest["list_sha256"],
         observed_at=_od_review_clock(manifest["observed_at"]),as_of=as_of,**options)
     # For normal active inputs match the standard write_isolated LIST bytes,
@@ -5804,10 +5962,11 @@ def _mobile_candidate_taipei_snapshot(manifest, manifest_path, target, *, cultur
 
 def _mobile_candidate_city_original(manifest, manifest_path, target, *, candidate_clocks,
                                     culture_original=False,retain_city_expired_evidence=False,
-                                    city_input_quality=None):
+                                    city_input_quality=None,moc_original=False):
     snap,digest,as_of=_mobile_candidate_taipei_snapshot(
         manifest,manifest_path,target,culture_original=culture_original,
-        retain_city_expired_evidence=retain_city_expired_evidence,city_input_quality=city_input_quality)
+        retain_city_expired_evidence=retain_city_expired_evidence,city_input_quality=city_input_quality,
+        moc_original=moc_original)
     return _build_open_data_review_board([(snap,digest)],as_of,candidate_clocks=candidate_clocks)
 
 
@@ -5834,8 +5993,13 @@ def _mobile_candidate_taipei_original_pair(manifest, manifest_path, target, *, c
 
 
 def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_manifest=None,
-                                   culture_original=False,taipei_original_pair=False,city_input_quality=None):
+                                   culture_original=False,taipei_original_pair=False,city_input_quality=None,
+                                   moc_original=False):
     """Install a validated BOARD in the review catalog; never open the phone source ledger."""
+    # MOC file-only input reuses the same Catalog and LKG transaction.
+    _gov_od_require(not moc_original or (city_original_manifest is not None and
+                    not culture_original and not taipei_original_pair and city_input_quality is None),
+                    "MOBILE_MOC_ORIGINAL_SCOPE_HOLD")
     require=_gov_od_require
     require(expected is None or _gov_od_digest(expected),"MOBILE_CANDIDATE_PRIOR_PIN_HOLD")
     require(not (culture_original and taipei_original_pair)
@@ -5856,7 +6020,7 @@ def write_mobile_candidate_catalog(manifest, path, expected, *, city_original_ma
         result=_mobile_candidate_city_original(manifest,city_original_manifest,target,
                                                candidate_clocks=clock_data,culture_original=culture_original,
                                                retain_city_expired_evidence=expected is not None,
-                                               city_input_quality=city_input_quality)
+                                               city_input_quality=city_input_quality,moc_original=moc_original)
     clock_raw=_mobile_export_json(clock_data)
     _mobile_candidate_clock_bindings(result,clock_raw)
     raw=_mobile_export_json(result)

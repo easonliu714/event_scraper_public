@@ -16,7 +16,7 @@ def run(source):
     const={"HOLD","_TOURISM_7778","_TOURISM_LICENSE","_TOURISM_ID","_TOURISM_TZ",
            "_TOURISM_LIST_CAP","_TOURISM_DETAIL_CAP","_NTPC_CATALOGUE","_NTPC_ID",
            "_CE_CATALOGUE","_CE_KIND","_CE_CAP","_CE_MAX_ROWS","_CE_ID","_CE_CONTACT",
-           "_CITY121340_CATALOGUE","_CITY121340_KIND","_OD_BOARD_KIND","_OD_CLOCK",
+           "_CITY121340_CATALOGUE","_CITY121340_KIND","_MOC6478_CATALOGUE","_MOC6478_KIND","_MOC6478_UID","_OD_BOARD_KIND","_OD_CLOCK",
            "_OPEN_DATA_DETAIL_HOLDS","_ISOLATED_SNAPSHOT_MAX_BYTES","_OD_DIFF_FIELDS","_gov_od_DIGEST"}
     funcs={"utc","_tourism_match_hash","_tourism_list_record","_open_data_detail_is_held",
            "_mark_open_data_list_only","tourism_7778_review","_ce_safe_text","_ce_has_visible_label",

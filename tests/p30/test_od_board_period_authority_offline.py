@@ -13,7 +13,7 @@ def run(source):
     constants={"HOLD","_TOURISM_7778","_TOURISM_LICENSE","_TOURISM_ID","_TOURISM_TZ",
        "_TOURISM_LIST_CAP","_TOURISM_DETAIL_CAP","_OPEN_DATA_DETAIL_HOLDS","_NTPC_CATALOGUE","_NTPC_ID",
        "_CE_CATALOGUE","_CE_KIND","_CE_CAP","_CE_MAX_ROWS","_CE_ID","_CE_CONTACT",
-       "_CITY121340_CATALOGUE","_CITY121340_KIND","_CITY121340_COUNT_FIELDS","_OD_BOARD_KIND","_OD_CLOCK"}
+       "_CITY121340_CATALOGUE","_CITY121340_KIND","_MOC6478_CATALOGUE","_MOC6478_KIND","_MOC6478_UID","_CITY121340_COUNT_FIELDS","_OD_BOARD_KIND","_OD_CLOCK"}
     names={"utc","_mark_open_data_list_only","_tourism_match_hash","_ce_safe_text","_ce_has_visible_label",
        "_ce_day","_ce_json","_city121340_required_text","_city121340_period","taipei_city_121340_list_review",
        "_od_board_catalogues","_od_period_has_ended","_od_label_key","_od_board_row","_build_open_data_review_board",

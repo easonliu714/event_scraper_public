@@ -63,7 +63,7 @@ jobs:
           test "$(git rev-parse HEAD:docs/platform_status.json)" = 720cac528faacc9560a5ab41ce725bf8cc183166
           test "$(git rev-parse HEAD:scripts/p30_venue02bo_tainex_exhibition.py)" = 26ec55ad4d8fb510a4b96df8a1a53ef74120260d
           test "$(git rev-parse HEAD:scripts/p30_l9dc_famiticket_teca.py)" = 0b577290473f53706063986a662af7fbebf5998e
-          test "$(git rev-parse HEAD:scripts/p30_multisource_review_lkg.py)" = a387522f08a680e2ad35a2285ffd06b9438e5d5b
+          test "$(git rev-parse HEAD:scripts/p30_multisource_review_lkg.py)" = 7540e66af8d480d68d1cd73b56455c7acbcb5802
           test "$(git rev-parse HEAD:scripts/p30_candidate_review_pipeline.py)" = 862a99b5fe0d2ccefb36582098b55b54dc2f6d1d
           base=4d207948526cd6a6e8ecd79ecd1251dcf44b31e8
           test "$(git merge-base "$base" HEAD)" = "$base"
