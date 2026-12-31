@@ -1,6 +1,14 @@
 # 活動暨售票雷達｜正式治理 Roadmap、PR、Issue 稽核
 
-## 2026-12-30｜現行 CURRENT／NEXT（唯一正式入口）
+## 2026-12-31｜現行 CURRENT／NEXT（唯一正式入口）
+
+- Owner 最新產品方向：依中央分派 OWNER-DIRECT-EVT-P4-20261231-001（SHA-256 `e5201f1fbb8484f1a2ffcad43e0d007d177e9efca818ffe5dbb4083a683ecd22`）及本次對話明示承接，活動資料庫 MVP 從零開始。EVT-U1～U4 是既有 R02/R03/R05/R09/R10 的執行分解，不另立治理權威。C 階段人工驗收已結束：#249 v50 五項 USER_ATTESTED_PASS、八項 NOT_RUN；北區含未知區域接受，C2-05 空清單觀察保留，均不阻塞 B 工程。既有 516／769 項採認不重跑。
+- **EVT-U1／產品活動資料邊界：** 既有私有隔離 REVIEW Catalog 可用空白活動 SQLite 與合成或已合法保存原件獨立重建、正規化、版本化 upsert、LKG 及合法既有輸出相容性驗證；不需要先證明舊產品 DB 位置、搬移或備份。此規定不准正式資料覆寫、不新增平行資料庫／匯出器、不代表原手機請求帳本不存在，也不准重置、重新初始化、刪除或覆寫出站耗用/PENDING/共享限額。
+- **出站安全與資料層分開：** iCulture #6478 12/30 已有來源級政策（首輪隔離 LIST 合法准入及原件完整保存後，每臺北日最多一次 LIST；同一指定手機、既有冷卻/限額、精確 robots + LIST URL、無重送/轉址、拒絕/異常停止）。來源級政策不是實際運行准入。原 R02、#243 Claim 前置與實際平台拒絕依適用範圍保留；#7778/#123038 NEVER_RERUN、TaiNEX HOLD、ERC2 實際拒絕不重送或改路徑規避。新產品庫不產生新的請求額度。正式初始化、Claim、GET、正式 JSON、main、Merge/部署/Publisher/發布仍依獨立精確授權。
+- **EVT-U2 目前候選：** #247 `3abb9f1576ed7d70572cec127d98d69558f01286`；12/30 MOC 通用 LIST/既有 Catalog 候選保留，12/31 08:55 根綁定候選保留（Dot 188 項原始回歸紀錄）。本對話新候選擴充既有 raw LIST manifest 入口，沿用同一 Catalog schema、原子交易、版本、LKG。七項新增隔離測試 PASS；空白活動庫、UID 更新、空清單/損毀/重複/日期異常保留 LKG、精確原件 pin、選定 JSON 庫內 SHA 及 prior 讀回。正式 CI、選定 Catalog payload→既有 ERC2 安全 JSON、實際 PWA 讀回、Android、真實來源及發布未完成。此項僅合成 fixture，不冒充合法官方擷取或解除 ERC2 拒絕。
+- **CURRENT／NEXT：** 既有唯一 Writer 先對本批精確候選做獨立 V 與合法 Draft 准入；離線產品庫工程可獨立續作，不把 R02 出站 HOLD 擴大成產品施工禁令。EVT-U3 仍要求指定手機實際合法准入及首份真實 LIST 原件，沿用同一 Catalog 與經核准的既有安全 JSON 出口，端到端讀回才可認列真實活動增量；有實際必要決策才提出，不重做已採認預檢。EVT-U4 首來源真實驗收後逐來源擴充，發布另審。NEVER_RERUN、NOT_ACTIVE、HARD_HOLD_NO_PUBLICATION 保留；歷史零施工、FAIL 及原 ACK 不回填。
+
+## 2026-12-30｜歷史 CURRENT／NEXT（保留原文，已由上節接續）
 
 - Owner 2026-12-30 08:52 決策：先 C1–C4（既有 R06/R07/R08 v50 產品驗收及前端整合準備），再 B1–B5（R02/R03/R05/R09/R10 核心資料供應），仍沿用原雙治理、唯一 Writer、E/V。歷史 72 與近期 29 個零施工時槽、17 批自主隔離產品工程及 STALLED_ESCALATE 原樣保留；本次 Owner-direct 方向與工程準備不冒充自主產品增量。
 - #249 Draft exact HEAD `334ad0262a1646c9368f98553cd55551d32b98ff`，main `37f0ad0f18fd0cc87221c40afa69523ea437304c`；相對 main 前進 45 commits、落後 0，完整 Changed Files 5：`docs/index.html`（fd272fd20175749825f9c4a1b3c0b171e16a81c1）、`docs/pwa-freshness.js`（e6ab22cc36be90e90ec48063fd18fbe997ec114b）、`tests/p30/test_pwa_readonly_freshness.js`（2d3942dc5dfed67c2508ac794a7f75d36f11d546）；兩份 CI workflow `.github/workflows/eventradar_pwa_readonly_freshness.yml`（新增，f8c5555e67297cef9e0cca95a794cd55da9b77f0）、`.github/workflows/eventradar_pwa_source_groups.yml`（修改，d39c18569fa0eddfe6e66f0b4085d993a6cbc567）。前者為只讀 PR exact-head、五檔及正式資料/status/scraper 凍結、無發布；後者僅使已合併 #238 三檔 scope 檢查不誤套其他 Draft。既有 [CI 52446427678](https://github.com/easonliu714/event_scraper_public/actions/runs/52446427678) 516 PASS / 0 FAIL、已驗 Artifact 18113786821（SHA-256 `240a06012cad838aaa9bc6bc6ff465cc527d66b9fc2ec93e4c61c91fb9e3ef45`），本期不重跑。R04 #247 769 項已採認，不重跑。正式 data.json Blob `342eb7c101115b05dbc6ff90de7bd97d5bd63d59` 僅 1 筆歷史活動（2026-11-20），無真實活動增量。

@@ -1,6 +1,15 @@
 # 活動暨售票雷達｜UI／API／資料儲存／CI 功能架構樹
 
-## 2026-12-30｜現行架構對照
+## 2026-12-31｜現行架構對照：活動資料庫與出站管制分離
+
+本文件對應 Roadmap 唯一 CURRENT／NEXT，不建立獨立 NEXT_ACTION。Owner MVP 從零開始只適用可重建的產品活動資料，不是重設出站請求管制。
+
+- 產品資料層：已合法保存或明確合成的 LIST 原件 → 共用 Parser/Board → 原有隔離 REVIEW Catalog（空白 SQLite 可以建立，不要求舊產品庫／搬移／備份）→ revision / LKG / selection → 既有安全 JSON 出口（另有實際 ERC2 拒絕及准入，尚未接通）→ PWA（真實資料尚未驗證）。沿用 `scripts/p30_multisource_review_lkg.py`，不新增平行資料庫、出口或服務。
+- 來源管制層：來源級政策、唯一指定手機/Writer、既有私有出站帳本、歷史耗用／PENDING、適用共用限額、時鐘、停止條件及正式准入；不得因產品活動庫從零而清空、替換或重置來源管制。iCulture #6478 來源政策已核准，真實出站准入仍 HOLD。
+- U2 候選：保留 Dot 12/31 08:55 `_mobile_candidate_validated_board` 根綁定修補；本對話新增既有 `main` raw LIST 模式、`_mobile_candidate_taipei_snapshot`／`_mobile_candidate_city_original`／`write_mobile_candidate_catalog` 的明確 MOC 原件分派及 pin 檢查。沿用原 schema、transaction、LKG 及 selection；新增七項隔離測試驗證空白庫、UID、正常更新、損毀/空/重複/錯誤日期、SHA、版本讀回。不是 formal GET、獨立 FIELD、ERC2 export 或 PWA PASS。詳細 Source/Test 精確候選與原始測試依工程附件及 Roadmap 既有准入。
+- UI 已採認 #249 v50 五項 USER_ATTESTED_PASS，八項 NOT_RUN，C2-05 觀察保留。正式資料與 Publisher 仍不動。來源擴充須在 U3 第一個真實端到端及獨立准入後進行，HARD_HOLD_NO_PUBLICATION 維持。
+
+## 2026-12-30｜歷史架構對照（保留原文）
 
 本文件對應 Roadmap 唯一 CURRENT／NEXT，不建立獨立 NEXT_ACTION。
 
