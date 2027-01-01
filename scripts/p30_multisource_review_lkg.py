@@ -4396,6 +4396,214 @@ def validate_government_open_data_registry(raw, expected_sha256):
     return plans, aliases
 
 
+# A review representation for the single Owner-scoped source. It is deliberately
+# not a registry version consumed by FirstCapturePlan, the CLI or any ledger.
+# A matching byte pin is evidence binding only, never evidence of provenance.
+_MOC6478_OFFLINE_POLICY_KIND = "EVENTRADAR_MOC6478_OFFLINE_COMPATIBILITY_V1"
+_MOC6478_OFFLINE_REVIEW_KIND = "EVENTRADAR_MOC6478_OFFLINE_REVIEW_V1"
+_MOC6478_OFFLINE_SOURCE = "data.gov.tw:6478"
+_MOC6478_OFFLINE_ROBOTS = "https://cloud.culture.tw/robots.txt"
+_MOC6478_OFFLINE_LIST = (
+    "https://cloud.culture.tw/frontsite/trans/SearchShowAction.do?"
+    "method=doFindTypeJ&category=all"
+)
+_MOC6478_OFFLINE_ATTRIBUTION = "資料來源：文化部，藝文活動-所有類別（政府資料開放授權條款第1版）"
+_MOC6478_OFFLINE_MAX_BYTES = 4 * 1024 ** 2
+_MOC6478_OFFLINE_MIN_GAP = 60
+_MOC6478_OFFLINE_EVIDENCE_KEYS = frozenset({
+    "catalogue_evidence_sha256", "retention_terms_sha256",
+    "schema_evidence_sha256", "alias_evidence_sha256", "source_policy_sha256",
+})
+
+
+@dataclass(frozen=True)
+class Moc6478OfflineCompatibilityReview:
+    """Immutable non-operational evidence summary. No plan, URL or grant API.
+
+    Even a manually constructed instance cannot be passed to the existing
+    ledger as an intent. No downstream transport or admission consumes it.
+    """
+    policy_sha256: str
+    review_sha256: str
+    robots_state: str
+    robots_spacing_seconds: int | None
+    robots_reason: str | None
+    robots_retry_after: str | None
+    list_sha256: str | None
+    list_candidate_count: int | None
+    list_evidence_mode: str
+    max_bytes: int
+    max_rows: int
+    minimum_interval: int
+
+    @property
+    def canonical_source(self):
+        return _MOC6478_OFFLINE_SOURCE
+
+    @property
+    def aliases(self):
+        # Existing identity labels only; no caller-defined aliases or new grants.
+        return ("6478", _MOC6478_OFFLINE_SOURCE, "moc:6478")
+
+    @property
+    def bounds(self):
+        # byte cap, row cap, minimum seconds, global 24h/7d and host 24h caps
+        return (self.max_bytes, self.max_rows, self.minimum_interval,
+                MAX_GLOBAL_24H, MAX_GLOBAL_7D,
+                MAX_HOST_24H)
+
+    @property
+    def evidence_scope(self):
+        return "OFFLINE_FIXTURE_ONLY"
+
+    @property
+    def decision(self):
+        return "REVIEW_ONLY_HARD_HOLD_NO_PUBLICATION"
+
+    # Fixed properties, not fields that a caller could fill in. The summary
+    # does not attest source ownership, current consent, R02 or actual usage.
+    @property
+    def live_get_allowed(self):
+        return False
+
+    @property
+    def commit_permitted(self):
+        return False
+
+    @property
+    def registry_install_allowed(self):
+        return False
+
+    @property
+    def claim_allowed(self):
+        return False
+
+    @property
+    def initialization_allowed(self):
+        return False
+
+    @property
+    def daily_active(self):
+        return False
+
+    @property
+    def source_ready(self):
+        return False
+
+    @property
+    def verified_authority(self):
+        return False
+
+    @property
+    def operational_state(self):
+        return "HOLD_PENDING_INDEPENDENT_R02_AND_SECURITY_ADMISSION"
+
+
+def _moc6478_offline_pinned_object(raw, pin, reason):
+    _gov_od_require(type(raw) is bytes and 0 < len(raw) <= 262144
+                    and _gov_od_digest(pin)
+                    and hashlib.sha256(raw).hexdigest() == pin, reason)
+    doc = _ce_json(raw)
+    _gov_od_require(type(doc) is dict, reason)
+    return doc
+
+
+def validate_moc6478_offline_compatibility(raw, expected_sha256, *,
+                                           review_raw, expected_review_sha256,
+                                           robots_reply=None, list_raw=None,
+                                           list_sha256=None, observed_at=None,
+                                           as_of=None):
+    """Pure, exact #6478 policy/fixture comparison, always non-operational.
+
+    Both byte pins must be supplied separately and the review must bind the
+    complete policy and all evidence hashes. They are only integrity pins:
+    this function cannot attest where either came from. It does not construct
+    FirstCapturePlan, install a registry, generate a receipt or change quota.
+    Robots/LIST inputs, if present, are supplied offline fixtures only.
+    """
+    doc = _moc6478_offline_pinned_object(
+        raw, expected_sha256, "MOC6478_OFFLINE_POLICY_PIN_HOLD")
+    _gov_od_require(set(doc) == {"kind", "entry"}
+                    and doc["kind"] == _MOC6478_OFFLINE_POLICY_KIND
+                    and type(doc["entry"]) is dict,
+                    "MOC6478_OFFLINE_POLICY_SCHEMA_HOLD")
+    entry = doc["entry"]
+    fixed = {
+        "catalogue_id": "6478", "catalogue_url": _MOC6478_CATALOGUE,
+        "publisher_key": "moc", "attribution": _MOC6478_OFFLINE_ATTRIBUTION,
+        "license_url": _OD_TERMS, "robots_url": _MOC6478_OFFLINE_ROBOTS,
+        "list_url": _MOC6478_OFFLINE_LIST, "format": "JSON",
+        "list_kind": "FIXED_SOURCE_LIST", "aliases": [],
+    }
+    sizes = {"max_rows": _MOC6478_MAX_ROWS,
+             "max_bytes": _MOC6478_OFFLINE_MAX_BYTES,
+             "minimum_interval": _MOC6478_OFFLINE_MIN_GAP}
+    _gov_od_require(set(entry) == set(fixed) | set(sizes) | _MOC6478_OFFLINE_EVIDENCE_KEYS,
+                    "MOC6478_OFFLINE_ENTRY_SCHEMA_HOLD")
+    _gov_od_require(all(type(entry[k]) is type(v) and entry[k] == v
+                        for k, v in fixed.items()),
+                    "MOC6478_OFFLINE_SOURCE_SCOPE_HOLD")
+    _gov_od_require(all(type(entry[k]) is int for k in sizes)
+                    and 0 < entry["max_rows"] <= sizes["max_rows"]
+                    and 0 < entry["max_bytes"] <= sizes["max_bytes"]
+                    and entry["minimum_interval"] >= sizes["minimum_interval"],
+                    "MOC6478_OFFLINE_BOUNDS_HOLD")
+    _gov_od_require(all(_gov_od_digest(entry[k])
+                        for k in _MOC6478_OFFLINE_EVIDENCE_KEYS),
+                    "MOC6478_OFFLINE_EVIDENCE_HOLD")
+    # Existing deny sets retain priority. Exact labels only cannot be cloned,
+    # renamed or split into a different catalogue to acquire another budget.
+    _gov_od_require(not {"6478", _MOC6478_OFFLINE_SOURCE, "moc:6478"} & BLOCKED_DATASETS
+                    and "cloud.culture.tw" not in BLOCKED_HOSTS,
+                    "MOC6478_OFFLINE_KNOWN_DENY_HOLD")
+    review = _moc6478_offline_pinned_object(
+        review_raw, expected_review_sha256, "MOC6478_OFFLINE_REVIEW_PIN_HOLD")
+    expected = {"kind": _MOC6478_OFFLINE_REVIEW_KIND,
+                "canonical_source": _MOC6478_OFFLINE_SOURCE,
+                "policy_sha256": expected_sha256,
+                **{k: entry[k] for k in _MOC6478_OFFLINE_EVIDENCE_KEYS}}
+    _gov_od_require(review == expected and expected_review_sha256 != expected_sha256,
+                    "MOC6478_OFFLINE_REVIEW_BINDING_HOLD")
+
+    robots_state, spacing, robots_reason, retry_after = "NOT_RUN", None, None, None
+    if robots_reply is not None:
+        # Existing robots opinion for supplied synthetic evidence only.
+        # The boolean assumptions below are ONLY for a fixture comparison;
+        # neither current source legal authority nor prior-denial clearance
+        # is established. No clean-404 exception and no operational reader.
+        robots = review_government_open_data_robots(
+            endpoint_url=_MOC6478_OFFLINE_LIST, approved_url=_MOC6478_OFFLINE_LIST,
+            endpoint_kind="FIXED_SOURCE_LIST", reply=robots_reply,
+            official_route_verified=True, access_and_reuse_verified=True,
+            prior_denial_clear=True, clean_missing_verified=False)
+        robots_state = robots["state"]
+        robots_reason, retry_after = robots["reason"], robots["retry_after"]
+        if robots_state == "ROBOTS_ONLY_PASS":
+            spacing = max(entry["minimum_interval"], robots["spacing_seconds"] or 0)
+
+    list_count, list_mode = None, "NOT_RUN"
+    if any(v is not None for v in (list_raw, list_sha256, observed_at, as_of)):
+        _gov_od_require(robots_state == "ROBOTS_ONLY_PASS",
+                        "MOC6478_OFFLINE_ROBOTS_OPINION_HOLD")
+        _gov_od_require(type(list_raw) is bytes and 0 < len(list_raw) <= entry["max_bytes"]
+                        and _gov_od_digest(list_sha256)
+                        and hashlib.sha256(list_raw).hexdigest() == list_sha256,
+                        "MOC6478_OFFLINE_LIST_PIN_OR_BYTES_HOLD")
+        rows = _ce_json(list_raw)
+        _gov_od_require(type(rows) is list and 0 < len(rows) <= entry["max_rows"],
+                        "MOC6478_OFFLINE_LIST_ROWS_HOLD")
+        summary = moc_6478_list_review(raw=list_raw, list_sha256=list_sha256,
+                                       catalogue=_MOC6478_CATALOGUE,
+                                       observed_at=observed_at, as_of=as_of)
+        list_count, list_mode = len(summary["review_rows"]), "LIST_ONLY"
+    fixture_state = ("OFFLINE_FIXTURE_" + robots_state
+                     if robots_state != "NOT_RUN" else "NOT_RUN")
+    return Moc6478OfflineCompatibilityReview(
+        expected_sha256, expected_review_sha256, fixture_state, spacing,
+        robots_reason, retry_after, list_sha256, list_count, list_mode, entry["max_bytes"],
+        entry["max_rows"], entry["minimum_interval"])
+
+
 def _gov_od_history_rows(raw, expected_pin):
     """Validate the independently pinned archive projection, not the originals.
 

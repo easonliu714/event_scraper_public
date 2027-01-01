@@ -3829,6 +3829,303 @@ class GovOpenDataRegistryTest(unittest.TestCase):
             self.assertEqual(output.read_bytes(),prior)
 
 
+class Moc6478OfflineCompatibilityContract(unittest.TestCase):
+    """Six positive and sixteen negative offline-only contract scenarios."""
+    catalogue = "https://data.gov.tw/dataset/6478"
+    list_url = ("https://cloud.culture.tw/frontsite/trans/SearchShowAction.do?"
+                "method=doFindTypeJ&category=all")
+    robots_url = "https://cloud.culture.tw/robots.txt"
+
+    def setUp(self):
+        for target in ("socket.socket", "socket.getaddrinfo"):
+            guard = patch(target, side_effect=AssertionError("network prohibited"))
+            guard.start()
+            self.addCleanup(guard.stop)
+
+    def entry(self, **changes):
+        entry = dict(catalogue_id="6478", catalogue_url=self.catalogue,
+                     publisher_key="moc",
+                     attribution="資料來源：文化部，藝文活動-所有類別（政府資料開放授權條款第1版）",
+                     license_url="https://data.gov.tw/license",
+                     catalogue_evidence_sha256="1"*64,
+                     retention_terms_sha256="2"*64, schema_evidence_sha256="3"*64,
+                     alias_evidence_sha256="4"*64, source_policy_sha256="5"*64,
+                     robots_url=self.robots_url, list_url=self.list_url,
+                     format="JSON", list_kind="FIXED_SOURCE_LIST",
+                     max_rows=100000, max_bytes=4194304,
+                     minimum_interval=60, aliases=[])
+        entry.update(changes)
+        return entry
+
+    @staticmethod
+    def pin(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    @staticmethod
+    def raw(doc):
+        return json.dumps(doc, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+    def packet(self, entry=None, **review_changes):
+        entry = self.entry() if entry is None else entry
+        raw = self.raw(dict(kind="EVENTRADAR_MOC6478_OFFLINE_COMPATIBILITY_V1", entry=entry))
+        review = dict(kind="EVENTRADAR_MOC6478_OFFLINE_REVIEW_V1",
+                      canonical_source="data.gov.tw:6478", policy_sha256=self.pin(raw))
+        for key in ("catalogue_evidence_sha256", "retention_terms_sha256",
+                    "schema_evidence_sha256", "alias_evidence_sha256", "source_policy_sha256"):
+            review[key] = entry.get(key)
+        review.update(review_changes)
+        review_raw = self.raw(review)
+        return raw, self.pin(raw), review_raw, self.pin(review_raw)
+
+    def verify(self, entry=None, *, packet=None, **opts):
+        from scripts.p30_multisource_review_lkg import validate_moc6478_offline_compatibility
+        raw, pin, review, review_pin = self.packet(entry) if packet is None else packet
+        return validate_moc6478_offline_compatibility(
+            raw, pin, review_raw=review, expected_review_sha256=review_pin, **opts)
+
+    def hold(self, result):
+        self.assertEqual(result.decision, "REVIEW_ONLY_HARD_HOLD_NO_PUBLICATION")
+        self.assertEqual(result.operational_state, "HOLD_PENDING_INDEPENDENT_R02_AND_SECURITY_ADMISSION")
+        self.assertEqual(result.evidence_scope, "OFFLINE_FIXTURE_ONLY")
+        for field in ("live_get_allowed", "commit_permitted", "registry_install_allowed",
+                      "claim_allowed", "initialization_allowed", "daily_active",
+                      "source_ready", "verified_authority"):
+            self.assertIs(getattr(result, field), False, field)
+        self.assertFalse(hasattr(result, "stages"))
+        self.assertFalse(hasattr(result, "identity_hash"))
+
+    def robots(self, body=b"User-agent: *\nAllow: /\n", **changes):
+        reply = dict(url=self.robots_url, route_verified=True, redirected=False,
+                     status=200, headers={"Content-Type": "text/plain"}, body=body)
+        reply.update(changes)
+        return reply
+
+    def list_input(self):
+        raw = self.raw([dict(UID="fixture-1", title="測試藝文活動", startDate="2026/12/31",
+                            endDate="2027/01/02", showInfo=[dict(locationName="測試場館")])])
+        when = datetime(2026, 12, 31, 1, 0, tzinfo=timezone.utc)
+        return dict(list_raw=raw, list_sha256=self.pin(raw), observed_at=when, as_of=when)
+
+    def test_P01_v1_controls_remain_and_new_kind_is_not_v1(self):
+        old = GovOpenDataRegistryTest()
+        entries = (old.entry(), old.entry(list_url="https://fixture.gov.tw/events.json",
+                   list_kind="SINGLE_DOWNLOAD", max_rows=None))
+        expected_hashes = ("024cdf891a20af0f788768d6f91358e1a633ea59ee971813c6d7eb58871757bd",
+                           "de3124776d8b7817a32ae4c9ffeddbeca89d2618d87d79c236e02ff80bbe9298")
+        for entry, expected in zip(entries, expected_hashes):
+            first, _ = old.verify(entry)
+            second, _ = old.verify(entry)
+            key = "data.gov.tw:161234"
+            self.assertEqual(first[key].identity_hash(), expected)
+            self.assertEqual(second[key].identity_hash(), expected)
+        self.hold(self.verify())
+        raw, pin, _, _ = self.packet()
+        from scripts.p30_multisource_review_lkg import validate_government_open_data_registry
+        with self.assertRaisesRegex(ValueError, "OD_REGISTRY_SCHEMA_HOLD"):
+            validate_government_open_data_registry(raw, pin)
+
+    def test_P02_exact_source_manifest_review_is_not_admission(self):
+        result = self.verify()
+        self.assertEqual(result.canonical_source, "data.gov.tw:6478")
+        self.assertEqual(result.bounds, (4194304, 100000, 60, 8, 24, 4))
+        tighter = self.verify(self.entry(max_bytes=2000, max_rows=2, minimum_interval=90),
+                              robots_reply=self.robots())
+        self.assertEqual(tighter.bounds, (2000, 2, 90, 8, 24, 4))
+        self.assertEqual(tighter.robots_spacing_seconds, 90)
+        self.hold(result)
+        self.hold(tighter)
+
+    def test_P03_stable_identity_and_hash_readback(self):
+        packet = self.packet()
+        before = self.verify(packet=packet)
+        after = self.verify(packet=packet)
+        self.assertEqual(before, after)
+        self.assertEqual(before.policy_sha256, packet[1])
+        self.assertEqual(before.review_sha256, packet[3])
+        self.assertEqual(before.aliases, ("6478", "data.gov.tw:6478", "moc:6478"))
+        self.hold(before)
+
+    def test_P04_robots_stricter_spacing_remains_opinion(self):
+        result = self.verify(robots_reply=self.robots(b"User-agent: *\nAllow: /\nCrawl-delay: 90\n"))
+        self.assertEqual(result.robots_state, "OFFLINE_FIXTURE_ROBOTS_ONLY_PASS")
+        self.assertEqual(result.robots_spacing_seconds, 90)
+        self.hold(result)
+
+    def test_P05_list_hash_and_existing_file_only_mapper(self):
+        raw = self.list_input()
+        result = self.verify(robots_reply=self.robots(), **raw)
+        self.assertEqual(result.list_sha256, raw["list_sha256"])
+        self.assertEqual(result.list_candidate_count, 1)
+        self.assertEqual(result.list_evidence_mode, "LIST_ONLY")
+        self.hold(result)
+
+    def test_P06_immutable_reference_is_not_a_receipt(self):
+        from dataclasses import FrozenInstanceError
+        result = self.verify(robots_reply=self.robots(), **self.list_input())
+        with self.assertRaises(FrozenInstanceError):
+            result.policy_sha256 = "a"*64
+        self.assertEqual(self.verify().list_evidence_mode, "NOT_RUN")
+        self.hold(result)
+        self.assertFalse(hasattr(result, "receipt_hash"))
+
+    def test_N01_wrong_pin_review_self_assertion_and_binding(self):
+        raw, pin, review, review_pin = self.packet()
+        for changed in ((raw, "6"*64, review, review_pin),
+                        (raw, pin, review, None),
+                        (raw, pin, review, "6"*64),
+                        self.packet(verified=True), self.packet(policy_sha256="a"*64)):
+            with self.subTest(changed=changed[1::2]):
+                with self.assertRaises(ValueError):
+                    self.verify(packet=changed)
+        with self.assertRaises(ValueError):
+            self.verify(self.entry(verified=True))
+
+    def test_N02_other_source_or_alias(self):
+        for entry in (self.entry(catalogue_id="9999"),
+                      self.entry(publisher_key="another"),
+                      self.entry(aliases=["moc:9999"])):
+            with self.assertRaises(ValueError):
+                self.verify(entry)
+
+    def test_N03_non_exact_origin_and_path(self):
+        for url in (self.list_url.replace("https:", "http:"),
+                    self.list_url.replace("cloud.culture.tw", "cloud.culture.tw.example.invalid"),
+                    self.list_url.replace("cloud.culture.tw", "CLOUD.culture.tw"),
+                    self.list_url.replace("cloud.culture.tw", "cloud.culture.tw:443"),
+                    self.list_url.replace("cloud.culture.tw", "user@cloud.culture.tw"),
+                    self.list_url.replace("/frontsite/", "/%66rontsite/"), self.list_url+"#x"):
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    self.verify(self.entry(list_url=url))
+
+    def test_N04_fixed_query_never_normalized(self):
+        stem = self.list_url.split("?")[0]
+        for q in ("category=all&method=doFindTypeJ", "method=doFindTypeJ",
+                  "method=doFindTypeJ&category=all&limit=10", "method=doFindTypeJ&category=%61ll",
+                  "method=doFindTypeJ&category=all&category=all"):
+            with self.assertRaises(ValueError):
+                self.verify(self.entry(list_url=stem+"?"+q))
+
+    def test_N05_no_detail_or_other_role(self):
+        for change in (dict(detail_url=self.list_url), dict(role="DETAIL"),
+                       dict(list_url=self.list_url.replace("category=all", "category=2")),
+                       dict(catalogue_id="10045"), dict(robots_url=self.list_url)):
+            with self.assertRaises(ValueError):
+                self.verify(self.entry(**change))
+
+    def test_N06_blocked_old_guards_and_alias_still_hold(self):
+        old = GovOpenDataRegistryTest()
+        for alias in ("7778", "other:000123038", "museum:tai-nex"):
+            with self.assertRaises(ValueError):
+                self.verify(self.entry(aliases=[alias]))
+            with self.assertRaisesRegex(ValueError, "OD_REGISTRY_ALIAS"):
+                old.verify(old.entry(aliases=[alias]))
+        with self.assertRaisesRegex(ValueError, "OD_ORIGIN"):
+            old.verify(old.entry(list_url="https://data.ntpc.gov.tw/events?limit=10"))
+        self.hold(self.verify())
+
+    def test_N07_no_duplicate_entries_or_source_split(self):
+        raw, _, review, review_pin = self.packet()
+        for doc in (dict(kind="EVENTRADAR_MOC6478_OFFLINE_COMPATIBILITY_V1",
+                         entries=[self.entry(), self.entry(catalogue_id="6479")]),
+                    dict(kind="EVENTRADAR_MOC6478_OFFLINE_COMPATIBILITY_V1",
+                         entry=self.entry(), entries=[self.entry()])):
+            combined = self.raw(doc)
+            with self.assertRaises(ValueError):
+                self.verify(packet=(combined, self.pin(combined), review, review_pin))
+        self.hold(self.verify())
+
+    def test_N08_missing_schema_or_unlicensed_evidence(self):
+        for entry in (self.entry(license_url="https://example.invalid/license"),
+                      self.entry(attribution=""), self.entry(schema_evidence_sha256="unknown"),
+                      self.entry(retention_terms_sha256=None)):
+            with self.assertRaises(ValueError):
+                self.verify(entry)
+        missing = self.entry()
+        del missing["alias_evidence_sha256"]
+        with self.assertRaises(ValueError):
+            self.verify(missing)
+
+    def test_N09_byte_row_and_json_bounds(self):
+        for entry in (self.entry(max_bytes=4194305), self.entry(max_rows=100001),
+                      self.entry(max_bytes=True), self.entry(max_bytes=0),
+                      self.entry(format="CSV")):
+            with self.assertRaises(ValueError):
+                self.verify(entry)
+        raw = self.list_input()
+        for data in (b"not-json", b"x"*4194305, self.raw([{}]*3)):
+            changed = dict(raw, list_raw=data, list_sha256=self.pin(data))
+            with self.assertRaises(ValueError):
+                self.verify(self.entry(max_rows=2), robots_reply=self.robots(), **changed)
+        with self.assertRaises(ValueError):
+            self.verify(robots_reply=self.robots(), **dict(raw, list_sha256="f"*64))
+
+    def test_N10_robots_unknown_denial_and_redirect_hold(self):
+        limited = self.verify(robots_reply=self.robots(status=429, headers={"Retry-After": "300"}))
+        self.assertEqual(limited.robots_retry_after, "300")
+        self.assertEqual(limited.robots_reason, "GOV_OD_ROBOTS_RATE_LIMITED")
+        self.hold(limited)
+        for reply in (self.robots(status=404), self.robots(status=401),
+                      self.robots(status=403), self.robots(status=429),
+                      self.robots(status=503), self.robots(status=302),
+                      self.robots(redirected=True), self.robots(transport_error="timeout"),
+                      self.robots(b"User-agent: *\nDisallow: /\n"),
+                      self.robots(b"<html>captcha</html>", headers={"Content-Type":"text/html"})):
+            with self.subTest(reply=reply):
+                result = self.verify(robots_reply=reply)
+                self.assertIn(result.robots_state, ("OFFLINE_FIXTURE_HOLD", "OFFLINE_FIXTURE_STOP"))
+                self.hold(result)
+                with self.assertRaises(ValueError):
+                    self.verify(robots_reply=reply, **self.list_input())
+
+    def test_N11_plan_constructor_and_v1_cannot_admit(self):
+        from scripts.p30_multisource_review_lkg import FirstCapturePlan
+        p = FirstCapturePlan("data.gov.tw:6478", "a"*64, self.list_url, minimum_interval=60)
+        with self.assertRaisesRegex(ValueError, "OD_ORIGIN_HOLD"):
+            p.stages()
+        old = GovOpenDataRegistryTest()
+        with self.assertRaisesRegex(ValueError, "OD_ORIGIN_HOLD"):
+            old.verify(old.entry(list_url=self.list_url))
+        self.hold(self.verify())
+
+    def test_N12_no_runtime_or_history_override_inputs(self):
+        for change in (dict(pending=False), dict(consumed=False), dict(clock=True),
+                       dict(quota=0), dict(minimum_interval=59), dict(retry_after=0)):
+            with self.assertRaises(ValueError):
+                self.verify(self.entry(**change))
+        self.hold(self.verify())
+        with self.assertRaises(TypeError):
+            self.verify(operational_ledger_clear=True)
+
+    def test_N13_absent_first_capture_cannot_activate_daily(self):
+        self.hold(self.verify())
+        with self.assertRaises(ValueError):
+            self.verify(**self.list_input())
+        self.hold(self.verify(robots_reply=self.robots(), **self.list_input()))
+
+    def test_N14_repeat_fixture_is_not_daily_authority(self):
+        before = self.verify(robots_reply=self.robots(), **self.list_input())
+        after = self.verify(robots_reply=self.robots(), **self.list_input())
+        self.assertEqual(before, after)
+        self.hold(before)
+        with self.assertRaises(ValueError):
+            self.verify(self.entry(daily_active=True))
+
+    def test_N15_history_or_alias_closure_not_rewritten(self):
+        for change in (dict(history=[]), dict(aliases=["new-grant"]),
+                       dict(alias_evidence_sha256=""), dict(previous_receipt=None)):
+            with self.assertRaises(ValueError):
+                self.verify(self.entry(**change))
+        self.hold(self.verify())
+
+    def test_N16_no_safety_override_or_install(self):
+        for change in (dict(allow_live=True), dict(safety_hold=False),
+                       dict(registry_install_allowed=True), dict(platform_allowed=True)):
+            with self.assertRaises(ValueError):
+                self.verify(self.entry(**change))
+        self.hold(self.verify(robots_reply=self.robots(), **self.list_input()))
+
+
 class GovOpenDataLocalCASTest(unittest.TestCase):
     def test_real_two_process_siblings_only_one_ref_winner_and_stale_retry_rejected(self):
         with tempfile.TemporaryDirectory() as path:
