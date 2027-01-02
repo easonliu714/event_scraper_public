@@ -1864,6 +1864,13 @@ def _od_board_row(row, source, as_of):
     # Normalize only Unicode composition, case and whitespace; don't drop symbols
     # or words, fuzzy-match, or equate date-only periods with exact timestamps.
     member["observed_labels"]={"title":title,"location":place}
+    # Preserve the parser's bounded source category as REVIEW metadata only.
+    # Legacy boards have no category; do not infer one or promote a FIELD.
+    category=rc.get("source_category")
+    if code=="MOC6478" and category is not None:
+        if type(category) is not str or category not in _MOC6478_CATEGORIES:
+            raise ValueError("OD_BOARD_SOURCE_CATEGORY_HOLD")
+        member["source_category"]=category
     key=(_od_label_key(title),_od_label_key(place),precision,start.isoformat(),end.isoformat())
     return member,key,{"title":title,"location":place,"period_start":key[3],"period_end":key[4],
                        "period_precision":precision,"price":"UNKNOWN","showtimes":"UNKNOWN",
@@ -2120,6 +2127,12 @@ def _open_data_review_preview_components(raw, board_sha256):
                     or val.get("catalogue")!=catalogue or val.get("attribution")!=attribution
                     or val.get("license")!=_TOURISM_LICENSE):
                 raise ValueError("OD_PREVIEW_SOURCE_BINDING_HOLD")
+            # A retained category is source-scoped, optional for legacy boards,
+            # and cannot introduce arbitrary content or another source's field.
+            if "source_category" in val and (code!="MOC6478"
+                    or type(val["source_category"]) is not str
+                    or val["source_category"] not in _MOC6478_CATEGORIES):
+                raise ValueError("OD_PREVIEW_SOURCE_CATEGORY_HOLD")
             member_sources.add(code)
             global_members.add(val["record_id"])
             observed=""
@@ -2216,7 +2229,8 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
                 exact_labels=labels is not None or len(card["members"])==1
                 member_fields=((labels["title"],labels["location"],*fields[2:])
                                if labels is not None else fields)
-                active[member["record_id"]]=(source, member_fields, group, exact_labels)
+                active[member["record_id"]]=(source, member_fields, group, exact_labels,
+                                             member.get("source_category"))
         return b,by_source,active
     old,old_sources,before=snapshot(prior_raw,prior_sha256)
     new,new_sources,after=snapshot(candidate_raw,candidate_sha256)
@@ -2268,6 +2282,10 @@ def diff_open_data_review_boards(*, prior_raw, prior_sha256, candidate_raw, cand
                 right=(_od_label_key(right[0]),_od_label_key(right[1]),*right[2:])
                 normalized_legacy_label_comparisons+=1
             fields=[k for k,x,y in zip(_OD_DIFF_FIELDS,left,right) if x!=y]
+            # Missing legacy metadata stays unknown, never guessed. A newly
+            # observed, changed or absent category is a REVIEW-only difference.
+            if a[4]!=b[4]:
+                fields.append("source_category")
             group=a[2]!=b[2]
             if fields or group:
                 row={"record_id":key,"source_id":b[0],
@@ -2320,7 +2338,8 @@ def _render_open_data_candidate_delta(result):
             "NOT_OBSERVED_RETAIN_LKG_REVIEW":"本次未見，保留前版複查",
             "FIELD_CHANGE_REVIEW_ONLY":"欄位變更，待審閱","DISPLAY_GROUP_CHANGE_ONLY":"僅調整展示分組"}
     fields={"title":"名稱","location":"場地","period_start":"起始日期／時間",
-            "period_end":"結束日期／時間","period_precision":"期間精度"}
+            "period_end":"結束日期／時間","period_precision":"期間精度",
+            "source_category":"來源類別"}
     counts=result["counts"]
     totals="｜".join(f"{label} {counts[key]}" for key,label in (
           ("added","新增"),("fields_changed","欄位變動"),("group_only_changed","僅分組變動"),

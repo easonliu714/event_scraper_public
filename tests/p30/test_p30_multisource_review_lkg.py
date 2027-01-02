@@ -7502,3 +7502,107 @@ class Moc6478DirectOriginalMvpTest(unittest.TestCase):
             self.assertEqual(back["selected_board_sha256"],first["candidate_sha256"])
         self.assertFalse(back["production_authority"])
         self.assertEqual((back["native_get"],back["source_claims"],back["published_delta"]),(0,0,0))
+
+
+class Moc6478BoardCategoryRetention(unittest.TestCase):
+    """R05: retain source category as REVIEW metadata, never FIELD authority."""
+    def board(self, category="6", minute=0):
+        from scripts import p30_multisource_review_lkg as core
+        from datetime import timedelta
+        f=Moc6478FileListReview()
+        item=f.row("moc-cat")
+        item["category"]=category
+        doc=f.review([item], observed_at=f.observed+timedelta(minutes=minute),
+                     as_of=f.evaluated+timedelta(minutes=minute))
+        raw=core._mobile_export_json(doc)
+        clocks={}
+        board=core._build_open_data_review_board([(raw,hashlib.sha256(raw).hexdigest())],
+                     f.evaluated+timedelta(minutes=minute),candidate_clocks=clocks)
+        return core,board,clocks
+
+    def validated(self, core, board):
+        raw=core._mobile_export_json(board)
+        return core._mobile_candidate_validated_board(raw,hashlib.sha256(raw).hexdigest())
+
+    def delta(self, core, before, after):
+        a,b=map(core._mobile_export_json,(before,after))
+        return core.diff_open_data_review_boards(prior_raw=a,prior_sha256=hashlib.sha256(a).hexdigest(),
+               candidate_raw=b,candidate_sha256=hashlib.sha256(b).hexdigest())
+
+    def test_category_retained_and_review_only(self):
+        core,board,clocks=self.board()
+        card=board["cards"][0]; member=card["members"][0]
+        self.assertEqual(member.get("source_category"),"6")
+        self.assertEqual((card["price"],card["showtimes"],card["detail"]),("UNKNOWN","UNKNOWN","HOLD"))
+        self.assertEqual(board["independently_accepted_fields"],0)
+        self.assertFalse(board["commit_permitted"])
+        self.assertEqual(self.validated(core,board),board)
+        core._mobile_candidate_clock_bindings(board,core._mobile_export_json(clocks))
+
+    def test_category_change_is_review_diff(self):
+        core,a,_=self.board("6"); _,b,_=self.board("1",1)
+        result=self.delta(core,a,b)
+        self.assertEqual(result["counts"]["fields_changed"],1)
+        self.assertEqual(result["changes"][0]["changed_fields"],["source_category"])
+        ra,rb=map(core._mobile_export_json,(a,b))
+        html=core.render_open_data_review_preview(rb,hashlib.sha256(rb).hexdigest(),
+                prior_raw=ra,prior_sha256=hashlib.sha256(ra).hexdigest())
+        self.assertIn("來源類別".encode(),html)
+
+    def test_unknown_category_not_invented(self):
+        core,board,_=self.board("NOT_A_CATEGORY")
+        self.assertNotIn("source_category",board["cards"][0]["members"][0])
+        self.assertEqual(self.validated(core,board),board)
+
+    def test_invalid_category_rejected_at_board_readback(self):
+        core,board,_=self.board()
+        for invalid in (True,6,"<script>","999",None):
+            tampered=copy.deepcopy(board)
+            tampered["cards"][0]["members"][0]["source_category"]=invalid
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError,"OD_PREVIEW_SOURCE_CATEGORY_HOLD"):
+                self.validated(core,tampered)
+
+    def test_legacy_boards_unchanged_and_new_evidence_distinct(self):
+        core,a,_=self.board("6"); _,b,_=self.board("6",1)
+        for board in (a,b):
+            board["cards"][0]["members"][0].pop("source_category",None)
+            self.assertEqual(self.validated(core,board),board)
+        self.assertEqual(self.delta(core,a,b)["counts"]["unchanged"],1)
+        _,new,_=self.board("6",2)
+        self.assertEqual(self.delta(core,b,new)["changes"][0]["changed_fields"],["source_category"])
+
+
+class Moc6478BoardCategoryCatalogIntegration(unittest.TestCase):
+    """Only existing public Catalog candidate APIs; no payload extraction/export."""
+    def test_category_update_revision_and_selection_readback(self):
+        from scripts import p30_multisource_review_lkg as core
+        f=Moc6478DirectOriginalMvpTest()
+        f.setUp()
+        try:
+            item=f.fixture.row("moc-category")
+            item["category"]="6"
+            a=f.store(f.stage([item]))
+            head=a["revision_sha256"]
+            with patch.object(core.Path,"cwd",return_value=f.root):
+                sel=core.select_mobile_candidate_catalog_revision(f.target,head,"migrate","EMPTY")
+            item["category"]="1"
+            b=f.store(f.stage([item],minute=1),head)
+            new=b["revision_sha256"]
+            self.assertNotEqual(new,head)
+            self.assertNotEqual(a["candidate_sha256"],b["candidate_sha256"])
+            self.assertEqual(f.readback(new)["candidate_sha256"],b["candidate_sha256"])
+            with patch.object(core.Path,"cwd",return_value=f.root):
+                prior=core.select_mobile_candidate_catalog_revision(f.target,new,"prior",b["candidate_selection_sha256"])
+            self.assertEqual(prior["selected_revision_sha256"],head)
+            self.assertEqual(prior["selected_board_sha256"],a["candidate_sha256"])
+            self.assertFalse(prior["production_authority"])
+            self.assertEqual((prior["native_get"],prior["source_claims"],prior["published_delta"]),(0,0,0))
+        finally:
+            f.doCleanups()
+
+    def test_category_disappearance_not_invented_in_diff(self):
+        f=Moc6478BoardCategoryRetention()
+        core,a,_=f.board("6")
+        _,b,_=f.board("NOT_A_CATEGORY",1)
+        self.assertEqual(f.delta(core,a,b)["changes"][0]["changed_fields"],["source_category"])
+        self.assertNotIn("source_category",b["cards"][0]["members"][0])
